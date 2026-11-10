@@ -1,0 +1,91 @@
+import { FrameDecoder, parseEndpointFrame, ProtocolError } from './endpoint-protocol.js';
+
+const UUID = '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f';
+const HASH = '44D88612FEA8A8F36DE82E1278ABB02F';
+
+describe('FrameDecoder', () => {
+  it('reassembles a frame split across chunks and splits frames sharing a chunk', () => {
+    const decoder = new FrameDecoder(1024);
+
+    expect(decoder.push('{"a":')).toEqual([]);
+    expect(decoder.push('1}\n{"b":2}\n{"c"')).toEqual(['{"a":1}', '{"b":2}']);
+    expect(decoder.push(':3}\n')).toEqual(['{"c":3}']);
+  });
+
+  it('refuses a frame longer than the limit', () => {
+    const decoder = new FrameDecoder(8);
+
+    expect(() => decoder.push('0123456789')).toThrow(ProtocolError);
+  });
+});
+
+describe('parseEndpointFrame', () => {
+  it('normalises a scan result', () => {
+    expect(
+      parseEndpointFrame(
+        JSON.stringify({
+          type: 'scan_result',
+          scanId: UUID,
+          hashes: [HASH],
+          nextExpectedAt: '2026-11-02T10:05:00Z',
+        }),
+      ),
+    ).toEqual({
+      type: 'scan_result',
+      commandId: undefined,
+      scanId: UUID,
+      hashes: [HASH.toLowerCase()],
+      nextExpectedAt: '2026-11-02T10:05:00.000Z',
+    });
+  });
+
+  it('accepts hello with or without the next expected time', () => {
+    expect(parseEndpointFrame(JSON.stringify({ type: 'hello', endpointUuid: UUID }))).toEqual({
+      type: 'hello',
+      endpointUuid: UUID.toLowerCase(),
+      nextExpectedAt: undefined,
+    });
+    expect(
+      parseEndpointFrame(
+        JSON.stringify({
+          type: 'hello',
+          endpointUuid: UUID,
+          nextExpectedAt: '2026-11-02T10:05:00Z',
+        }),
+      ),
+    ).toMatchObject({ nextExpectedAt: '2026-11-02T10:05:00.000Z' });
+  });
+
+  it.each([
+    ['not json', 'not valid JSON'],
+    [JSON.stringify({ type: 'hello', endpointUuid: 'nope' }), 'endpointUuid must be a UUID'],
+    [
+      JSON.stringify({ type: 'scan_result', scanId: UUID, hashes: [], nextExpectedAt: 'x' }),
+      'nextExpectedAt',
+    ],
+    [
+      JSON.stringify({ type: 'scan_result', scanId: UUID, hashes: ['zz'], nextExpectedAt: 'x' }),
+      'hashes must be',
+    ],
+    [
+      JSON.stringify({ type: 'hello', endpointUuid: UUID, nextExpectedAt: 'soon' }),
+      'nextExpectedAt',
+    ],
+    [
+      JSON.stringify({ type: 'hello', endpointUuid: UUID, nextExpectedAt: '2026-11-02T10:05:00' }),
+      'timezone offset',
+    ],
+    [
+      JSON.stringify({
+        type: 'terminate_result',
+        commandId: UUID,
+        scanId: UUID,
+        results: [{ hash: HASH, status: 'pending' }],
+      }),
+      'results must be',
+    ],
+    [JSON.stringify({ type: 'reboot' }), 'Unknown frame type'],
+  ])('rejects %s', (line, message) => {
+    expect(() => parseEndpointFrame(line)).toThrow(message);
+  });
+});

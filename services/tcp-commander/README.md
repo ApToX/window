@@ -1,0 +1,183 @@
+# tcp-commander
+
+Holds the long-lived TCP connections that endpoint devices open to Window. It publishes those
+connections as leases, so state-manager can show connected endpoints as active. It stores `scan`
+and `terminate` commands until the endpoint answers, delivers them over TCP, and relays the answers
+to RabbitMQ. It is the only **stateful** service: its sockets live in one process.
+
+System-wide design: [docs/architecture.md](../../docs/architecture.md) (§ 3.2–3.4, § 7) ·
+reasoning: [docs/architecture-decisions.md](../../docs/architecture-decisions.md) (D7, D8, D9).
+
+## Run
+
+From the repository root:
+
+| Goal | Command |
+| --- | --- |
+| Whole stack in Docker | `docker compose up --build` (TCP on `localhost:4000`) |
+| Only this service on the host, watch mode | `npm run infra:up`, then `npm run dev -w services/tcp-commander` |
+| Production build | `npm run build -w services/tcp-commander`, then `npm start -w services/tcp-commander` |
+| Docker image | `docker build --build-arg SERVICE=tcp-commander .` |
+| Connect test endpoints | `npm run simulate`, or `docker compose --profile simulator up endpoint-simulator` |
+
+On the host, set `RABBITMQ_URL=amqp://window:window@localhost:5672`. The default URL logs in as
+`guest`, and the Compose broker has no such user.
+
+The TCP port opens only after the RabbitMQ bus has started. Nest runs `onApplicationBootstrap` in
+the deepest module first, so an endpoint can never report before Window can publish.
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3003` | Internal HTTP port (health, scan requests) |
+| `TCP_PORT` | `4000` | Port endpoints connect to |
+| `DATABASE_URL` | `postgres://window:window@localhost:5432/window` | Postgres |
+| `RABBITMQ_URL` | `amqp://localhost:5672` | Broker |
+| `COMMAND_SWEEP_INTERVAL_MS` | `5000` | How often open commands of connected endpoints are re-checked |
+| `COMMAND_RESEND_AFTER_MS` | `60000` | A sent, unanswered command is sent again after this |
+| `PRESENCE_INTERVAL_MS` | `30000` | How often held connections are announced (`connections.present`) |
+| `PRESENCE_LEASE_MS` | `90000` | How long a connection counts as open after an announcement |
+| `MAX_FRAME_BYTES` | `1048576` | Longest accepted frame; a longer one closes the connection |
+
+## TCP protocol
+
+Newline-delimited JSON, one object per line. The endpoint dials in, so it can sit behind NAT, and
+sends `hello` first. Types live in `libs/contracts/src/tcp.ts`; parsing and validation live in
+`src/connections/endpoint-protocol.ts`.
+
+| Direction | Frame | Notes |
+| --- | --- | --- |
+| endpoint → Window | `{"type":"hello","endpointUuid","nextExpectedAt?"}` | Must be first and only once |
+| Window → endpoint | `{"type":"welcome"}` | After `endpoint.connected` is confirmed by the broker |
+| Window → endpoint | `{"type":"scan","commandId"}` | Answer over REST: `POST /api/scan-results` with this `commandId` |
+| Window → endpoint | `{"type":"terminate","commandId","scanId","hashes"}` | Answer with `terminate_result` |
+| endpoint → Window | `{"type":"terminate_result","commandId","scanId","results":[{hash,status}],"nextExpectedAt?"}` | `status` is `eliminated` or `failed` |
+| endpoint → Window | `{"type":"scan_result","commandId?","scanId","hashes","nextExpectedAt"}` | Accepted, but scans are normally answered over REST |
+| Window → endpoint | `{"type":"ack","ref"}` | Durably queued (broker confirmed); the endpoint may forget it |
+| Window → endpoint | `{"type":"error","ref?","message"}` | Not accepted; send it again later |
+
+Delivery is at least once, so **endpoints must de-duplicate commands by `commandId`**.
+
+## Internal API
+
+Called by api-gateway only.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `POST` | `/endpoints/:uuid/scan` | Stores a `scan` command, or returns the open one → `202 {commandId, alreadyPending}`. Also works for an endpoint that is offline or has never been seen |
+| `GET` | `/health` | Liveness |
+
+## Messaging
+
+Queue `window.tcp-commander` (quorum), shared by all instances.
+
+| Consumes | Effect |
+| --- | --- |
+| `threats.detected` | Store a `terminate` command (id = the event's `commandId`), deliver it now if this instance holds the socket |
+| `scan.received` | When it carries a `commandId`, close that `scan` command (the REST answer) |
+
+| Publishes (with confirm) | When | Message id |
+| --- | --- | --- |
+| `endpoint.connected` | On `hello`, with `connectedUntil = now + lease`. If it cannot be published, the endpoint gets an `error` frame and the connection is closed | `connected:<connectionId>` |
+| `endpoint.disconnected` | On close (best effort; the lease covers a lost one) | `disconnected:<connectionId>` |
+| `connections.present` | Every `PRESENCE_INTERVAL_MS`, listing the connections this instance holds | random |
+| `elimination.reported` | On `terminate_result`, before `ack` | `eliminated:<commandId>` |
+| `scan.received` | On a TCP `scan_result`, before `ack` | `scan:<scanId>` |
+
+## Architecture
+
+```text
+src/
+├── main.ts                         bootstrap
+├── config/                         tcpCommanderConfig
+├── database/                       DatabaseModule (migrate, then expose), migrations
+├── messaging/                      MessageBus on window.tcp-commander
+├── commands/                       CommandsRepository: save, requestScan, due, markSent, complete
+├── connections/
+│   ├── endpoint-connections.service.ts   TCP server, hello, frames, delivery, sweep, presence
+│   ├── endpoint-protocol.ts              FrameDecoder (stream → lines), parseEndpointFrame
+│   └── command-events.consumer.ts        threats.detected / scan.received → commands
+├── scan-requests/                  POST /endpoints/:uuid/scan
+└── health/
+```
+
+## Design
+
+**Commands are stored until answered** (D7). A command row is written before its RabbitMQ message
+is acknowledged, and it is closed (`completed_at`) only when that endpoint answers. Only the
+endpoint the command was sent to can close it. Open commands go out:
+
+1. on every `hello`, including the ones already sent, because they may have been lost with the
+   previous connection;
+2. right away, when the instance that stores a command holds the endpoint's socket;
+3. on the sweep, every 5 s, for commands never sent or sent more than 60 s ago.
+
+**One open scan per endpoint.** A partial unique index (`endpoint_uuid WHERE type = 'scan' AND
+completed_at IS NULL`) makes repeated requests return the waiting command with
+`alreadyPending: true`. Once that scan is answered, the next request queues a new one. There is no
+expiry.
+
+**Connections are leases** (D8). `endpoint.connected` carries `connectedUntil` (90 s ahead).
+`connections.present` extends it every 30 s. When an instance crashes, its endpoints stop being
+shown as connected once the lease runs out. Every event carries the `connectionId`, so stale
+events of an older connection change nothing.
+
+**Per-connection ordering.** Frames and deliveries of one connection run one after another, on a
+promise chain, so replies and commands never interleave. A second `hello` for the same endpoint
+replaces the older socket, which is destroyed.
+
+**Ack after confirm.** A `terminate_result` or `scan_result` is answered `ack` only after the
+broker has confirmed the event. If the confirm does not come, the endpoint gets
+`error {ref, "send it again later"}` and resends.
+
+**Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks and splits chunks
+that hold several frames. A partial line longer than `MAX_FRAME_BYTES` closes the connection.
+UUIDs, hashes (32–128 hex) and dates are validated and normalized (lowercase, ISO-8601 with a required timezone offset) before
+anything is published. Any frame other than `hello` sent before `hello` closes the connection.
+Sockets use TCP keep-alive (30 s) and `noDelay`.
+
+## Data
+
+Schema `commander`, migrated by `src/database/migrations.ts`.
+
+| Table | Key | Columns | Indexes |
+| --- | --- | --- | --- |
+| `commands` | `id` = `commandId` | `endpoint_uuid`, `type` (`scan`/`terminate`), `payload jsonb` (`{scanId, hashes}` for terminate), `created_at`, `sent_at`, `send_count`, `completed_at` | open commands `(endpoint_uuid, created_at) WHERE completed_at IS NULL`; unique open scan per endpoint |
+| `schema_migrations` | `id` | `applied_at` | |
+
+Migration `002` also merges duplicate open scans queued by earlier versions into the oldest one.
+Completed commands are kept; no purge is implemented.
+
+In memory, per instance: a `Map<endpointUuid, Connection>` of the sockets it holds. This is lost on
+restart by design: endpoints reconnect, and the commands are still in Postgres.
+
+## Performance and scaling
+
+- **Stateful, scales with caveats.** Put an L4 (TCP) load balancer in front. Each instance holds
+  some sockets and announces only its own connections. Commands live in Postgres, so any instance
+  can store one.
+- **Cross-instance delivery latency.** When the instance that consumes `threats.detected` (or
+  handles a scan request) does not hold the endpoint's socket, the owning instance sends the command
+  on its next sweep, so up to `COMMAND_SWEEP_INTERVAL_MS` (5 s) later.
+- **Sweep cost.** Each sweep runs one `due` query per connected endpoint on that instance, using
+  the partial index on open commands. With N connected endpoints that is N queries every 5 s per
+  instance. Fine for thousands of endpoints; at larger scale, batch the sweep into one query, or
+  switch to Postgres `LISTEN/NOTIFY` (architecture § 7 lists the options).
+- **Presence** is one message per instance every 30 s, whatever the number of connections, and one
+  `unnest` update in state-manager.
+- **Rebalancing:** restarting an instance drops its sockets. Endpoints reconnect, possibly to
+  another instance, and get every open command again on `hello`.
+- **Clocks:** `endpoint.connected` events from different instances are ordered by each instance's
+  clock, which is assumed NTP-synced (decisions § 2.2 and § 7, item 10).
+
+## Tests
+
+```bash
+npm test -w services/tcp-commander
+```
+
+| Level | Files | Covers |
+| --- | --- | --- |
+| Unit | `src/**/*.spec.ts` | Frame decoding and validation, command consumer, scan request delivery rules |
+| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, one open scan per endpoint, the merge migration |
