@@ -43,7 +43,7 @@ export function App() {
             sx={{
               flexGrow: 1,
               alignSelf: 'stretch',
-              '& .MuiTabs-flexContainer': { height: '100%' },
+              '& .MuiTabs-list': { height: '100%' },
             }}
           >
             {Object.entries(PAGES).map(([id, { label }]) => (
