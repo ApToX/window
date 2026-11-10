@@ -1,0 +1,223 @@
+import CableIcon from '@mui/icons-material/Cable';
+import GppMaybeIcon from '@mui/icons-material/GppMaybe';
+import RadarIcon from '@mui/icons-material/Radar';
+import Box from '@mui/material/Box';
+import Chip from '@mui/material/Chip';
+import IconButton from '@mui/material/IconButton';
+import LinearProgress from '@mui/material/LinearProgress';
+import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TablePagination from '@mui/material/TablePagination';
+import TableRow from '@mui/material/TableRow';
+import TableSortLabel from '@mui/material/TableSortLabel';
+import Tooltip from '@mui/material/Tooltip';
+import Typography from '@mui/material/Typography';
+import type { EndpointSortField, EndpointSummary, Page } from '@window/contracts';
+import { CopyButton } from '../../../shared/components/CopyButton';
+import { RelativeTime } from '../../../shared/components/RelativeTime';
+import { isPast } from '../../../shared/format';
+import { MONOSPACE } from '../../../shared/styles';
+import type { EndpointQuery } from '../api';
+import { EndpointStateChip } from './EndpointStateChip';
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+const COLUMNS: { field: EndpointSortField; label: string; align?: 'right' }[] = [
+  { field: 'uuid', label: 'UUID' },
+  { field: 'state', label: 'State' },
+  { field: 'lastSeenAt', label: 'Last seen' },
+  { field: 'nextExpectedAt', label: 'Next expected' },
+  { field: 'threatsCount', label: 'Threats', align: 'right' },
+  { field: 'lastCommunicationType', label: 'Last communication' },
+];
+
+interface EndpointsTableProps {
+  data: Page<EndpointSummary>;
+  query: EndpointQuery;
+  loading: boolean;
+  onSort: (field: EndpointSortField) => void;
+  /** 1-based page. */
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (pageSize: number) => void;
+  onShowThreats: (endpoint: EndpointSummary) => void;
+  onScan: (endpoint: EndpointSummary) => void;
+}
+
+export function EndpointsTable({
+  data,
+  query,
+  loading,
+  onSort,
+  onPageChange,
+  onPageSizeChange,
+  onShowThreats,
+  onScan,
+}: EndpointsTableProps) {
+  return (
+    <Paper sx={{ overflow: 'hidden' }}>
+      <Box sx={{ height: 4 }}>{loading && <LinearProgress />}</Box>
+      <TableContainer>
+        <Table size="small" aria-label="Endpoints">
+          <TableHead>
+            <TableRow>
+              {COLUMNS.map(({ field, label, align }) => (
+                <TableCell
+                  key={field}
+                  align={align}
+                  sortDirection={query.sortBy === field ? query.sortDir : false}
+                >
+                  <TableSortLabel
+                    active={query.sortBy === field}
+                    direction={query.sortBy === field ? query.sortDir : 'asc'}
+                    onClick={() => onSort(field)}
+                  >
+                    {label}
+                  </TableSortLabel>
+                </TableCell>
+              ))}
+              <TableCell align="right" sx={{ position: 'relative' }}>
+                <Box component="span" sx={visuallyHidden}>
+                  Actions
+                </Box>
+              </TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {data.items.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={COLUMNS.length + 1} align="center" sx={{ py: 6 }}>
+                  <Typography color="text.secondary">
+                    No endpoint has reported yet. Endpoints appear after their first REST call.
+                  </Typography>
+                </TableCell>
+              </TableRow>
+            )}
+            {data.items.map((endpoint) => (
+              <EndpointRow
+                key={endpoint.uuid}
+                endpoint={endpoint}
+                onShowThreats={onShowThreats}
+                onScan={onScan}
+              />
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+      <TablePagination
+        component="div"
+        count={data.total}
+        page={query.page - 1}
+        rowsPerPage={query.pageSize}
+        rowsPerPageOptions={PAGE_SIZE_OPTIONS}
+        onPageChange={(_, page) => onPageChange(page + 1)}
+        onRowsPerPageChange={(event) => onPageSizeChange(Number(event.target.value))}
+      />
+    </Paper>
+  );
+}
+
+interface EndpointRowProps {
+  endpoint: EndpointSummary;
+  onShowThreats: (endpoint: EndpointSummary) => void;
+  onScan: (endpoint: EndpointSummary) => void;
+}
+
+function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
+  const overdue = endpoint.nextExpectedAt !== null && isPast(endpoint.nextExpectedAt);
+
+  return (
+    <TableRow hover>
+      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+        <Typography component="span" variant="body2" sx={{ fontFamily: MONOSPACE }}>
+          {endpoint.uuid}
+        </Typography>
+        <CopyButton value={endpoint.uuid} label="Copy UUID" />
+      </TableCell>
+      <TableCell>
+        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+          <EndpointStateChip state={endpoint.state} />
+          {endpoint.connected && (
+            <Tooltip title="Connected over TCP">
+              <CableIcon color="success" fontSize="small" titleAccess="Connected over TCP" />
+            </Tooltip>
+          )}
+        </Stack>
+      </TableCell>
+      <TableCell>
+        <RelativeTime value={endpoint.lastSeenAt} />
+      </TableCell>
+      <TableCell>
+        {endpoint.nextExpectedAt ? (
+          <RelativeTime
+            value={endpoint.nextExpectedAt}
+            color={overdue ? 'warning.main' : undefined}
+          />
+        ) : (
+          <Tooltip title="The endpoint has not said when it will report">
+            <Typography variant="body2" color="text.disabled">
+              —
+            </Typography>
+          </Tooltip>
+        )}
+      </TableCell>
+      <TableCell align="right">
+        {endpoint.threatsCount === null ? (
+          <Tooltip title="The last report is still being checked against the malicious list">
+            <Chip label="Analysing…" variant="outlined" />
+          </Tooltip>
+        ) : endpoint.threatsCount > 0 ? (
+          <Chip
+            icon={<GppMaybeIcon />}
+            label={endpoint.threatsCount}
+            color="error"
+            clickable
+            onClick={() => onShowThreats(endpoint)}
+            aria-label={`Show ${endpoint.threatsCount} threats`}
+          />
+        ) : (
+          <Chip
+            label="0"
+            variant="outlined"
+            clickable
+            onClick={() => onShowThreats(endpoint)}
+            aria-label="Show threats"
+          />
+        )}
+      </TableCell>
+      <TableCell>
+        <Chip label={endpoint.lastCommunicationType} variant="outlined" />
+      </TableCell>
+      <TableCell align="right">
+        <Tooltip
+          title={
+            endpoint.connected
+              ? 'Scan now over TCP'
+              : 'Queue a scan; it is sent when the endpoint connects'
+          }
+        >
+          <IconButton aria-label={`Scan ${endpoint.uuid}`} onClick={() => onScan(endpoint)}>
+            <RadarIcon />
+          </IconButton>
+        </Tooltip>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+// Screen-reader-only text. sx reads numbers ≤ 1 as percentages, so sizes are in px.
+const visuallyHidden = {
+  border: 0,
+  clip: 'rect(0 0 0 0)',
+  height: '1px',
+  margin: '-1px',
+  overflow: 'hidden',
+  padding: 0,
+  position: 'absolute',
+  whiteSpace: 'nowrap',
+  width: '1px',
+} as const;

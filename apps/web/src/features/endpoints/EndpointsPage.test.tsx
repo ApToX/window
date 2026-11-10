@@ -1,0 +1,175 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import {
+  CommunicationType,
+  EliminationStatus,
+  EndpointState,
+  type EndpointSummary,
+} from '@window/contracts';
+import { mockApi, renderWithProviders } from '../../test/render';
+import { EndpointsPage } from './EndpointsPage';
+
+const UUID = '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f';
+const NEWCOMER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const HASH = '44d88612fea8a8f36de82e1278abb02f';
+
+const endpoint: EndpointSummary = {
+  uuid: UUID,
+  state: EndpointState.Unstable,
+  lastSeenAt: '2026-11-02T10:00:00.000Z',
+  nextExpectedAt: '2026-11-02T10:05:00.000Z',
+  connected: false,
+  threatsCount: 1,
+  lastCommunicationType: CommunicationType.Rest,
+};
+
+/** Registered over TCP: connected, and has not said when it will report. */
+const newcomer: EndpointSummary = {
+  uuid: NEWCOMER,
+  state: EndpointState.Active,
+  lastSeenAt: '2026-11-02T10:00:00.000Z',
+  nextExpectedAt: null,
+  connected: true,
+  threatsCount: 0,
+  lastCommunicationType: CommunicationType.Tcp,
+};
+
+function mockEndpointsApi({ alreadyPending = false } = {}) {
+  return mockApi({
+    'GET /api/endpoints': () => ({
+      items: [endpoint, newcomer],
+      total: 2,
+      page: 1,
+      pageSize: 20,
+    }),
+    [`GET /api/endpoints/${UUID}/threats`]: () => [
+      {
+        hash: HASH,
+        status: EliminationStatus.Eliminated,
+        detectedAt: '2026-11-02T10:00:00.000Z',
+        updatedAt: '2026-11-02T10:00:01.000Z',
+      },
+    ],
+    [`POST /api/endpoints/${UUID}/scan`]: () => ({ commandId: 'c1', alreadyPending }),
+    [`POST /api/endpoints/${NEWCOMER}/scan`]: () => ({ commandId: 'c2', alreadyPending }),
+  });
+}
+
+describe('EndpointsPage', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('lists the endpoints returned by the API', async () => {
+    mockEndpointsApi();
+    renderWithProviders(<EndpointsPage />);
+
+    const table = await screen.findByRole('table', { name: 'Endpoints' });
+    expect(within(table).getByText(UUID)).toBeInTheDocument();
+    expect(within(table).getByText('Unstable')).toBeInTheDocument();
+    expect(within(table).getByText('REST')).toBeInTheDocument();
+    expect(screen.getByText(/2 endpoints ·/)).toBeInTheDocument();
+  });
+
+  it('shows a report still being analysed instead of a threat count', async () => {
+    mockApi({
+      'GET /api/endpoints': () => ({
+        items: [{ ...endpoint, threatsCount: null }],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+      }),
+    });
+    renderWithProviders(<EndpointsPage />);
+
+    const row = (await screen.findByText(UUID)).closest('tr')!;
+    expect(within(row).getByText('Analysing…')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: /threats/ })).not.toBeInTheDocument();
+  });
+
+  it('marks connected endpoints and shows a missing next expected time as a dash', async () => {
+    mockEndpointsApi();
+    renderWithProviders(<EndpointsPage />);
+
+    const newcomerRow = (await screen.findByText(NEWCOMER)).closest('tr')!;
+    expect(
+      within(newcomerRow).getByRole('img', { name: 'Connected over TCP' }),
+    ).toBeInTheDocument();
+    expect(within(newcomerRow).getByText('—')).toBeInTheDocument();
+
+    const disconnectedRow = screen.getByText(UUID).closest('tr')!;
+    expect(
+      within(disconnectedRow).queryByRole('img', { name: 'Connected over TCP' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('asks the API for the clicked sort column, toggling the direction', async () => {
+    const fetch = mockEndpointsApi();
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Threats' }));
+    await waitFor(() =>
+      expect(lastQuery(fetch)).toMatchObject({ sortBy: 'threatsCount', sortDir: 'asc' }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Threats' }));
+    await waitFor(() => expect(lastQuery(fetch)).toMatchObject({ sortDir: 'desc', page: '1' }));
+  });
+
+  it('shows the detected hashes and their elimination status', async () => {
+    mockEndpointsApi();
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Show 1 threats' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(HASH)).toBeInTheDocument();
+    expect(within(dialog).getByText('Eliminated')).toBeInTheDocument();
+  });
+
+  it('sends a scan to a connected endpoint', async () => {
+    mockEndpointsApi();
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: `Scan ${NEWCOMER}` }));
+
+    expect(await screen.findByText(/^Scan sent to/)).toBeInTheDocument();
+  });
+
+  it('says that a scan waits while the endpoint is away, and when one is already waiting', async () => {
+    mockEndpointsApi({ alreadyPending: true });
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: `Scan ${UUID}` }));
+
+    expect(await screen.findByText(/A scan is already waiting/)).toBeInTheDocument();
+  });
+
+  it('queues a scan for an endpoint that is not connected', async () => {
+    const fetch = mockEndpointsApi();
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: `Scan ${UUID}` }));
+
+    expect(await screen.findByText(/^Scan queued for/)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith(
+      `/api/endpoints/${UUID}/scan`,
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('shows an error with a retry when the API is unreachable', async () => {
+    mockApi({
+      'GET /api/endpoints': () => new Response(null, { status: 502, statusText: 'Bad Gateway' }),
+    });
+    renderWithProviders(<EndpointsPage />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('502 Bad Gateway');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+});
+
+function lastQuery(fetch: ReturnType<typeof mockApi>): Record<string, string> {
+  const calls = fetch.mock.calls.filter(([input]) => String(input).startsWith('/api/endpoints?'));
+  const [input] = calls[calls.length - 1] ?? [''];
+  return Object.fromEntries(new URL(String(input), 'http://localhost').searchParams);
+}
