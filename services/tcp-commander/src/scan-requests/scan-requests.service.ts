@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { ScanCommandResult } from '@window/contracts';
+import { OutboxRelay } from '@window/database';
 import { CommandsRepository } from '../commands/commands.repository.js';
 import { EndpointConnectionsService } from '../connections/endpoint-connections.service.js';
 
@@ -13,11 +14,17 @@ export class ScanRequestsService {
   constructor(
     private readonly commands: CommandsRepository,
     private readonly connections: EndpointConnectionsService,
+    private readonly relay: OutboxRelay,
   ) {}
 
   async request(endpointUuid: string): Promise<ScanCommandResult> {
     const result = await this.commands.requestScan(endpointUuid);
-    if (!result.alreadyPending && this.connections.isConnected(endpointUuid)) {
+    if (result.alreadyPending) {
+      return result;
+    }
+    // Publishes `scan.requested` now instead of on the relay's next poll.
+    this.relay.nudge();
+    if (this.connections.isConnected(endpointUuid)) {
       await this.connections.deliverPending(endpointUuid);
     }
     return result;

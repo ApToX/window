@@ -16,7 +16,11 @@ describe('commander migrations', () => {
   });
 
   it('merges the scans earlier versions queued per endpoint into the oldest one', async () => {
-    await migrate(db, SCHEMA, MIGRATIONS.slice(0, 1));
+    await migrate(
+      db,
+      SCHEMA,
+      MIGRATIONS.filter(({ id }) => id !== '002-one-open-scan-per-endpoint'),
+    );
     for (const [id, createdAt] of [
       ['33333333-3333-4333-8333-333333333333', '2026-11-02T10:02:00Z'],
       ['11111111-1111-4111-8111-111111111111', '2026-11-02T10:00:00Z'],

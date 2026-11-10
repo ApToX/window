@@ -1,8 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { ScanCommandResult, WindowFrame } from '@window/contracts';
-import type { Database } from '@window/database';
+import {
+  ROUTING_KEY,
+  type ScanCommandResult,
+  type ScanRequestedEvent,
+  type WindowFrame,
+} from '@window/contracts';
+import { type Database, enqueue } from '@window/database';
 import { DATABASE } from '../database/database.constants.js';
+import { SCHEMA } from '../database/migrations.js';
 
 export type Command =
   | { id: string; endpointUuid: string; type: 'scan' }
@@ -44,17 +50,32 @@ export class CommandsRepository {
     );
   }
 
-  /** Queues a scan, unless one is already waiting for the endpoint; returns the open one. */
+  /**
+   * Queues a scan, unless one is already waiting for the endpoint; returns the open one.
+   * A new one is announced as `scan.requested` through the outbox, in the same transaction.
+   */
   async requestScan(endpointUuid: string): Promise<ScanCommandResult> {
-    const inserted = await this.db.query<{ id: string }>(
-      `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
-       VALUES ($1, $2, 'scan', '{}')
-       ON CONFLICT (endpoint_uuid) WHERE type = 'scan' AND completed_at IS NULL DO NOTHING
-       RETURNING id::text AS id`,
-      [randomUUID(), endpointUuid],
-    );
-    if (inserted.rows.length > 0) {
-      return { commandId: inserted.rows[0].id, alreadyPending: false };
+    const created = await this.db.transaction(async (tx) => {
+      const inserted = await tx.query<{ id: string; created_at: Date }>(
+        `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
+         VALUES ($1, $2, 'scan', '{}')
+         ON CONFLICT (endpoint_uuid) WHERE type = 'scan' AND completed_at IS NULL DO NOTHING
+         RETURNING id::text AS id, created_at`,
+        [randomUUID(), endpointUuid],
+      );
+      const row = inserted.rows[0];
+      if (row) {
+        const requested: ScanRequestedEvent = {
+          commandId: row.id,
+          endpointUuid,
+          requestedAt: new Date(row.created_at).toISOString(),
+        };
+        await enqueue(tx, SCHEMA, ROUTING_KEY.ScanRequested, requested, row.id);
+      }
+      return row;
+    });
+    if (created) {
+      return { commandId: created.id, alreadyPending: false };
     }
 
     const open = await this.db.query<{ id: string }>(

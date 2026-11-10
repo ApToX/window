@@ -5,6 +5,7 @@ import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import type { EndpointSortField, EndpointSummary } from '@window/contracts';
 import { useState } from 'react';
+import { ApiError } from '../../shared/api/http';
 import { REFRESH_INTERVAL_MS } from '../../shared/api/query-client';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { QueryError } from '../../shared/components/QueryError';
@@ -52,11 +53,12 @@ export function EndpointsPage() {
           alreadyPending
             ? `A scan is already waiting for ${name}.`
             : endpoint.connected
-              ? `Scan sent to ${name}.`
-              : `Scan queued for ${name}; it is sent when the endpoint connects.`,
+              ? `Scan sent to ${name}; waiting for it to answer.`
+              : `Scan queued for ${name}; the endpoint is offline, it is sent when it connects.`,
           alreadyPending ? 'info' : 'success',
         ),
-      onError: (error) => notify(`Could not request a scan for ${name}: ${error.message}`, 'error'),
+      onError: (error) =>
+        notify(`Could not request a scan for ${name}: ${scanFailure(error)}.`, 'error'),
     });
   }
 
@@ -120,4 +122,18 @@ export function EndpointsPage() {
       />
     </>
   );
+}
+
+/** Why a scan request failed, in words the user can act on. */
+function scanFailure(error: Error): string {
+  if (!(error instanceof ApiError)) {
+    return 'the Window server is unreachable';
+  }
+  if (error.status === 502 || error.status === 503 || error.status === 504) {
+    return 'the scan service is unavailable, try again shortly';
+  }
+  if (error.status >= 500) {
+    return `the server failed (${error.status})`;
+  }
+  return error.message;
 }

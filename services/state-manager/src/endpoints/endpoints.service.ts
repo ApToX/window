@@ -41,6 +41,7 @@ interface EndpointRow {
   last_communication_type: CommunicationType;
   threats_count: number | null;
   state_rank: number;
+  scan_requested_at: Date | null;
 }
 
 interface ThreatRow {
@@ -77,6 +78,7 @@ export class EndpointsService {
                   e.last_seen_at,
                   e.next_expected_at,
                   e.last_communication_type,
+                  e.scan_requested_at,
                   COALESCE(e.connected_until > $1::timestamptz, false) AS connected,
                   -- NULL while the last scan awaits its verdicts, so "not checked" never looks clean.
                   CASE WHEN e.last_scan_id IS NULL THEN 0 ELSE s.malicious_count END AS threats_count,
@@ -110,6 +112,7 @@ export class EndpointsService {
         connected: row.connected,
         threatsCount: row.threats_count,
         lastCommunicationType: row.last_communication_type,
+        scanRequestedAt: row.scan_requested_at && new Date(row.scan_requested_at).toISOString(),
       })),
       total: count.rows[0]?.total ?? 0,
       page: query.page,

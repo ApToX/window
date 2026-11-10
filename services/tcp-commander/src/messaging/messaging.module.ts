@@ -1,13 +1,20 @@
 import { Logger, Module, type OnApplicationBootstrap } from '@nestjs/common';
 import { QUEUE } from '@window/contracts';
+import { type Database, OutboxRelay } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
+import { DATABASE } from '../database/database.constants.js';
+import { DatabaseModule } from '../database/database.module.js';
+import { SCHEMA } from '../database/migrations.js';
 
 /**
- * RabbitMQ connection. Handlers register in `onModuleInit`; consuming starts in
- * `onApplicationBootstrap`, which Nest calls only after every `onModuleInit` has run.
+ * RabbitMQ connection and the transactional outbox relay.
+ *
+ * Handlers register in `onModuleInit`; consuming starts in `onApplicationBootstrap`, which Nest
+ * calls only after every `onModuleInit` has run.
  */
 @Module({
+  imports: [DatabaseModule],
   providers: [
     {
       provide: MessageBus,
@@ -19,13 +26,28 @@ import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-comma
           logger: new Logger(MessageBus.name),
         }),
     },
+    {
+      provide: OutboxRelay,
+      inject: [DATABASE, MessageBus],
+      useFactory: (db: Database, bus: MessageBus) =>
+        new OutboxRelay(
+          db,
+          SCHEMA,
+          (routingKey, payload, messageId) => bus.publishRaw(routingKey, payload, { messageId }),
+          { logger: new Logger(OutboxRelay.name) },
+        ),
+    },
   ],
-  exports: [MessageBus],
+  exports: [MessageBus, OutboxRelay],
 })
 export class MessagingModule implements OnApplicationBootstrap {
-  constructor(private readonly bus: MessageBus) {}
+  constructor(
+    private readonly bus: MessageBus,
+    private readonly relay: OutboxRelay,
+  ) {}
 
   async onApplicationBootstrap(): Promise<void> {
     await this.bus.start();
+    this.relay.start();
   }
 }

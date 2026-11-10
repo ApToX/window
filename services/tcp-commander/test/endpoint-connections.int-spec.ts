@@ -5,7 +5,7 @@ import {
   ROUTING_KEY,
   type WindowFrame,
 } from '@window/contracts';
-import { type Database, migrate } from '@window/database';
+import { type Database, migrate, type OutboxRelay } from '@window/database';
 import { createTestDatabase } from '@window/database/testing';
 import type { MessageBus, MessageHandler } from '@window/messaging';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
@@ -194,7 +194,9 @@ describe('EndpointConnectionsService', () => {
   it('pushes a requested scan to a connected endpoint right away', async () => {
     const device = await hello();
 
-    const { commandId } = await new ScanRequestsService(store, server).request(ENDPOINT);
+    const { commandId } = await new ScanRequestsService(store, server, {
+      nudge: () => undefined,
+    } as unknown as OutboxRelay).request(ENDPOINT);
 
     expect(await device.next()).toEqual({ type: 'scan', commandId });
   });

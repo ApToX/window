@@ -58,4 +58,17 @@ export const MIGRATIONS: readonly Migration[] = [
         ADD COLUMN connected_until timestamptz;
     `,
   },
+  {
+    id: '003-pending-scan',
+    sql: `
+      -- The endpoint's open scan command, shown in the UI until a report answers it.
+      ALTER TABLE state.endpoints
+        ADD COLUMN scan_command_id uuid,
+        ADD COLUMN scan_requested_at timestamptz;
+
+      -- The command a scan answered, so a late scan.requested event does not reopen it.
+      ALTER TABLE state.scans ADD COLUMN command_id uuid;
+      CREATE INDEX scans_command_idx ON state.scans (command_id) WHERE command_id IS NOT NULL;
+    `,
+  },
 ];

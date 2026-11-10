@@ -9,7 +9,9 @@ const delivery = { routingKey: '', attempt: 0 };
 describe('ScanEventsConsumer', () => {
   let handlers: Map<string, MessageHandler>;
   let scans: {
-    [K in 'recordScan' | 'recordVerdicts' | 'recordElimination']: ReturnType<typeof vi.fn>;
+    [K in 'recordScan' | 'recordScanRequest' | 'recordVerdicts' | 'recordElimination']: ReturnType<
+      typeof vi.fn
+    >;
   };
   let nudge: ReturnType<typeof vi.fn>;
 
@@ -18,6 +20,7 @@ describe('ScanEventsConsumer', () => {
     const bus = { on: (key: string, handler: MessageHandler) => handlers.set(key, handler) };
     scans = {
       recordScan: vi.fn(),
+      recordScanRequest: vi.fn().mockResolvedValue(undefined),
       recordVerdicts: vi.fn(),
       recordElimination: vi.fn().mockResolvedValue(undefined),
     };
@@ -51,6 +54,15 @@ describe('ScanEventsConsumer', () => {
     await handlers.get(ROUTING_KEY.EliminationReported)!(event, delivery);
 
     expect(scans.recordElimination).toHaveBeenCalledWith(event);
+    expect(nudge).not.toHaveBeenCalled();
+  });
+
+  it('records scan requests without publishing anything', async () => {
+    const event = { commandId: 'c', endpointUuid: 'e', requestedAt: 't' };
+
+    await handlers.get(ROUTING_KEY.ScanRequested)!(event, delivery);
+
+    expect(scans.recordScanRequest).toHaveBeenCalledWith(event);
     expect(nudge).not.toHaveBeenCalled();
   });
 });

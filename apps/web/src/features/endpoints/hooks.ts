@@ -1,4 +1,5 @@
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { EndpointSummary, Page } from '@window/contracts';
 import { fetchEndpoints, fetchThreats, requestScan, type EndpointQuery } from './api';
 
 export const endpointKeys = {
@@ -24,5 +25,24 @@ export function useThreats(endpointUuid: string) {
 }
 
 export function useRequestScan() {
-  return useMutation({ mutationFn: requestScan });
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: requestScan,
+    // Shows the scan as pending right away; the next refresh brings the server's time.
+    onSuccess: (_, uuid) => {
+      const requestedAt = new Date().toISOString();
+      queryClient.setQueriesData<Page<EndpointSummary>>(
+        { queryKey: [...endpointKeys.all, 'list'] },
+        (page) =>
+          page && {
+            ...page,
+            items: page.items.map((item) =>
+              item.uuid === uuid
+                ? { ...item, scanRequestedAt: item.scanRequestedAt ?? requestedAt }
+                : item,
+            ),
+          },
+      );
+    },
+  });
 }

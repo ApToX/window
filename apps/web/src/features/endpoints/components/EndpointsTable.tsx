@@ -1,5 +1,6 @@
 import CableIcon from '@mui/icons-material/Cable';
 import GppMaybeIcon from '@mui/icons-material/GppMaybe';
+import HourglassTopIcon from '@mui/icons-material/HourglassTop';
 import RadarIcon from '@mui/icons-material/Radar';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
@@ -20,7 +21,7 @@ import Typography from '@mui/material/Typography';
 import type { EndpointSortField, EndpointSummary, Page } from '@window/contracts';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
-import { isPast } from '../../../shared/format';
+import { formatRelative, isPast } from '../../../shared/format';
 import { MONOSPACE } from '../../../shared/styles';
 import type { EndpointQuery } from '../api';
 import { EndpointStateChip } from './EndpointStateChip';
@@ -192,18 +193,46 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
       <TableCell>
         <Chip label={endpoint.lastCommunicationType} variant="outlined" />
       </TableCell>
-      <TableCell align="right">
-        <Tooltip
-          title={
-            endpoint.connected
-              ? 'Scan now over TCP'
-              : 'Queue a scan; it is sent when the endpoint connects'
-          }
-        >
-          <IconButton aria-label={`Scan ${endpoint.uuid}`} onClick={() => onScan(endpoint)}>
-            <RadarIcon />
-          </IconButton>
-        </Tooltip>
+      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+        {endpoint.scanRequestedAt ? (
+          // One open scan per endpoint: the button stays off until the endpoint answers it.
+          <Tooltip
+            title={`Scan requested ${formatRelative(endpoint.scanRequestedAt)}; ${
+              endpoint.connected
+                ? 'sent, waiting for the endpoint to answer'
+                : 'it is sent when the endpoint connects'
+            }`}
+          >
+            <Stack
+              direction="row"
+              spacing={0.5}
+              sx={{ alignItems: 'center', justifyContent: 'flex-end' }}
+            >
+              <Chip
+                icon={<HourglassTopIcon />}
+                label={endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}
+                color="info"
+                variant="outlined"
+                size="small"
+              />
+              <IconButton aria-label={`Scan ${endpoint.uuid}`} disabled>
+                <RadarIcon />
+              </IconButton>
+            </Stack>
+          </Tooltip>
+        ) : (
+          <Tooltip
+            title={
+              endpoint.connected
+                ? 'Scan now over TCP'
+                : 'Queue a scan; it is sent when the endpoint connects'
+            }
+          >
+            <IconButton aria-label={`Scan ${endpoint.uuid}`} onClick={() => onScan(endpoint)}>
+              <RadarIcon />
+            </IconButton>
+          </Tooltip>
+        )}
       </TableCell>
     </TableRow>
   );

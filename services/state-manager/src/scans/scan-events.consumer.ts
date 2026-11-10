@@ -18,6 +18,12 @@ export class ScanEventsConsumer implements OnModuleInit {
     this.bus.on(ROUTING_KEY.ScanReceived, (event) =>
       this.handle(() => this.scans.recordScan(event)),
     );
+    this.bus.on(ROUTING_KEY.ScanRequested, (event) =>
+      this.handle(async () => {
+        await this.scans.recordScanRequest(event);
+        return false;
+      }),
+    );
     this.bus.on(ROUTING_KEY.ScanAnalyzed, (event) =>
       this.handle(() => this.scans.recordVerdicts(event)),
     );

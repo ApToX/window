@@ -15,7 +15,13 @@ describe('GET /endpoints', () => {
 
   beforeAll(async () => {
     db = await migratedDatabase();
-    await new ScansService(db).recordScan(scanEvent());
+    const scans = new ScansService(db);
+    await scans.recordScan(scanEvent());
+    await scans.recordScanRequest({
+      commandId: 'c0000000-0000-4000-8000-000000000001',
+      endpointUuid: ENDPOINT,
+      requestedAt: '2026-11-02T10:01:00.000Z',
+    });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [EndpointsController],
@@ -44,7 +50,10 @@ describe('GET /endpoints', () => {
       .expect(200);
 
     expect(response.body).toMatchObject({ total: 1, page: 1, pageSize: 5 });
-    expect(response.body.items[0].uuid).toBe(ENDPOINT);
+    expect(response.body.items[0]).toMatchObject({
+      uuid: ENDPOINT,
+      scanRequestedAt: '2026-11-02T10:01:00.000Z',
+    });
   });
 
   it('rejects an unknown sort column', async () => {

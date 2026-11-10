@@ -154,4 +154,55 @@ describe('ScansService', () => {
     );
     expect(endpoint.rows[0].next_expected_at).toEqual(new Date('2026-11-02T10:05:00.000Z'));
   });
+
+  describe('pending scan', () => {
+    const COMMAND = 'c0000000-0000-4000-8000-000000000001';
+    const requested = {
+      commandId: COMMAND,
+      endpointUuid: ENDPOINT,
+      requestedAt: '2026-11-02T10:01:00.000Z',
+    };
+
+    async function pending() {
+      const { rows } = await db.query<{ scan_requested_at: Date | null }>(
+        'SELECT scan_requested_at FROM state.endpoints',
+      );
+      return rows[0].scan_requested_at;
+    }
+
+    beforeEach(async () => {
+      await scans.recordScan(scanEvent());
+    });
+
+    it('is open from the request until a report answers that command', async () => {
+      await scans.recordScanRequest(requested);
+      expect(await pending()).toEqual(new Date(requested.requestedAt));
+
+      // A report the endpoint sent on its own does not answer it.
+      await scans.recordScan(scanEvent({ receivedAt: '2026-11-02T10:02:00.000Z' }));
+      expect(await pending()).not.toBeNull();
+
+      await scans.recordScan(
+        scanEvent({ commandId: COMMAND, receivedAt: '2026-11-02T10:03:00.000Z' }),
+      );
+      expect(await pending()).toBeNull();
+    });
+
+    it('stays closed when the request arrives after its answer', async () => {
+      await scans.recordScan(scanEvent({ commandId: COMMAND }));
+
+      await scans.recordScanRequest(requested);
+
+      expect(await pending()).toBeNull();
+    });
+
+    it('keeps the newer request when an older one arrives late', async () => {
+      const newer = { ...requested, commandId: 'c0000000-0000-4000-8000-000000000002' };
+      await scans.recordScanRequest({ ...newer, requestedAt: '2026-11-02T10:05:00.000Z' });
+
+      await scans.recordScanRequest(requested);
+
+      expect(await pending()).toEqual(new Date('2026-11-02T10:05:00.000Z'));
+    });
+  });
 });

@@ -8,6 +8,7 @@ import {
   type ScanAnalyzedEvent,
   type ScanPersistedEvent,
   type ScanReceivedEvent,
+  type ScanRequestedEvent,
   type ThreatsDetectedEvent,
 } from '@window/contracts';
 import { type Database, enqueue } from '@window/database';
@@ -52,11 +53,21 @@ export class ScansService {
         ],
       );
 
+      if (event.commandId) {
+        // The report answers the endpoint's open scan command.
+        await tx.query(
+          `UPDATE state.endpoints SET scan_command_id = NULL, scan_requested_at = NULL
+            WHERE uuid = $1 AND scan_command_id = $2`,
+          [event.endpointUuid, event.commandId],
+        );
+      }
+
       const clean = hashes.length === 0;
       const inserted = await tx.query(
         `INSERT INTO state.scans (id, endpoint_uuid, communication_type, received_at,
-                                  next_expected_at, hashes, analyzed_at, malicious_count)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                                  next_expected_at, hashes, analyzed_at, malicious_count,
+                                  command_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (id) DO NOTHING`,
         [
           event.scanId,
@@ -68,6 +79,7 @@ export class ScansService {
           // Nothing executed, so there is nothing to analyse.
           clean ? event.receivedAt : null,
           clean ? 0 : null,
+          event.commandId ?? null,
         ],
       );
       if (inserted.rowCount === 0) {
@@ -84,6 +96,20 @@ export class ScansService {
       }
       return true;
     });
+  }
+
+  /**
+   * Marks the endpoint as waiting for a requested scan. Ignored when a report already answered
+   * that command, or a newer request is already recorded (events can arrive out of order).
+   */
+  async recordScanRequest(event: ScanRequestedEvent): Promise<void> {
+    await this.db.query(
+      `UPDATE state.endpoints SET scan_command_id = $2, scan_requested_at = $3
+        WHERE uuid = $1
+          AND (scan_requested_at IS NULL OR scan_requested_at < $3)
+          AND NOT EXISTS (SELECT 1 FROM state.scans WHERE command_id = $2)`,
+      [event.endpointUuid, event.commandId, event.requestedAt],
+    );
   }
 
   /** Stores the verdicts of a scan and, when threats were found, asks for their termination. */

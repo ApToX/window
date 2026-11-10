@@ -30,6 +30,8 @@ test.describe('on-demand scans', () => {
         endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threats' }),
       ).toBeVisible(),
     );
+    // The answer closes the pending scan, so it can be requested again.
+    await endpoints.eventually(() => expect(endpoints.scanButton(device.uuid)).toBeEnabled());
 
     // Answered, so the next request queues a new scan instead of reusing it.
     await expect
@@ -42,6 +44,7 @@ test.describe('on-demand scans', () => {
 
   test('scans for a disconnected endpoint wait, are merged, and go out when it connects', async ({
     page,
+    browser,
     request,
   }) => {
     const endpoints = new EndpointsPage(page);
@@ -52,8 +55,15 @@ test.describe('on-demand scans', () => {
 
     await endpoints.requestScan(device.uuid);
     await expect(page.getByText(/^Scan queued for/)).toBeVisible();
-    await endpoints.requestScan(device.uuid);
-    await expect(page.getByText(/^A scan is already waiting/)).toBeVisible();
+    await expect(endpoints.scanButton(device.uuid)).toBeDisabled();
+    expect((await requestScan(request, device.uuid)).alreadyPending).toBe(true);
+
+    // Another user sees the waiting scan and cannot request a second one.
+    const other = new EndpointsPage(await browser.newPage());
+    await other.goto();
+    await other.eventually(() => expect(other.row(device.uuid)).toContainText('Scan queued'));
+    await expect(other.scanButton(device.uuid)).toBeDisabled();
+    await other.page.close();
 
     await device.connect();
 

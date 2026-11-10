@@ -33,6 +33,16 @@ export interface ScanReceivedEvent {
   receivedAt: string;
 }
 
+/**
+ * `scan.requested`: a `scan` command was queued for an endpoint and stays open until a report
+ * answers it. Published by tcp-commander.
+ */
+export interface ScanRequestedEvent {
+  commandId: string;
+  endpointUuid: string;
+  requestedAt: string;
+}
+
 /** `scan.persisted`: the scan is stored and its hashes need analysing. Published by state-manager. */
 export interface ScanPersistedEvent {
   scanId: string;

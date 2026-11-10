@@ -20,6 +20,7 @@ const endpoint: EndpointSummary = {
   connected: false,
   threatsCount: 1,
   lastCommunicationType: CommunicationType.Rest,
+  scanRequestedAt: null,
 };
 
 /** Registered over TCP: connected, and has not said when it will report. */
@@ -31,6 +32,7 @@ const newcomer: EndpointSummary = {
   connected: true,
   threatsCount: 0,
   lastCommunicationType: CommunicationType.Tcp,
+  scanRequestedAt: null,
 };
 
 function mockEndpointsApi({ alreadyPending = false } = {}) {
@@ -155,6 +157,70 @@ describe('EndpointsPage', () => {
       `/api/endpoints/${UUID}/scan`,
       expect.objectContaining({ method: 'POST' }),
     );
+  });
+
+  it('shows a pending scan and keeps the scan button off until the endpoint answers', async () => {
+    mockApi({
+      'GET /api/endpoints': () => ({
+        items: [
+          { ...endpoint, scanRequestedAt: '2026-11-02T10:01:00.000Z' },
+          { ...newcomer, scanRequestedAt: '2026-11-02T10:01:00.000Z' },
+        ],
+        total: 2,
+        page: 1,
+        pageSize: 20,
+      }),
+    });
+    renderWithProviders(<EndpointsPage />);
+
+    expect(await screen.findByRole('button', { name: `Scan ${UUID}` })).toBeDisabled();
+    expect(screen.getByText(UUID).closest('tr')!).toHaveTextContent('Scan queued');
+    expect(screen.getByRole('button', { name: `Scan ${NEWCOMER}` })).toBeDisabled();
+    expect(screen.getByText(NEWCOMER).closest('tr')!).toHaveTextContent('Awaiting endpoint');
+  });
+
+  it('marks the endpoint as waiting for its scan as soon as the request is accepted', async () => {
+    mockEndpointsApi();
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: `Scan ${NEWCOMER}` }));
+
+    expect(await screen.findByText('Awaiting endpoint')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Scan ${NEWCOMER}` })).toBeDisabled();
+  });
+
+  it.each([
+    [
+      () => new Response(null, { status: 502 }),
+      'the scan service is unavailable, try again shortly',
+    ],
+    [() => new Response(null, { status: 500 }), 'the server failed (500)'],
+  ])('says why a scan request failed', async (respond, reason) => {
+    mockApi({
+      'GET /api/endpoints': () => ({ items: [endpoint], total: 1, page: 1, pageSize: 20 }),
+      [`POST /api/endpoints/${UUID}/scan`]: respond,
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: `Scan ${UUID}` }));
+
+    expect(
+      await screen.findByText(`Could not request a scan for 0b3f2d4e…5e6f: ${reason}.`),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Scan ${UUID}` })).toBeEnabled();
+  });
+
+  it('says when the Window server cannot be reached for a scan', async () => {
+    const fetch = mockApi({
+      'GET /api/endpoints': () => ({ items: [endpoint], total: 1, page: 1, pageSize: 20 }),
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+    const button = await screen.findByRole('button', { name: `Scan ${UUID}` });
+    fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    await user.click(button);
+
+    expect(await screen.findByText(/the Window server is unreachable/)).toBeInTheDocument();
   });
 
   it('shows an error with a retry when the API is unreachable', async () => {

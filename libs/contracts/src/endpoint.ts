@@ -51,6 +51,8 @@ export interface EndpointSummary {
   /** Malicious file count from the last report; null while that report is still being analysed. */
   threatsCount: number | null;
   lastCommunicationType: CommunicationType;
+  /** When a `scan` command was requested that the endpoint has not answered yet; null when none. */
+  scanRequestedAt: string | null;
 }
 
 /** Columns the endpoint list can be sorted by. */

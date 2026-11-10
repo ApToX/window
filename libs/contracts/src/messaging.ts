@@ -7,6 +7,7 @@ import type {
   ScanAnalyzedEvent,
   ScanPersistedEvent,
   ScanReceivedEvent,
+  ScanRequestedEvent,
   ThreatsDetectedEvent,
 } from './scan.js';
 
@@ -23,6 +24,7 @@ export const EXCHANGE = {
 /** Routing keys of the domain events; each is also the message `type` property. */
 export const ROUTING_KEY = {
   ScanReceived: 'scan.received',
+  ScanRequested: 'scan.requested',
   ScanPersisted: 'scan.persisted',
   ScanAnalyzed: 'scan.analyzed',
   ThreatsDetected: 'threats.detected',
@@ -38,6 +40,7 @@ export type RoutingKey = (typeof ROUTING_KEY)[keyof typeof ROUTING_KEY];
 /** Payload carried by each routing key. */
 export interface EventMap {
   [ROUTING_KEY.ScanReceived]: ScanReceivedEvent;
+  [ROUTING_KEY.ScanRequested]: ScanRequestedEvent;
   [ROUTING_KEY.ScanPersisted]: ScanPersistedEvent;
   [ROUTING_KEY.ScanAnalyzed]: ScanAnalyzedEvent;
   [ROUTING_KEY.ThreatsDetected]: ThreatsDetectedEvent;
@@ -65,6 +68,7 @@ export type Queue = (typeof QUEUE)[keyof typeof QUEUE];
 export const SUBSCRIPTIONS: Record<Queue, readonly RoutingKey[]> = {
   [QUEUE.StateManager]: [
     ROUTING_KEY.ScanReceived,
+    ROUTING_KEY.ScanRequested,
     ROUTING_KEY.ScanAnalyzed,
     ROUTING_KEY.EliminationReported,
     ROUTING_KEY.EndpointConnected,

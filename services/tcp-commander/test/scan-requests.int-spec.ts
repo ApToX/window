@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { type Database, migrate } from '@window/database';
+import { type Database, migrate, OutboxRelay } from '@window/database';
 import { createTestDatabase } from '@window/database/testing';
 import request from 'supertest';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
@@ -30,6 +30,7 @@ describe('POST /endpoints/:uuid/scan', () => {
         { provide: DATABASE, useValue: db },
         // No endpoint is connected: every scan waits for its endpoint.
         { provide: EndpointConnectionsService, useValue: { isConnected: () => false } },
+        { provide: OutboxRelay, useValue: { nudge: () => undefined } },
       ],
     }).compile();
 
@@ -58,6 +59,26 @@ describe('POST /endpoints/:uuid/scan', () => {
     expect(other.body.commandId).not.toBe(first.body.commandId);
 
     expect(await commands.due([ENDPOINT, OTHER], 0)).toHaveLength(2);
+
+    // Each new scan, not a repeated request, is announced once.
+    const { rows } = await db.query<{ message_id: string; payload: unknown }>(
+      `SELECT message_id::text AS message_id, payload FROM commander.outbox
+        WHERE routing_key = 'scan.requested' ORDER BY id`,
+    );
+    expect(rows).toEqual([
+      {
+        message_id: first.body.commandId,
+        payload: {
+          commandId: first.body.commandId,
+          endpointUuid: ENDPOINT,
+          requestedAt: expect.any(String),
+        },
+      },
+      {
+        message_id: other.body.commandId,
+        payload: expect.objectContaining({ endpointUuid: OTHER }),
+      },
+    ]);
   });
 
   it('queues a new scan once the previous one was answered', async () => {

@@ -42,10 +42,12 @@ export class EndpointsPage {
     return dialog;
   }
 
+  scanButton(uuid: string): Locator {
+    return this.row(uuid).getByRole('button', { name: `Scan ${uuid}` });
+  }
+
   async requestScan(uuid: string): Promise<void> {
-    await this.row(uuid)
-      .getByRole('button', { name: `Scan ${uuid}` })
-      .click();
+    await this.scanButton(uuid).click();
   }
 }
 

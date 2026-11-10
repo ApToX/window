@@ -1,9 +1,10 @@
-import type { Migration } from '@window/database';
+import { type Migration, outboxMigration } from '@window/database';
 
 /** tcp-commander owns the `commander` schema; no other service reads or writes it. */
 export const SCHEMA = 'commander';
 
 export const MIGRATIONS: readonly Migration[] = [
+  outboxMigration(SCHEMA),
   {
     id: '001-commands',
     sql: `
