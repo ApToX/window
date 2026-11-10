@@ -12,11 +12,32 @@ describe('App', () => {
     mockApi({ 'GET /api/endpoints': emptyPage, 'GET /api/malicious-hashes': emptyPage });
     const { user } = renderWithProviders(<App />);
 
+    await user.click(screen.getByRole('tab', { name: 'Endpoints' }));
     expect(await screen.findByRole('heading', { name: 'Endpoints' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Malicious hashes' }));
 
     expect(await screen.findByRole('heading', { name: 'Malicious hashes' })).toBeInTheDocument();
     expect(await screen.findByText('The malicious list is empty.')).toBeInTheDocument();
+  });
+
+  it('opens on the home page, reached again from the Window title, and leaves it from its links', async () => {
+    const emptyPage = () => ({ items: [], total: 0, page: 1, pageSize: 20 });
+    mockApi({ 'GET /api/endpoints': emptyPage, 'GET /api/malicious-hashes': emptyPage });
+    const { user } = renderWithProviders(<App />);
+
+    expect(screen.getByRole('heading', { name: 'Welcome to Window' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'How it works' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Endpoints' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Manage malicious hashes' }));
+    expect(await screen.findByRole('heading', { name: 'Malicious hashes' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Window home' }));
+    await user.click(screen.getByRole('button', { name: 'View endpoints' }));
+    expect(await screen.findByRole('heading', { name: 'Endpoints' })).toBeInTheDocument();
   });
 });

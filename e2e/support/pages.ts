@@ -6,6 +6,7 @@ export class EndpointsPage {
 
   async goto(): Promise<void> {
     await this.page.goto('/');
+    await this.page.getByRole('tab', { name: 'Endpoints' }).click();
     await expect(this.page.getByRole('heading', { name: 'Endpoints' })).toBeVisible();
   }
 
