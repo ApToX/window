@@ -39,6 +39,20 @@ describe('MaliciousHashesPage', () => {
     expect(within(table).getByText('EICAR test file')).toBeInTheDocument();
   });
 
+  it('fetches the list again when Refresh is clicked', async () => {
+    const { fetch } = mockHashesApi();
+    const { user } = renderWithProviders(<MaliciousHashesPage />);
+    const listCalls = () =>
+      fetch.mock.calls.filter(([input]) => String(input).startsWith('/api/malicious-hashes?'))
+        .length;
+
+    await screen.findByRole('table', { name: 'Malicious hashes' });
+    const before = listCalls();
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    await waitFor(() => expect(listCalls()).toBe(before + 1));
+  });
+
   it('rejects a malformed hash without calling the API', async () => {
     const { fetch } = mockHashesApi();
     const { user } = renderWithProviders(<MaliciousHashesPage />);

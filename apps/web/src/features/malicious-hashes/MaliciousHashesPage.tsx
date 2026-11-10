@@ -1,4 +1,5 @@
 import AddIcon from '@mui/icons-material/Add';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
@@ -43,9 +44,12 @@ export function MaliciousHashesPage() {
         title="Malicious hashes"
         subtitle="Known-malicious file hashes. Every scan result is compared with this list."
         actions={
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAdding(true)}>
-            Add hash
-          </Button>
+          <>
+            <RefreshButton query={query} />
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAdding(true)}>
+              Add hash
+            </Button>
+          </>
         }
       />
 
@@ -90,5 +94,24 @@ export function MaliciousHashesPage() {
         </Typography>
       </ConfirmDialog>
     </>
+  );
+}
+
+/**
+ * Subscribes to the list query on its own, so the fetch start and end of every poll re-render
+ * only this button instead of the whole page and table.
+ */
+function RefreshButton({ query }: { query: HashListQuery }) {
+  const { isFetching, refetch } = useMaliciousHashes(query);
+  return (
+    <Button
+      variant="outlined"
+      startIcon={<RefreshIcon />}
+      loading={isFetching}
+      loadingPosition="start"
+      onClick={() => void refetch()}
+    >
+      Refresh
+    </Button>
   );
 }

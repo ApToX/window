@@ -79,4 +79,12 @@ export class MaliciousHashesPage {
   row(hash: string): Locator {
     return this.page.getByRole('row').filter({ hasText: hash });
   }
+
+  /** Re-runs `assertion` after clicking Refresh until it passes, instead of waiting for polling. */
+  async eventually(assertion: () => Promise<void>, timeout = 20_000): Promise<void> {
+    await expect(async () => {
+      await this.page.getByRole('button', { name: 'Refresh' }).click();
+      await assertion();
+    }).toPass({ timeout, intervals: [500, 1_000, 2_000] });
+  }
 }
