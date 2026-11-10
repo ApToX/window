@@ -128,6 +128,29 @@ describe('EndpointsPage', () => {
     expect(within(dialog).getByText('Eliminated')).toBeInTheDocument();
   });
 
+  it('pages a long threat list', async () => {
+    const threats = Array.from({ length: 60 }, (_, index) => ({
+      hash: index.toString(16).padStart(32, '0'),
+      status: EliminationStatus.Pending,
+      detectedAt: '2026-11-02T10:00:00.000Z',
+      updatedAt: '2026-11-02T10:00:01.000Z',
+    }));
+    mockApi({
+      'GET /api/endpoints': () => ({ items: [{ ...endpoint, threatsCount: 60 }], total: 1 }),
+      [`GET /api/endpoints/${UUID}/threats`]: () => threats,
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Show 60 threats' }));
+    const table = await within(await screen.findByRole('dialog')).findByRole('table');
+    expect(within(table).getAllByRole('row')).toHaveLength(26); // header + 25
+    expect(within(table).getByText(threats[0].hash)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(within(table).queryByText(threats[0].hash)).not.toBeInTheDocument();
+    expect(within(table).getByText(threats[25].hash)).toBeInTheDocument();
+  });
+
   it('sends a scan to a connected endpoint', async () => {
     mockEndpointsApi();
     const { user } = renderWithProviders(<EndpointsPage />);

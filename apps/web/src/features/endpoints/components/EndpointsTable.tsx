@@ -17,7 +17,7 @@ import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import TableSortLabel from '@mui/material/TableSortLabel';
-import Tooltip from '@mui/material/Tooltip';
+import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import Typography from '@mui/material/Typography';
 import type { EndpointSortField, EndpointSummary, Page } from '@window/contracts';
 import { CopyButton } from '../../../shared/components/CopyButton';
@@ -144,9 +144,9 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
         <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
           <EndpointStateChip state={endpoint.state} />
           {endpoint.connected && (
-            <Tooltip title="Connected over TCP">
+            <LazyTooltip title="Connected over TCP">
               <CableIcon color="success" fontSize="small" titleAccess="Connected over TCP" />
-            </Tooltip>
+            </LazyTooltip>
           )}
         </Stack>
       </TableCell>
@@ -160,18 +160,18 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
             color={overdue ? 'warning.main' : undefined}
           />
         ) : (
-          <Tooltip title="The endpoint has not said when it will report">
+          <LazyTooltip title="The endpoint has not said when it will report">
             <Typography variant="body2" color="text.disabled">
               —
             </Typography>
-          </Tooltip>
+          </LazyTooltip>
         )}
       </TableCell>
       <TableCell align="right">
         {endpoint.threatsCount === null ? (
-          <Tooltip title="The last report is still being checked against the malicious list">
+          <LazyTooltip title="The last report is still being checked against the malicious list">
             <Chip label="Analysing…" variant="outlined" />
-          </Tooltip>
+          </LazyTooltip>
         ) : endpoint.threatsCount > 0 ? (
           <Chip
             icon={<GppMaybeIcon />}
@@ -198,7 +198,7 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
         {endpoint.scanRequestedAt ? (
           // One open scan per endpoint: the button stays off until the endpoint answers it.
           // A badge, not a chip beside it, so the column keeps its width and the button stays in view.
-          <Tooltip
+          <LazyTooltip
             title={`${endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}: requested ${formatRelative(
               endpoint.scanRequestedAt,
             )}, ${
@@ -219,9 +219,9 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
                 {endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}
               </Box>
             </Badge>
-          </Tooltip>
+          </LazyTooltip>
         ) : (
-          <Tooltip
+          <LazyTooltip
             title={
               endpoint.connected
                 ? 'Scan now over TCP'
@@ -231,7 +231,7 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
             <IconButton aria-label={`Scan ${endpoint.uuid}`} onClick={() => onScan(endpoint)}>
               <RadarIcon />
             </IconButton>
-          </Tooltip>
+          </LazyTooltip>
         )}
       </TableCell>
     </TableRow>

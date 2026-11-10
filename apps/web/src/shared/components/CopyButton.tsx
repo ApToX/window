@@ -1,7 +1,7 @@
 import CheckIcon from '@mui/icons-material/Check';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import IconButton from '@mui/material/IconButton';
-import Tooltip from '@mui/material/Tooltip';
+import { LazyTooltip } from './LazyTooltip';
 import { useState } from 'react';
 
 interface CopyButtonProps {
@@ -19,10 +19,10 @@ export function CopyButton({ value, label }: CopyButtonProps) {
   }
 
   return (
-    <Tooltip title={copied ? 'Copied' : label}>
+    <LazyTooltip title={copied ? 'Copied' : label}>
       <IconButton size="small" aria-label={label} onClick={() => void copy()}>
         {copied ? <CheckIcon fontSize="inherit" /> : <ContentCopyIcon fontSize="inherit" />}
       </IconButton>
-    </Tooltip>
+    </LazyTooltip>
   );
 }

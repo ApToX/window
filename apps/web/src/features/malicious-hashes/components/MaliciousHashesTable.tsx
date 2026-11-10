@@ -10,7 +10,7 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import Tooltip from '@mui/material/Tooltip';
+import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import Typography from '@mui/material/Typography';
 import type { MaliciousHash, Page } from '@window/contracts';
 import { CopyButton } from '../../../shared/components/CopyButton';
@@ -76,11 +76,11 @@ export function MaliciousHashesTable({
                   <RelativeTime value={entry.createdAt} />
                 </TableCell>
                 <TableCell align="right">
-                  <Tooltip title="Remove from the list">
+                  <LazyTooltip title="Remove from the list">
                     <IconButton aria-label={`Remove ${entry.hash}`} onClick={() => onRemove(entry)}>
                       <DeleteOutlinedIcon />
                     </IconButton>
-                  </Tooltip>
+                  </LazyTooltip>
                 </TableCell>
               </TableRow>
             ))}

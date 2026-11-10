@@ -73,17 +73,7 @@ export function EndpointsPage() {
             ? 'Endpoint devices, their state and detected threats'
             : `${total} endpoint${total === 1 ? '' : 's'} · refreshes every ${REFRESH_INTERVAL_MS / 1000} s`
         }
-        actions={
-          <Button
-            variant="outlined"
-            startIcon={<RefreshIcon />}
-            loading={endpoints.isFetching}
-            loadingPosition="start"
-            onClick={() => void endpoints.refetch()}
-          >
-            Refresh
-          </Button>
-        }
+        actions={<RefreshButton query={query} />}
       />
 
       {endpoints.isError && !endpoints.data && (
@@ -121,6 +111,25 @@ export function EndpointsPage() {
         onClose={() => setThreatsOpen(false)}
       />
     </>
+  );
+}
+
+/**
+ * Subscribes to the list query on its own, so the fetch start and end of every poll re-render
+ * only this button instead of the whole page and table.
+ */
+function RefreshButton({ query }: { query: EndpointQuery }) {
+  const { isFetching, refetch } = useEndpoints(query);
+  return (
+    <Button
+      variant="outlined"
+      startIcon={<RefreshIcon />}
+      loading={isFetching}
+      loadingPosition="start"
+      onClick={() => void refetch()}
+    >
+      Refresh
+    </Button>
   );
 }
 

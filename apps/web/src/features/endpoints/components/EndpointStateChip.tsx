@@ -2,7 +2,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import HighlightOffIcon from '@mui/icons-material/HighlightOff';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Chip, { type ChipProps } from '@mui/material/Chip';
-import Tooltip from '@mui/material/Tooltip';
+import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import { EndpointState } from '@window/contracts';
 import type { ReactElement } from 'react';
 
@@ -33,8 +33,8 @@ const APPEARANCE: Record<
 export function EndpointStateChip({ state }: { state: EndpointState }) {
   const { label, color, icon, hint } = APPEARANCE[state];
   return (
-    <Tooltip title={hint}>
+    <LazyTooltip title={hint}>
       <Chip label={label} color={color} icon={icon} variant="outlined" />
-    </Tooltip>
+    </LazyTooltip>
   );
 }
