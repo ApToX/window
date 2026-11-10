@@ -1,0 +1,164 @@
+# state-manager
+
+The **only writer** of endpoint, scan and threat data. It applies scan reports, verdicts,
+elimination results and TCP connection events from RabbitMQ. It publishes the next step of the
+scan chain through a transactional outbox, and serves the endpoint list (state, sorting,
+pagination) to api-gateway.
+
+System-wide design: [docs/architecture.md](../../docs/architecture.md) ·
+reasoning: [docs/architecture-decisions.md](../../docs/architecture-decisions.md) (D3, D4, D6, D8).
+
+## Run
+
+From the repository root:
+
+| Goal | Command |
+| --- | --- |
+| Whole stack in Docker | `docker compose up --build` |
+| Only this service on the host, watch mode | `npm run infra:up`, then `npm run dev -w services/state-manager` |
+| Production build | `npm run build -w services/state-manager`, then `npm start -w services/state-manager` |
+| Docker image | `docker build --build-arg SERVICE=state-manager .` |
+
+On the host, set `RABBITMQ_URL=amqp://window:window@localhost:5672`. The default URL logs in as
+`guest`, and the Compose broker has no such user.
+
+On start, the service migrates the `state` schema before anything can use the database. Consumers
+then register their handlers, and consuming and the outbox relay start on application bootstrap.
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3001` | Internal HTTP port (not published by Compose) |
+| `DATABASE_URL` | `postgres://window:window@localhost:5432/window` | Postgres |
+| `RABBITMQ_URL` | `amqp://localhost:5672` | Broker |
+| `INACTIVE_AFTER_MS` | `86400000` (1 day) | How long after its last contact an overdue endpoint stays unstable before it is shown as inactive |
+
+## Internal API
+
+Called by api-gateway only. Unknown query parameters are rejected (`400`).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/endpoints` | `page` (≥ 1, default 1), `pageSize` (1–100, default 20), `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`, default `lastSeenAt`), `sortDir` (default `desc`) → `Page<EndpointSummary>` |
+| `GET` | `/endpoints/:uuid/threats` | `Threat[]` of the endpoint's last scan; `404` for an unknown endpoint |
+| `GET` | `/health` | Liveness |
+
+## Messaging
+
+Queue `window.state-manager` (quorum), shared by all instances.
+
+| Consumes | Handler | Effect |
+| --- | --- | --- |
+| `scan.received` | `ScansService.recordScan` | Upsert the endpoint, insert the scan, outbox `scan.persisted` (skipped for a clean, empty scan) |
+| `scan.analyzed` | `ScansService.recordVerdicts` | Mark the scan analysed, insert threats as `pending`, outbox `threats.detected` with a new `commandId` |
+| `elimination.reported` | `ScansService.recordElimination` | Set threats to `eliminated` / `failed`; the answer counts as TCP contact |
+| `endpoint.connected` | `ConnectionsService.connected` | Create the endpoint if new, record the connection and its lease |
+| `endpoint.disconnected` | `ConnectionsService.disconnected` | Clear that connection; the disconnect time is the last contact |
+| `connections.present` | `ConnectionsService.present` | Extend the leases of the listed connections |
+
+| Publishes (via outbox) | When |
+| --- | --- |
+| `scan.persisted` | A new scan with at least one hash was stored |
+| `threats.detected` | Verdicts found at least one malicious hash |
+
+## Architecture
+
+```text
+src/
+├── main.ts                     bootstrap
+├── config/                     stateManagerConfig
+├── database/                   DatabaseModule (async provider: migrate, then expose), migrations
+├── messaging/                  MessageBus + OutboxRelay; parkOnPermanentDbError
+├── scans/                      write side: ScansService + ScanEventsConsumer
+├── connections/                TCP presence: ConnectionsService + ConnectionEventsConsumer
+├── endpoints/                  read side: EndpointsService, controller, query DTO
+└── health/
+test/                           integration tests on PGlite + shared fixtures
+```
+
+## Design
+
+**Single writer** (D3). No other service touches the `state` schema, so there are no write races
+between services. Other services learn about endpoints only through events.
+
+**Idempotent handlers** (D4). Delivery is at least once, so every handler can safely run twice:
+
+- `scans.id = scanId` with `ON CONFLICT DO NOTHING`. A redelivered report changes nothing and
+  enqueues nothing.
+- Verdicts apply only while `analyzed_at IS NULL`. Threats use `(scan_id, hash)` as their key.
+- Elimination updates change a row only when the status differs.
+- Connection events are tied to their `connectionId`. An older `endpoint.connected` is ignored, and
+  a disconnect or presence event applies only to the connection it names. A disconnect clears the
+  id, so a late presence event cannot revive the connection.
+
+**Out-of-order tolerant.** Instances consume in parallel. `last_seen_at` only moves forward, and an
+older report never overwrites newer endpoint fields (`WHERE e.last_seen_at <= EXCLUDED.last_seen_at`).
+
+**Transactional outbox.** Events are written to `state.outbox` in the same transaction as the data.
+`OutboxRelay` from `@window/database` publishes them with confirms. It polls every 1 s, and
+consumers nudge it right after a commit. It claims rows with `FOR UPDATE SKIP LOCKED`, so several
+instances can relay side by side. Published rows are purged after 24 h.
+
+**State is computed when read** (D6). No state column and no scheduler. In SQL:
+
+| Rank | State | Rule |
+| --- | --- | --- |
+| 0 | active | `connected_until > now`, or `now <= next_expected_at` |
+| 1 | unstable | otherwise, and `now - last_seen_at < INACTIVE_AFTER_MS` (no next expected time counts as overdue) |
+| 2 | inactive | otherwise |
+
+Sorting by `state` sorts by this rank (severity), not alphabetically. Ties and `NULL`s are ordered
+deterministically: `NULLS LAST`, then `uuid`.
+
+**`threatsCount` is honest about pending analysis.** It is `NULL` while the last scan still waits
+for verdicts, so a scan that has not been checked never looks clean. It is `0` for a clean, empty
+scan, which is marked as analysed on insert.
+
+**Errors are sorted into retryable and permanent.** Postgres data and constraint errors (SQLSTATE
+classes 22 and 23) become `NonRetryableError` and are parked at once. Verdicts for a scan that was
+never stored are parked too. Anything else, such as a database outage, goes through the retry
+queue (5 s delay, 10 attempts).
+
+## Data
+
+Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`,
+`001-endpoints-scans-threats`, `002-endpoint-connections`).
+
+| Table | Key | Columns | Indexes |
+| --- | --- | --- | --- |
+| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `connection_id`, `connected_at`, `connected_until` | `last_seen_at`, `next_expected_at` |
+| `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count` | `(endpoint_uuid, received_at DESC)` |
+| `threats` | `(scan_id, hash)` | `endpoint_uuid` → endpoints, `status` (`pending`/`eliminated`/`failed`), `detected_at`, `updated_at` | `endpoint_uuid` |
+| `outbox` | `id` bigserial | `message_id`, `routing_key`, `payload jsonb`, `created_at`, `published_at` | partial on `id WHERE published_at IS NULL` |
+| `schema_migrations` | `id` | `applied_at` | |
+
+Scans and threats are kept indefinitely; only the last scan per endpoint is shown. Retention is an
+open question.
+
+## Performance and scaling
+
+- **Consumers scale horizontally** as competing consumers on one queue. Correctness comes from the
+  database (upserts, guarded updates), not from message order. Each instance holds up to 20
+  unacknowledged messages (prefetch) and a pool of 10 Postgres connections.
+- **Each event is one short transaction** with 1–3 statements. Threats and connection batches are
+  written in one statement each with `unnest`, not row by row.
+- **The endpoint list is one query plus a `count(*)`**, run in parallel. State and threats count
+  are computed per row, so sorting by `state` or `threatsCount` scans every endpoint. That is fine
+  for thousands of endpoints. Beyond that the options are: keyset instead of offset pagination,
+  read replicas, a materialised state column kept by a sweeper, and time partitions for `scans` and
+  `threats` (architecture § 7).
+- **Postgres is the ceiling.** One primary carries every write and the read API.
+- **Known inefficiency** (decisions § 7, item 11): clean reports and clean verdicts write no outbox
+  rows but still nudge the relay. This costs empty passes under heavy, mostly clean traffic.
+
+## Tests
+
+```bash
+npm test -w services/state-manager
+```
+
+| Level | Files | Covers |
+| --- | --- | --- |
+| Unit | `src/**/*.spec.ts` | Consumers (routing, parking on permanent errors, relay nudges), query DTO validation |
+| Integration | `test/*.int-spec.ts` | Real SQL on in-process Postgres (PGlite): idempotent scans and verdicts, out-of-order reports, connection leases and stale events, state derivation and thresholds, sorting and pagination, the HTTP API |

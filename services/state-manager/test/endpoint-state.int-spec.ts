@@ -1,0 +1,202 @@
+import { EndpointState } from '@window/contracts';
+import type { Database } from '@window/database';
+import { ConnectionsService } from '../src/connections/connections.service.js';
+import { EndpointsService } from '../src/endpoints/endpoints.service.js';
+import { ScansService } from '../src/scans/scans.service.js';
+import { config, ENDPOINT, MALWARE, migratedDatabase, scanEvent } from './fixtures.js';
+
+const ACTIVE = '11111111-1111-4111-8111-111111111111';
+const UNSTABLE = '22222222-2222-4222-8222-222222222222';
+const INACTIVE = '33333333-3333-4333-8333-333333333333';
+const NOW = new Date('2026-11-02T12:00:00.000Z');
+
+const base = { page: 1, pageSize: 20, sortBy: 'state', sortDir: 'asc' } as const;
+const CONNECTION = '44444444-4444-4444-8444-444444444444';
+
+describe('EndpointsService', () => {
+  let db: Database;
+  let endpoints: EndpointsService;
+  let scans: ScansService;
+  let connections: ConnectionsService;
+
+  beforeEach(async () => {
+    db = await migratedDatabase();
+    endpoints = new EndpointsService(db, config);
+    scans = new ScansService(db);
+    connections = new ConnectionsService(db);
+  });
+
+  async function stateOf(uuid: string, now = NOW) {
+    const page = await endpoints.list(base, now);
+    return page.items.find((item) => item.uuid === uuid);
+  }
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  async function seedThreeStates(): Promise<void> {
+    // Expected again in the future.
+    await scans.recordScan(
+      scanEvent({
+        endpointUuid: ACTIVE,
+        receivedAt: '2026-11-02T11:55:00Z',
+        nextExpectedAt: '2026-11-02T12:05:00Z',
+        hashes: [],
+      }),
+    );
+    // Missed its call 50 minutes ago, last contact one hour ago.
+    await scans.recordScan(
+      scanEvent({
+        endpointUuid: UNSTABLE,
+        receivedAt: '2026-11-02T11:00:00Z',
+        nextExpectedAt: '2026-11-02T11:10:00Z',
+        hashes: [],
+      }),
+    );
+    // Missed its call and was last seen more than a day ago.
+    await scans.recordScan(
+      scanEvent({
+        endpointUuid: INACTIVE,
+        receivedAt: '2026-11-01T11:00:00Z',
+        nextExpectedAt: '2026-11-01T11:10:00Z',
+        hashes: [],
+      }),
+    );
+  }
+
+  it('derives active, unstable and inactive from the contact timestamps', async () => {
+    await seedThreeStates();
+
+    const page = await endpoints.list(base, NOW);
+
+    expect(page.items.map((item) => [item.uuid, item.state])).toEqual([
+      [ACTIVE, EndpointState.Active],
+      [UNSTABLE, EndpointState.Unstable],
+      [INACTIVE, EndpointState.Inactive],
+    ]);
+  });
+
+  it('honours a configured inactivity threshold', async () => {
+    await seedThreeStates();
+    const strict = new EndpointsService(db, { ...config, inactiveAfterMs: 30 * 60 * 1000 });
+
+    const page = await strict.list(base, NOW);
+
+    expect(page.items.find((item) => item.uuid === UNSTABLE)?.state).toBe(EndpointState.Inactive);
+  });
+
+  it('sorts and paginates on the server and reports the total', async () => {
+    await seedThreeStates();
+
+    const page = await endpoints.list(
+      { page: 2, pageSize: 2, sortBy: 'lastSeenAt', sortDir: 'desc' },
+      NOW,
+    );
+
+    expect(page.total).toBe(3);
+    expect(page.items.map((item) => item.uuid)).toEqual([INACTIVE]);
+  });
+
+  it('counts the threats of the last scan only', async () => {
+    const first = scanEvent({ receivedAt: '2026-11-02T10:00:00Z' });
+    await scans.recordScan(first);
+
+    const [analysing] = (await endpoints.list(base, NOW)).items;
+    expect(analysing.threatsCount).toBeNull();
+
+    await scans.recordVerdicts({
+      scanId: first.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: [MALWARE],
+    });
+
+    const [withThreat] = (await endpoints.list(base, NOW)).items;
+    expect(withThreat.threatsCount).toBe(1);
+    expect(await endpoints.lastScanThreats(ENDPOINT)).toMatchObject([
+      { hash: MALWARE, status: 'pending' },
+    ]);
+
+    await scans.recordScan(scanEvent({ receivedAt: '2026-11-02T11:00:00Z', hashes: [] }));
+
+    const [clean] = (await endpoints.list(base, NOW)).items;
+    expect(clean.threatsCount).toBe(0);
+    expect(await endpoints.lastScanThreats(ENDPOINT)).toEqual([]);
+  });
+
+  it('keeps a connected endpoint active even past its next expected time', async () => {
+    await seedThreeStates();
+    await connections.connected({
+      endpointUuid: INACTIVE,
+      connectionId: CONNECTION,
+      connectedAt: '2026-11-02T11:59:00Z',
+      connectedUntil: '2026-11-02T12:01:00Z',
+    });
+
+    expect(await stateOf(INACTIVE)).toMatchObject({
+      state: EndpointState.Active,
+      connected: true,
+      // Saying hello without a next expected time keeps the one it gave before.
+      nextExpectedAt: '2026-11-01T11:10:00.000Z',
+    });
+  });
+
+  it('turns unstable once the connection lease runs out', async () => {
+    await connections.connected({
+      endpointUuid: ACTIVE,
+      connectionId: CONNECTION,
+      connectedAt: '2026-11-02T11:00:00Z',
+      connectedUntil: '2026-11-02T11:01:30Z',
+      nextExpectedAt: '2026-11-02T11:05:00Z',
+    });
+
+    expect(await stateOf(ACTIVE)).toMatchObject({
+      state: EndpointState.Unstable,
+      connected: false,
+    });
+  });
+
+  it('treats an endpoint that never gave a next expected time as overdue once disconnected', async () => {
+    const connection = { endpointUuid: ACTIVE, connectionId: CONNECTION };
+    await connections.connected({
+      ...connection,
+      connectedAt: '2026-11-02T11:58:00Z',
+      connectedUntil: '2026-11-02T12:30:00Z',
+    });
+    expect(await stateOf(ACTIVE)).toMatchObject({
+      state: EndpointState.Active,
+      nextExpectedAt: null,
+    });
+
+    await connections.disconnected({ ...connection, disconnectedAt: '2026-11-02T11:59:00Z' });
+
+    expect(await stateOf(ACTIVE)).toMatchObject({
+      state: EndpointState.Unstable,
+      connected: false,
+      nextExpectedAt: null,
+      lastSeenAt: '2026-11-02T11:59:00.000Z',
+    });
+    expect(await stateOf(ACTIVE, new Date('2026-11-03T12:00:00Z'))).toMatchObject({
+      state: EndpointState.Inactive,
+    });
+  });
+
+  it('sorts endpoints without a next expected time last in both directions', async () => {
+    await seedThreeStates();
+    await connections.connected({
+      endpointUuid: ENDPOINT,
+      connectionId: CONNECTION,
+      connectedAt: '2026-11-02T11:59:00Z',
+      connectedUntil: '2026-11-02T12:30:00Z',
+    });
+
+    for (const sortDir of ['asc', 'desc'] as const) {
+      const page = await endpoints.list({ ...base, sortBy: 'nextExpectedAt', sortDir }, NOW);
+      expect(page.items.at(-1)?.uuid).toBe(ENDPOINT);
+    }
+  });
+
+  it('returns undefined for the threats of an unknown endpoint', async () => {
+    await expect(endpoints.lastScanThreats(ACTIVE)).resolves.toBeUndefined();
+  });
+});

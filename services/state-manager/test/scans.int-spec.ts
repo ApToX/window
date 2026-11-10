@@ -1,0 +1,157 @@
+import { CommunicationType, EliminationStatus, ROUTING_KEY } from '@window/contracts';
+import type { Database } from '@window/database';
+import { NonRetryableError } from '@window/messaging';
+import { ScansService } from '../src/scans/scans.service.js';
+import { BENIGN, ENDPOINT, MALWARE, migratedDatabase, outbox, scanEvent } from './fixtures.js';
+
+describe('ScansService', () => {
+  let db: Database;
+  let scans: ScansService;
+
+  beforeEach(async () => {
+    db = await migratedDatabase();
+    scans = new ScansService(db);
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  async function endpointRow() {
+    const { rows } = await db.query<{
+      last_seen_at: Date;
+      last_communication_type: string;
+      last_scan_id: string;
+    }>('SELECT last_seen_at, last_communication_type, last_scan_id FROM state.endpoints');
+    return rows[0];
+  }
+
+  it('creates the endpoint on its first report and queues the hashes for analysis', async () => {
+    const scan = scanEvent({ hashes: [MALWARE.toUpperCase(), BENIGN, BENIGN] });
+
+    await expect(scans.recordScan(scan)).resolves.toBe(true);
+
+    expect((await endpointRow()).last_scan_id).toBe(scan.scanId);
+    expect(await outbox(db)).toEqual([
+      {
+        routing_key: ROUTING_KEY.ScanPersisted,
+        payload: { scanId: scan.scanId, endpointUuid: ENDPOINT, hashes: [MALWARE, BENIGN] },
+      },
+    ]);
+  });
+
+  it('ignores a redelivered scan', async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+
+    await expect(scans.recordScan(scan)).resolves.toBe(false);
+    expect(await outbox(db)).toHaveLength(1);
+  });
+
+  it('creates an endpoint whose first report came over TCP', async () => {
+    await expect(
+      scans.recordScan(scanEvent({ communicationType: CommunicationType.Tcp })),
+    ).resolves.toBe(true);
+
+    expect((await endpointRow()).last_communication_type).toBe(CommunicationType.Tcp);
+  });
+
+  it('records the channel of the latest report', async () => {
+    await scans.recordScan(scanEvent());
+    await scans.recordScan(
+      scanEvent({ communicationType: CommunicationType.Tcp, receivedAt: '2026-11-02T10:05:00Z' }),
+    );
+
+    expect((await endpointRow()).last_communication_type).toBe(CommunicationType.Tcp);
+  });
+
+  it('does not move last seen backwards when an older report arrives late', async () => {
+    const newer = scanEvent({ receivedAt: '2026-11-02T11:00:00.000Z' });
+    await scans.recordScan(newer);
+    await scans.recordScan(scanEvent({ receivedAt: '2026-11-02T10:00:00.000Z' }));
+
+    const row = await endpointRow();
+    expect(new Date(row.last_seen_at).toISOString()).toBe(newer.receivedAt);
+    expect(row.last_scan_id).toBe(newer.scanId);
+  });
+
+  it('marks a scan without hashes as analysed and publishes nothing', async () => {
+    await scans.recordScan(scanEvent({ hashes: [] }));
+
+    expect(await outbox(db)).toEqual([]);
+  });
+
+  it('stores threats and asks for termination once, even when verdicts are redelivered', async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+    const verdicts = { scanId: scan.scanId, endpointUuid: ENDPOINT, maliciousHashes: [MALWARE] };
+
+    await expect(scans.recordVerdicts(verdicts)).resolves.toBe(true);
+    await expect(scans.recordVerdicts(verdicts)).resolves.toBe(false);
+
+    const detected = (await outbox(db)).filter(
+      (row) => row.routing_key === ROUTING_KEY.ThreatsDetected,
+    );
+    expect(detected).toHaveLength(1);
+    expect(detected[0].payload).toMatchObject({ scanId: scan.scanId, hashes: [MALWARE] });
+  });
+
+  it('parks verdicts for a scan it never stored', async () => {
+    await expect(
+      scans.recordVerdicts({
+        scanId: '00000000-0000-4000-8000-999999999999',
+        endpointUuid: ENDPOINT,
+        maliciousHashes: [],
+      }),
+    ).rejects.toBeInstanceOf(NonRetryableError);
+  });
+
+  it('applies elimination results and counts the answer as TCP contact', async () => {
+    const scan = scanEvent({ receivedAt: '2026-11-02T10:00:00.000Z' });
+    await scans.recordScan(scan);
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: [MALWARE],
+    });
+
+    await scans.recordElimination({
+      commandId: 'c-1',
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      results: [{ hash: MALWARE, status: EliminationStatus.Eliminated }],
+      receivedAt: '2026-11-02T10:01:00.000Z',
+      nextExpectedAt: '2026-11-02T10:30:00.000Z',
+    });
+
+    const { rows } = await db.query<{ status: string }>('SELECT status FROM state.threats');
+    expect(rows).toEqual([{ status: EliminationStatus.Eliminated }]);
+    const endpoint = await db.query<{
+      last_seen_at: Date;
+      next_expected_at: Date;
+      last_communication_type: string;
+    }>('SELECT last_seen_at, next_expected_at, last_communication_type FROM state.endpoints');
+    expect(endpoint.rows[0]).toEqual({
+      last_seen_at: new Date('2026-11-02T10:01:00.000Z'),
+      next_expected_at: new Date('2026-11-02T10:30:00.000Z'),
+      last_communication_type: CommunicationType.Tcp,
+    });
+  });
+
+  it('keeps the next expected time when an answer does not give one', async () => {
+    await scans.recordScan(scanEvent({ nextExpectedAt: '2026-11-02T10:05:00.000Z' }));
+
+    await scans.recordElimination({
+      commandId: 'c-1',
+      scanId: '00000000-0000-4000-8000-999999999999',
+      endpointUuid: ENDPOINT,
+      results: [],
+      receivedAt: '2026-11-02T10:01:00.000Z',
+    });
+
+    const endpoint = await db.query<{ next_expected_at: Date }>(
+      'SELECT next_expected_at FROM state.endpoints',
+    );
+    expect(endpoint.rows[0].next_expected_at).toEqual(new Date('2026-11-02T10:05:00.000Z'));
+  });
+});
