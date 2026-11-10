@@ -1,0 +1,99 @@
+import type { ConsumeMessage } from 'amqplib';
+
+/** Thrown by a handler when retrying cannot help; the message is parked straight away. */
+export class NonRetryableError extends Error {
+  override readonly name = 'NonRetryableError';
+}
+
+/** Header counting how many times a message went through the retry queue. */
+export const RETRY_COUNT_HEADER = 'x-window-retry-count';
+
+export interface MessageMeta {
+  routingKey: string;
+  messageId?: string;
+  /** 0 on the first delivery, then 1, 2, … after each retry. */
+  attempt: number;
+}
+
+export type MessageHandler<T = unknown> = (payload: T, meta: MessageMeta) => Promise<void> | void;
+
+export interface BusLogger {
+  log(message: string): void;
+  warn(message: string): void;
+  error(message: string, trace?: string): void;
+}
+
+/** The channel operations a delivery can end in. */
+export interface DeliveryChannel {
+  ack(message: ConsumeMessage): void;
+  nack(message: ConsumeMessage, allUpTo?: boolean, requeue?: boolean): void;
+  /** Copies the message to the retry queue; resolves once the broker confirms the copy. */
+  retry(message: ConsumeMessage, attempt: number): Promise<void>;
+}
+
+export type Outcome = 'acked' | 'retried' | 'parked' | 'requeued';
+
+/**
+ * Settles one delivery. The original is acknowledged only after the handler succeeded or a copy
+ * is safely in the retry queue, so a crash at any point redelivers rather than loses it.
+ */
+export class Dispatcher {
+  constructor(
+    private readonly channel: DeliveryChannel,
+    private readonly handlers: ReadonlyMap<string, MessageHandler>,
+    private readonly maxRetries: number,
+    private readonly logger: BusLogger,
+  ) {}
+
+  async dispatch(message: ConsumeMessage): Promise<Outcome> {
+    const routingKey = String(message.properties.type ?? message.fields.routingKey);
+    const attempt = Number(message.properties.headers?.[RETRY_COUNT_HEADER] ?? 0);
+    const label = `${routingKey} ${message.properties.messageId ?? ''}`.trim();
+
+    const handler = this.handlers.get(routingKey);
+    if (!handler) {
+      return this.park(message, `${label}: no handler registered`);
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(message.content.toString('utf8'));
+    } catch {
+      return this.park(message, `${label}: body is not valid JSON`);
+    }
+
+    try {
+      await handler(payload, { routingKey, messageId: message.properties.messageId, attempt });
+      this.channel.ack(message);
+      return 'acked';
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+
+      if (error instanceof NonRetryableError) {
+        return this.park(message, `${label}: ${reason}`);
+      }
+      if (attempt >= this.maxRetries) {
+        return this.park(message, `${label}: gave up after ${attempt} retries: ${reason}`);
+      }
+
+      try {
+        await this.channel.retry(message, attempt + 1);
+        this.channel.ack(message);
+        this.logger.warn(`${label}: attempt ${attempt + 1} failed, retrying: ${reason}`);
+        return 'retried';
+      } catch (retryError) {
+        // The broker is unreachable; leave the original where it is.
+        this.logger.error(`${label}: could not schedule a retry`, String(retryError));
+        this.channel.nack(message, false, true);
+        return 'requeued';
+      }
+    }
+  }
+
+  /** Rejecting without requeue dead-letters the message into the service's parking queue. */
+  private park(message: ConsumeMessage, reason: string): Outcome {
+    this.logger.error(`Parking message: ${reason}`);
+    this.channel.nack(message, false, false);
+    return 'parked';
+  }
+}
