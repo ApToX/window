@@ -1,0 +1,88 @@
+import { ROUTING_KEY } from '@window/contracts';
+import { type Database, migrate } from '@window/database';
+import { createTestDatabase } from '@window/database/testing';
+import type { MessageBus } from '@window/messaging';
+import { MaliciousHashesService } from '../src/malicious-hashes/malicious-hashes.service.js';
+import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
+
+const EICAR_MD5 = '44d88612fea8a8f36de82e1278abb02f';
+const NEW_HASH = 'ffffffffffffffffffffffffffffffff';
+
+describe('MaliciousHashesService', () => {
+  let db: Database;
+  let publish: ReturnType<typeof vi.fn>;
+  let service: MaliciousHashesService;
+
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    await migrate(db, SCHEMA, MIGRATIONS);
+    publish = vi.fn().mockResolvedValue(undefined);
+    service = new MaliciousHashesService(
+      db,
+      { port: 0, databaseUrl: '', rabbitmqUrl: '', refreshIntervalMs: 60_000 },
+      { publish } as unknown as MessageBus,
+    );
+    await service.load();
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  it('matches seeded hashes regardless of case', () => {
+    expect(service.filterMalicious([EICAR_MD5.toUpperCase(), NEW_HASH])).toEqual([
+      EICAR_MD5.toUpperCase(),
+    ]);
+  });
+
+  it('starts matching an added hash and tells the other instances', async () => {
+    await service.add(NEW_HASH.toUpperCase(), 'found in the wild');
+
+    expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
+    expect(publish).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Object));
+  });
+
+  it('stops matching a hash once it leaves the list', async () => {
+    await expect(service.remove(EICAR_MD5)).resolves.toBe(true);
+    await expect(service.remove(EICAR_MD5)).resolves.toBe(false);
+
+    expect(service.filterMalicious([EICAR_MD5])).toEqual([]);
+  });
+
+  it('picks up a change made by another instance on reload', async () => {
+    await db.query('INSERT INTO intel.malicious_hashes (hash) VALUES ($1)', [NEW_HASH]);
+    expect(service.filterMalicious([NEW_HASH])).toEqual([]);
+
+    await service.load();
+
+    expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
+  });
+
+  it('pages the list with a total', async () => {
+    const page = await service.list(1, 2);
+
+    expect(page.items).toHaveLength(2);
+    expect(page.total).toBe(5);
+  });
+
+  it('fills the cache on start and reloads it on every hashes.updated broadcast', async () => {
+    const onBroadcast = vi.fn();
+    const fresh = new MaliciousHashesService(
+      db,
+      { port: 0, databaseUrl: '', rabbitmqUrl: '', refreshIntervalMs: 60_000 },
+      { onBroadcast } as unknown as MessageBus,
+    );
+
+    await fresh.onModuleInit();
+    fresh.onModuleDestroy();
+
+    expect(fresh.filterMalicious([EICAR_MD5])).toEqual([EICAR_MD5]);
+    expect(onBroadcast).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Function));
+  });
+
+  it('keeps working when the change broadcast fails', async () => {
+    publish.mockRejectedValue(new Error('broker down'));
+
+    await expect(service.add(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
+  });
+});
