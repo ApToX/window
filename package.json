@@ -1,0 +1,61 @@
+{
+  "name": "window",
+  "version": "1.0.0",
+  "description": "An innovative threat intelligence system designed to detect malicious activity on endpoint devices.",
+  "author": "Amit Binenfeld",
+  "license": "ISC",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "services/*",
+    "libs/*",
+    "e2e"
+  ],
+  "engines": {
+    "node": ">=22.22.2",
+    "npm": ">=10.0.0"
+  },
+  "packageManager": "npm@11.3.0",
+  "scripts": {
+    "build": "npm run build:libs && npm run build -w services/api-gateway -w services/state-manager -w services/hash-analyzer -w services/tcp-commander -w apps/web",
+    "build:libs": "npm run build -w @window/contracts && npm run build -w @window/messaging -w @window/database",
+    "postinstall": "npm run build:libs",
+    "dev": "concurrently -n gateway,state,hashes,tcp,web -c blue,green,yellow,cyan,magenta \"npm run dev -w services/api-gateway\" \"npm run dev -w services/state-manager\" \"npm run dev -w services/hash-analyzer\" \"npm run dev -w services/tcp-commander\" \"npm run dev -w apps/web\"",
+    "dev:backend": "concurrently -n gateway,state,hashes,tcp -c blue,green,yellow,cyan \"npm run dev -w services/api-gateway\" \"npm run dev -w services/state-manager\" \"npm run dev -w services/hash-analyzer\" \"npm run dev -w services/tcp-commander\"",
+    "dev:frontend": "npm run dev -w apps/web",
+    "start": "npm run start --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:unit": "npm run test:unit --workspaces --if-present",
+    "test:int": "npm run test:int --workspaces --if-present",
+    "test:e2e": "npm run test:e2e -w @window/e2e",
+    "test:cov": "npm run test:cov --workspaces --if-present",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,json,md,yml,yaml}\"",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "clean": "rimraf \"{apps,services,libs}/*/{dist,build,coverage,.tsbuildinfo}\" && rimraf node_modules/.cache",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down -v",
+    "infra:up": "docker compose up -d postgres rabbitmq",
+    "simulate": "node tools/endpoint-simulator/simulator.mjs",
+    "stress": "node tools/stress/hash-list.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "concurrently": "^10.0.6",
+    "eslint": "^10.14.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.14.0",
+    "prettier": "^3.9.10",
+    "rimraf": "^6.1.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.72.1"
+  },
+  "overrides": {
+    "minimatch": "^11.0.4",
+    "glob": "^14.0.3"
+  }
+}
