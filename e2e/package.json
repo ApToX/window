@@ -1,0 +1,20 @@
+{
+  "name": "@window/e2e",
+  "version": "1.0.0",
+  "description": "End-to-end tests: Playwright drives the UI against the running Docker stack while test endpoints report over REST and TCP.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "install-browsers": "playwright install chromium",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@window/contracts": "*"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "typescript": "^6.0.3"
+  }
+}
