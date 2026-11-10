@@ -2,6 +2,7 @@ import CableIcon from '@mui/icons-material/Cable';
 import GppMaybeIcon from '@mui/icons-material/GppMaybe';
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
 import RadarIcon from '@mui/icons-material/Radar';
+import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
@@ -193,32 +194,31 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
       <TableCell>
         <Chip label={endpoint.lastCommunicationType} variant="outlined" />
       </TableCell>
-      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+      <TableCell align="right">
         {endpoint.scanRequestedAt ? (
           // One open scan per endpoint: the button stays off until the endpoint answers it.
+          // A badge, not a chip beside it, so the column keeps its width and the button stays in view.
           <Tooltip
-            title={`Scan requested ${formatRelative(endpoint.scanRequestedAt)}; ${
+            title={`${endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}: requested ${formatRelative(
+              endpoint.scanRequestedAt,
+            )}, ${
               endpoint.connected
-                ? 'sent, waiting for the endpoint to answer'
+                ? 'sent and waiting for the endpoint to answer'
                 : 'it is sent when the endpoint connects'
             }`}
           >
-            <Stack
-              direction="row"
-              spacing={0.5}
-              sx={{ alignItems: 'center', justifyContent: 'flex-end' }}
+            <Badge
+              overlap="circular"
+              color="info"
+              badgeContent={<HourglassTopIcon sx={{ fontSize: 12 }} />}
             >
-              <Chip
-                icon={<HourglassTopIcon />}
-                label={endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}
-                color="info"
-                variant="outlined"
-                size="small"
-              />
               <IconButton aria-label={`Scan ${endpoint.uuid}`} disabled>
                 <RadarIcon />
               </IconButton>
-            </Stack>
+              <Box component="span" sx={visuallyHidden}>
+                {endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}
+              </Box>
+            </Badge>
           </Tooltip>
         ) : (
           <Tooltip
