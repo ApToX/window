@@ -1,0 +1,140 @@
+# api-gateway
+
+The public edge of Window. Endpoint devices post scan results here, and the UI calls its `/api`.
+It validates input, publishes scan reports to RabbitMQ and waits for the broker's confirm. UI reads,
+hash-list changes and on-demand scans are forwarded to the internal API of the service that owns
+the data. It is stateless and owns no data.
+
+System-wide design: [docs/architecture.md](../../docs/architecture.md) ·
+reasoning: [docs/architecture-decisions.md](../../docs/architecture-decisions.md) (D9, D11).
+
+## Run
+
+From the repository root:
+
+| Goal | Command |
+| --- | --- |
+| Whole stack in Docker | `docker compose up --build` (gateway on `localhost:3000`) |
+| Only this service on the host, watch mode | `npm run infra:up`, then `npm run dev -w services/api-gateway` |
+| Production build | `npm run build -w services/api-gateway`, then `npm start -w services/api-gateway` |
+| Docker image | `docker build --build-arg SERVICE=api-gateway .` |
+
+On the host, point it at the Compose broker, whose user is `window`:
+`RABBITMQ_URL=amqp://window:window@localhost:5672`. The default `amqp://localhost:5672` logs in
+as `guest`, and the Compose broker has no such user.
+
+The gateway needs only RabbitMQ to accept reports. The UI routes also need state-manager,
+hash-analyzer and tcp-commander; while one of them is down, its routes answer `502`.
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP port |
+| `RABBITMQ_URL` | `amqp://localhost:5672` | Broker connection |
+| `STATE_MANAGER_URL` | `http://localhost:3001` | Endpoint list and threats |
+| `HASH_ANALYZER_URL` | `http://localhost:3002` | Malicious-hash list |
+| `TCP_COMMANDER_URL` | `http://localhost:3003` | On-demand scan commands |
+| `WEB_ORIGIN` | `http://localhost:5173` | Allowed CORS origin (the Vite dev server) |
+| `PUBLISH_TIMEOUT_MS` | `5000` | How long a report waits for the broker confirm before `503` |
+
+## API
+
+All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`).
+
+| Method | Path | Handled by | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/scan-results` | this service | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`. `503` = not queued, retry with the same `scanId` |
+| `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager |
+| `GET` | `/endpoints/:uuid/threats` | state-manager | Threats of the last scan; `404` for an unknown endpoint |
+| `POST` | `/endpoints/:uuid/scan` | tcp-commander | `202 {commandId, alreadyPending}` |
+| `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500) |
+| `POST` | `/malicious-hashes` | hash-analyzer | `{hash, description?}`; adds, or updates the description |
+| `DELETE` | `/malicious-hashes/:hash` | hash-analyzer | `204`, or `404` when not listed |
+| `GET` | `/health` | this service | Liveness |
+| `GET` | `/health/ready` | this service | `503` while RabbitMQ is unreachable; the Compose health check uses it |
+
+Scan report validation (`scan-results/dto/scan-result.dto.ts`): `scanId`, `endpointUuid` and
+`commandId` are UUIDs; `hashes` holds at most 10,000 hex strings of 32–128 characters (MD5 to
+SHA-512, any case); an empty list is a valid clean scan; `nextExpectedAt` is an ISO-8601 date with a `Z` or `±hh:mm` offset.
+
+## Architecture
+
+```text
+src/
+├── main.ts                 bootstrap: config, configureApp, listen
+├── app.setup.ts            body limit (2 MB), helmet, CORS, /api prefix, ValidationPipe
+├── config/                 gatewayConfig (registerAs)
+├── scan-results/           POST /scan-results: DTO + controller that publishes scan.received
+├── endpoints/              GET list and threats, POST scan (forwarded)
+├── malicious-hashes/       list, add, delete (forwarded)
+├── upstream/               UpstreamClient: fetch to internal services
+├── messaging/              publish-only MessageBus + EventPublisher (confirm, else 503)
+└── health/                 liveness and readiness
+```
+
+`configureApp` is shared by `main.ts` and the integration tests, so the tests run the same HTTP
+setup as production.
+
+## Design
+
+**A report is accepted only once it is safe.** `ScanResultsController` publishes
+`scan.received` through `EventPublisher` and answers `202` only after RabbitMQ confirms the
+message is on disk. A missing confirm (timeout or broker down) becomes `503`, and the endpoint
+sends the same report again. Nothing is held in memory between the request and the broker.
+
+**Duplicates are expected and harmless.** The message id is `scan:<scanId>`, and state-manager
+stores a scan once per `scanId`, so a retried report is counted once.
+
+**Normalization at the edge.** UUIDs and hashes are lowercased, duplicate hashes in one report are
+dropped, `nextExpectedAt` is rewritten as ISO-8601 UTC, and the gateway adds
+`communicationType: REST` and `receivedAt` (Window's clock). `receivedAt` is what state-manager
+uses as "last seen".
+
+**Forwarding, not re-implementing.** UI routes pass the query and body through unchanged. The
+owning service validates them, and its status code and error body come back as they are.
+`UpstreamClient` has a 10 s timeout. It answers `502` when the upstream is unreachable or sends a
+body that is not JSON, such as an HTML page from a proxy in between.
+
+**Publish-only bus.** The gateway consumes no queue, but `MessageBus.start()` still declares the
+whole topology, so a report published before any consumer has started still reaches a durable
+queue. The bus starts in `onApplicationBootstrap`, before the HTTP server accepts requests.
+
+**On-demand scans are synchronous** (decision D9): the UI learns whether the scan was queued or
+was already waiting. If tcp-commander is down the UI gets an error and can retry; the request is
+never dropped silently.
+
+## Data
+
+None. The gateway is stateless; it owns no schema and keeps no cache.
+
+Messages published: `scan.received` (persistent, with publisher confirm).
+
+## Performance and scaling
+
+- **Stateless, scales horizontally.** Run N replicas behind an HTTP load balancer that checks
+  `/api/health/ready`. Each replica holds one AMQP connection.
+- **Report latency** is one validation pass plus one broker confirm round trip, typically a few
+  milliseconds. The worst case is `PUBLISH_TIMEOUT_MS` (5 s), then `503`.
+- **Body size:** up to 2 MB (`MAX_BODY_SIZE`), enough for 10,000 SHA-512 hashes (about 1.3 MB).
+  nginx in `apps/web` allows the same 2 MB. Express's default limit of 100 kB would refuse large
+  reports before validation ran.
+- **UI reads** add one internal HTTP hop. Pagination and sorting happen in the owning service's
+  database.
+- **Known limits:** endpoint traffic and UI traffic share this service, so a burst of reports
+  competes with the UI. At large scale they could get separate gateways (decision D11). With a
+  very large malicious list, adding or deleting a hash can outlast the 10 s upstream timeout
+  (`502` although the change was committed). See decisions § 7, item 12.
+- **Security:** there is no authentication and no TLS (an open question). `helmet` sets security
+  headers, and CORS allows only `WEB_ORIGIN`.
+
+## Tests
+
+```bash
+npm test -w services/api-gateway
+```
+
+| Level | Files | Covers |
+| --- | --- | --- |
+| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | DTO validation, controller payload mapping, `EventPublisher` 503 on failure, `UpstreamClient` error mapping, health |
+| Integration (`npm run test:int`) | `test/*.int-spec.ts` | The real Nest HTTP app with `configureApp`: routing, validation, body limit, forwarding, readiness |
