@@ -1,26 +1,27 @@
 import DarkModeIcon from '@mui/icons-material/DarkMode';
 import LightModeIcon from '@mui/icons-material/LightMode';
-import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import { useColorScheme } from '@mui/material/styles';
 
-const NEXT = { system: 'light', light: 'dark', dark: 'system' } as const;
-const LABEL = { system: 'System theme', light: 'Light theme', dark: 'Dark theme' } as const;
+const LABEL = { light: 'Light theme', dark: 'Dark theme' } as const;
 
-/** Cycles system → light → dark. */
+/** Toggles light ↔ dark. Until the user picks one, the OS scheme is shown. */
 export function ColorModeToggle() {
-  const { mode, setMode } = useColorScheme();
-  if (!mode) {
+  const { mode, systemMode, setMode } = useColorScheme();
+  const current = mode === 'system' ? systemMode : mode;
+  if (!current) {
     return null;
   }
 
   return (
-    <Tooltip title={`${LABEL[mode]} (click to change)`}>
-      <IconButton color="inherit" aria-label={LABEL[mode]} onClick={() => setMode(NEXT[mode])}>
-        {mode === 'light' && <LightModeIcon />}
-        {mode === 'dark' && <DarkModeIcon />}
-        {mode === 'system' && <SettingsBrightnessIcon />}
+    <Tooltip title={`${LABEL[current]} (click to change)`}>
+      <IconButton
+        color="inherit"
+        aria-label={LABEL[current]}
+        onClick={() => setMode(current === 'light' ? 'dark' : 'light')}
+      >
+        {current === 'light' ? <LightModeIcon /> : <DarkModeIcon />}
       </IconButton>
     </Tooltip>
   );
