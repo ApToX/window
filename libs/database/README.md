@@ -4,8 +4,9 @@ Postgres access for the services that own data (state-manager, hash-analyzer, tc
 small `Database` interface, a per-schema migrator, the transactional outbox, and an in-process
 Postgres for tests.
 
-Design context: [docs/architecture.md § 6](../../docs/architecture.md#6-data-object-model) ·
-[decisions D4, D5](../../docs/architecture-decisions.md).
+Design context: [docs/architecture.md § 8](../../docs/architecture.md#8-data-model-and-contracts) ·
+[ADR-003](../../docs/adr/0003-at-least-once-delivery-with-outbox.md),
+[ADR-004](../../docs/adr/0004-one-postgres-schema-per-service.md).
 
 ## Build and test
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Stress test for hash-analyzer's in-memory malicious list (see docs/architecture-decisions.md,
- * D10 and § 7 item 12). It runs against a Docker Compose stack with several hash-analyzer
+ * Stress test for hash-analyzer's in-memory malicious list (see docs/architecture.md,
+ * § 6.3 and § 12.2 item 12). It runs against a Docker Compose stack with several hash-analyzer
  * instances, and reports:
  *
  * - S1 big list: how long each instance takes to read the list and build its Set (the Set build

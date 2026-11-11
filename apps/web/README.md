@@ -6,7 +6,7 @@ expected time, threats count and last communication type. Clicking a threats cou
 detected hashes with their elimination status. The UI also requests on-demand scans and manages
 the known-malicious hash list.
 
-System-wide design: [docs/architecture.md](../../docs/architecture.md) · [docs/sdd.md § 7](../../docs/sdd.md#7-web-app).
+System-wide design: [docs/architecture.md § 9](../../docs/architecture.md#9-web-app).
 
 ## Run
 

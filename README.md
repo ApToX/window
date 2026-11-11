@@ -1,221 +1,88 @@
-<div align="center">
-
 # Window
 
-**An innovative threat intelligence system designed to detect malicious activity on endpoint devices.**
+A threat intelligence system that detects malicious activity on endpoint devices. Endpoints report
+the hashes of files that ran on them; Window checks them against a list of known malicious hashes,
+tracks each endpoint's state, and tells the endpoint to terminate the malicious files.
 
-<sub>Home Training · Task Description</sub>
+Built as event-driven NestJS microservices on RabbitMQ and Postgres, with a React UI.
 
-</div>
+- [Features](#features)
+- [Architecture](#architecture)
+- [Getting started](#getting-started)
+- [Configuration](#configuration)
+- [API](#api)
+- [Testing](#testing)
+- [Project structure](#project-structure)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
 
----
+## Features
 
-## Contents
+- **Scan ingestion** over REST (`POST /api/scan-results`) or over TCP in answer to a `scan`
+  command. Endpoints identify themselves with their own UUID and say when they will report next.
+- **Endpoint state**: active, unstable or inactive, computed from the TCP connection, the last
+  contact and the next expected time (inactive after 1 day by default).
+- **Hash analysis** against a dynamic, user-managed list of known-malicious hashes (MD5 to
+  SHA-512).
+- **Elimination**: a `terminate` command over TCP for every malicious file found, with the outcome
+  recorded per file.
+- **UI**: a sortable, paginated endpoint table, a threats dialog with elimination status,
+  on-demand scans, and management of the malicious list, in light or dark mode.
+- **No lost messages**: at-least-once delivery end to end, with publisher confirms, retry and
+  parking queues, a transactional outbox, and idempotent handlers.
 
-- [1. Objective](#1-objective)
-- [2. Core features](#2-core-features)
-  - [a. Data reception](#a-data-reception)
-  - [b. State management](#b-state-management)
-  - [c. Hashes analyse](#c-hashes-analyse)
-  - [d. Elimination](#d-elimination)
-  - [e. User interface](#e-user-interface)
-  - [f. Error handling](#f-error-handling)
-- [3. Guidelines](#3-guidelines)
+## Architecture
 
----
+![System architecture: 4 services, every RabbitMQ event, Postgres](docs/architecture.png)
 
-## 1. Objective
+| Component                                                    | Role                                                                                                                         |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| [`services/api-gateway`](services/api-gateway/README.md)     | Public REST edge for endpoints and the UI; publishes reports with broker confirms (`202` / `503`) and proxies reads           |
+| [`services/state-manager`](services/state-manager/README.md) | The only writer of endpoints, scans and threats; derives state at query time; transactional outbox                           |
+| [`services/hash-analyzer`](services/hash-analyzer/README.md) | The known-malicious list (Postgres plus an in-memory cache) and verdicts                                                     |
+| [`services/tcp-commander`](services/tcp-commander/README.md) | Endpoint TCP connections (published as leases); `scan` and `terminate` commands, stored until answered                      |
+| [`apps/web`](apps/web/README.md)                             | React + MUI + TanStack Query UI                                                                                              |
+| [`libs/*`](libs/)                                            | Shared [contracts](libs/contracts/README.md), [messaging](libs/messaging/README.md) and [database](libs/database/README.md) |
 
-Design and develop ‘Window’ — an innovative threat intelligence system designed to detect
-malicious activity on endpoint devices.
-
-Endpoint devices will report periodically or on demand on files activities to the server.
-‘Window’ will manage the endpoint devices state, declare whether malicious indicators are
-detected and prevent such.
-
----
-
-## 2. Core features
-
-### a. Data reception
-
-1. ‘Window’ sends `scan` command via TCP channel and receives endpoint device scan result.
-2. REST endpoint for receiving endpoint device’s scan result.
-3. Scan result: list of file hashes which executed on endpoint.
-4. Endpoint devices will identify with UUID (not generated on ‘Window’ but on endpoint).
-5. Each endpoint call/response will include the expected time of the next call.
-
-### b. State management
-
-1. Manage and show the state of each endpoint device.
-2. An endpoint device which did not contact ‘Window’ on the next expected time will be
-   considered **unstable**.
-3. An endpoint device which did not contact ‘Window’ on the next expected time **and** 1 day
-   (configurable) passed since its last contact will be considered **inactive**.
-4. The endpoint entity will be created on its REST first call.
-
-### c. Hashes analyse
-
-1. Maintain a dynamic list of known malicious file hashes. The incoming hashes from endpoints
-   will be compared with that list to conclude which are malicious.
-
-### d. Elimination
-
-1. ‘Window’ sends `terminate` command via TCP channel with list of the malicious files found
-   for the endpoint device.
-
-### e. User interface
-
-**1. Endpoints**
-
-| # | Column | Notes |
-|:-:|--------|-------|
-| 1 | UUID | |
-| 2 | State | |
-| 3 | Last seen | |
-| 4 | Next expected date | |
-| 5 | Threats count | Last call malicious files count. Click on threats will show the detected malicious hashes and their elimination status. |
-| 6 | Last communication type | REST, TCP |
-
-**2.** Use sorting and pagination.
-
-### f. Error handling
-
-1. Messages must not be lost, even in the event of error.
-
----
-
-## 3. Guidelines
-
-**a.** Use microservices architecture which each service has its own role.
-
-**b.** Allowed programming languages, frameworks and services:
-
-| Layer | Allowed |
-|-------|---------|
-| Backend | Node.js with NestJS |
-| Frontend | React |
-| Database | Postgres, MSSQL, Mysql, Mongodb |
-| Message queue | Rabbitmq |
-
-**c.** Include unit and integration tests.
-
-**d.** Endpoint devices are out of scope, instead include test clients on your project, those
-could be written in any programming language.
-
-**e.** Include Dockerfile and docker-compose files.
-
-**f.** Upload your project to a private GitHub repository or send a compressed file via email
-containing all source code with a README file that provides setup and usage instructions, as
-well as any assumptions made during development.
-
----
-
-<div align="center">
-
-# Solution
-
-</div>
-
-## Contents
-
-- [4. Architecture](#4-architecture)
-- [5. Getting started](#5-getting-started)
-- [6. API](#6-api)
-- [7. Tests](#7-tests)
-- [Questions](#questions)
-
----
-
-## 4. Architecture
-
-Event-driven microservices on a RabbitMQ topic exchange, with **state-manager as the single
-writer** of endpoint data. Diagrams (flows, topology, state, data model) and the per-service
-scalability analysis are in **[docs/architecture.md](docs/architecture.md)**. The reasoning behind
-each decision, with its pros and cons, is in
-**[docs/architecture-decisions.md](docs/architecture-decisions.md)**.
-
-Each service and lib has its own README (how to run it, configuration, API, design, data,
-performance, tests); the links are in the first column.
-
-| Service | Role |
-|---------|------|
-| [`services/api-gateway`](services/api-gateway/README.md) | REST edge for endpoints and the UI; publishes with broker confirms (202 / 503) |
-| [`services/state-manager`](services/state-manager/README.md) | Owns endpoints, scans, threats and connections; derives state at query time; transactional outbox |
-| [`services/hash-analyzer`](services/hash-analyzer/README.md) | Dynamic known-malicious list (Postgres + in-memory cache), verdicts |
-| [`services/tcp-commander`](services/tcp-commander/README.md) | Persistent endpoint TCP connections (published as leases); `scan` / `terminate` commands, stored until answered, one open scan per endpoint |
-| [`apps/web`](apps/web/README.md) | React + MUI UI: sortable, paginated endpoint table, threats dialog, on-demand scans, malicious-hash management |
-| [`libs/contracts`](libs/contracts/README.md) · [`libs/messaging`](libs/messaging/README.md) · [`libs/database`](libs/database/README.md) | Shared types, RabbitMQ reliability layer, Postgres + migrations + outbox |
-| `tools/endpoint-simulator` | Test client simulating endpoint devices over REST and TCP |
-| `e2e` | Playwright end-to-end tests against the running stack |
-
-Every service follows the same NestJS layout: one module per feature, plus infrastructure modules.
+A scan moves through the services as a chain of events:
 
 ```text
-services/state-manager/
-├── src/
-│   ├── main.ts                     bootstrap only
-│   ├── app.module.ts               imports ConfigModule and the feature modules
-│   ├── config/                     typed config (registerAs), injected via `<name>Config.KEY`
-│   ├── database/                   DatabaseModule (async provider runs migrations first), migrations
-│   ├── messaging/                  MessagingModule (RabbitMQ bus, outbox), started on bootstrap
-│   ├── health/                     HealthModule
-│   ├── endpoints/                  feature: module, controller, service, dto/, *.spec.ts (unit)
-│   ├── connections/                feature: TCP connection events, *.spec.ts (unit)
-│   └── scans/                      feature: module, service, event consumer, *.spec.ts (unit)
-└── test/                           *.int-spec.ts (integration) and shared fixtures
+api-gateway / tcp-commander --scan.received--> state-manager --scan.persisted--> hash-analyzer
+  --scan.analyzed--> state-manager --threats.detected--> tcp-commander --elimination.reported--> state-manager
 ```
 
-Feature folders per service:
+The full design (flows, messaging, state, data model, scalability, limitations) is in
+[docs/architecture.md](docs/architecture.md).
 
-| Service | Feature folders |
-|---------|-----------------|
-| `api-gateway` | `scan-results`, `endpoints`, `malicious-hashes`, `upstream` |
-| `state-manager` | `scans` (write side), `connections` (who is connected), `endpoints` (read side) |
-| `hash-analyzer` | `malicious-hashes` (list, CRUD, cache), `analysis` (verdicts) |
-| `tcp-commander` | `connections` (TCP server, protocol, presence, event consumer), `commands` (repository), `scan-requests` (internal API) |
+## Getting started
 
-Consumers register their handlers in `onModuleInit`, and `MessagingModule` starts consuming in
-`onApplicationBootstrap`. Nest runs that hook in the deepest modules first, so the bus is up
-before tcp-commander opens its TCP port.
+### Prerequisites
 
-The UI (React, MUI, TanStack Query) is organized by feature in the same way:
+- Docker with Docker Compose
+- Node.js 22 or later, for local development and tests
 
-```text
-apps/web/src/
-├── main.tsx
-├── app/                            App shell (header, tabs), providers, MUI theme, light/dark toggle
-├── features/
-│   ├── endpoints/                  api.ts, hooks.ts, EndpointsPage, components/ (table, threats dialog, chips)
-│   └── malicious-hashes/           api.ts, hooks.ts, MaliciousHashesPage, components/ (table, add dialog)
-├── shared/                         HTTP client, query client, formatting, notifications, common components
-└── test/                           render helper and fetch mock
-```
-
-Features import from `shared/` only, never from each other or from `app/`.
-
-## 5. Getting started
-
-Requires Docker, and Node 22+ for local development.
-
-**Everything in Docker**
+### Run everything in Docker
 
 ```bash
 docker compose up --build
 ```
 
+| What                | Where                                        |
+| ------------------- | -------------------------------------------- |
+| UI                  | http://localhost:8080                        |
+| API                 | http://localhost:3000/api                    |
+| Endpoint TCP port   | `localhost:4000`                             |
+| RabbitMQ management | http://localhost:15672 (`window` / `window`) |
+
+Feed it data with simulated endpoints (8 devices reporting over REST and TCP):
+
 ```bash
 docker compose --profile simulator up endpoint-simulator
 ```
 
-| What | Where |
-|------|-------|
-| UI | http://localhost:8080 |
-| API | http://localhost:3000/api |
-| RabbitMQ management | http://localhost:15672 (`window` / `window`) |
-| Endpoint TCP port | `localhost:4000` |
+### Local development
 
-**Local development** (Postgres and RabbitMQ in Docker, services on the host)
+Postgres and RabbitMQ run in Docker; the services and the UI run on the host with hot reload.
 
 ```bash
 npm install
@@ -229,190 +96,122 @@ npm run infra:up
 npm run dev
 ```
 
+The UI is then on http://localhost:5173 (Vite proxies `/api` to the gateway on :3000).
+`npm run dev:backend` and `npm run dev:frontend` start each half on its own. Start the endpoint
+simulator on the host with:
+
 ```bash
 npm run simulate
 ```
 
-Configuration is by environment variable; defaults suit local development. Notable ones:
-`INACTIVE_AFTER_MS` (state-manager, default 1 day), `HASH_REFRESH_INTERVAL_MS` (hash-analyzer),
-`COMMAND_SWEEP_INTERVAL_MS` / `COMMAND_RESEND_AFTER_MS` / `PRESENCE_INTERVAL_MS` (30 s) /
-`PRESENCE_LEASE_MS` (90 s) (tcp-commander), `PUBLISH_TIMEOUT_MS` (api-gateway). Simulator:
-`ENDPOINTS`, `INTERVAL_MS`, `MALICIOUS_RATIO`, `FLAKY_RATIO`, `ONCE=1`.
+`npm install` also builds the shared libraries. Services use their `dist/` builds, so run
+`npm run build:libs` after editing anything in `libs/`.
 
-## 6. API
+## Configuration
 
-| Method | Path | Notes |
-|--------|------|-------|
-| `POST` | `/api/scan-results` | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`; `503` = retry with the same `scanId`. `commandId` when answering a `scan` command. Body up to 2 MB (10,000 hashes) |
-| `GET` | `/api/endpoints` | `page`, `pageSize` (≤100), `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`), `sortDir`. Rows include `connected`; `nextExpectedAt` is `null` until the endpoint gives one; `threatsCount` is `null` while the last report is being analysed |
-| `GET` | `/api/endpoints/:uuid/threats` | `page`, `pageSize` (≤100). One page of the malicious hashes of the last scan with elimination status, ordered by hash, with the `total` |
-| `POST` | `/api/endpoints/:uuid/scan` | Queues a `scan` command, sent over TCP now or when the endpoint connects → `202 {commandId, alreadyPending}` (a scan still waiting is reused) |
-| `GET` `POST` `DELETE` | `/api/malicious-hashes[/:hash]` | Manage the known-malicious list |
-| `GET` | `/api/health/live` · `/api/health/ready` | Liveness · readiness (`503` while RabbitMQ is unreachable) |
+Every setting is an environment variable with a default that suits local development.
 
-TCP protocol: newline-delimited JSON. The endpoint connects and sends `hello {endpointUuid,
-nextExpectedAt?}`; Window sends `scan` and `terminate`; the endpoint answers `scan` over REST with
-the `commandId` and `terminate` with a `terminate_result` frame. Details in
-[docs/architecture.md § 6.2](docs/architecture.md#62-messages-and-api-contracts-libscontracts).
+| Service       | Variable                    | Default | Meaning                                                    |
+| ------------- | --------------------------- | ------- | ---------------------------------------------------------- |
+| state-manager | `INACTIVE_AFTER_MS`         | 1 day   | Time since last contact after which an endpoint is inactive |
+| hash-analyzer | `HASH_REFRESH_INTERVAL_MS`  | 30 s    | Fallback reload of the cached malicious list               |
+| tcp-commander | `COMMAND_SWEEP_INTERVAL_MS` | 5 s     | How often open commands are checked for delivery           |
+| tcp-commander | `COMMAND_RESEND_AFTER_MS`   | 60 s    | When an unanswered command is sent again                   |
+| tcp-commander | `PRESENCE_INTERVAL_MS`      | 30 s    | How often open connections are announced                   |
+| tcp-commander | `PRESENCE_LEASE_MS`         | 90 s    | How long a connection counts as open after an announcement |
+| tcp-commander | `MAX_FRAME_BYTES`           | 1 MiB   | Longest accepted TCP frame                                 |
+| api-gateway   | `PUBLISH_TIMEOUT_MS`        | 5 s     | Wait for the broker's confirm before answering `503`       |
+| api-gateway   | `UPSTREAM_TIMEOUT_MS`       | 10 s    | Wait for an internal service before answering `502`        |
 
-## 7. Tests
+Each service also reads its `PORT`, `DATABASE_URL` and `RABBITMQ_URL`; the service READMEs list the
+rest. The simulator takes `ENDPOINTS` (default 5 on the host), `INTERVAL_MS`, `MALICIOUS_RATIO`,
+`FLAKY_RATIO` and `ONCE=1`.
 
-Three levels, each in its own place:
+## API
 
-| Level | Where | What it covers | Needs |
-|-------|-------|----------------|-------|
-| **Unit** | `src/**/*.spec.ts` in each workspace; `apps/web/src/**/*.test.tsx` | One class or component with fakes: consumers, DTO validation, protocol parsing, scan requests, UI components with a mocked API | Nothing |
-| **Integration** | `test/**/*.int-spec.ts` in each service and lib | Real SQL against in-process Postgres ([PGlite](https://pglite.dev)), migrations, Nest HTTP apps, real TCP sockets; RabbitMQ retry and parking | Nothing; the RabbitMQ test needs a broker |
-| **End-to-end** | `e2e/tests/*.spec.ts` ([Playwright](https://playwright.dev)) | The UI in Chromium against the whole stack, with test endpoints reporting over REST and TCP: threat detection and elimination, endpoint state, on-demand scans, the hash list | The Docker stack |
+All routes are served by api-gateway under `/api`.
 
-```bash
-npm test
-```
+| Method                | Path                           | Purpose                                                                                                  |
+| --------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `POST`                | `/scan-results`                | An endpoint reports a scan: `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202`, or `503` (retry with the same `scanId`) |
+| `GET`                 | `/endpoints`                   | Paginated, sortable endpoint list                                                                        |
+| `GET`                 | `/endpoints/:uuid/threats`     | Threats of the endpoint's last scan, with elimination status                                             |
+| `POST`                | `/endpoints/:uuid/scan`        | Queue an on-demand `scan` command → `202 {commandId, alreadyPending}`                                    |
+| `GET` `POST` `DELETE` | `/malicious-hashes[/:hash]`    | Manage the known-malicious list                                                                          |
+| `GET`                 | `/health/live`, `/health/ready` | Liveness and readiness                                                                                  |
 
-```bash
-npm run test:unit
-```
+Endpoints also keep a TCP connection (newline-delimited JSON): they send `hello`, receive `scan` and
+`terminate`, answer `scan` over REST with the `commandId` and `terminate` with a
+`terminate_result` frame. Parameters, limits and the frame formats are in
+[docs/architecture.md § 3.3](docs/architecture.md#33-public-rest-api) and
+[§ 8.4](docs/architecture.md#84-tcp-protocol).
 
-```bash
-npm run test:int
-```
+## Testing
 
-The RabbitMQ integration test (retry → redelivery, poison → parking) runs when a broker is given:
+| Level           | Where                                                               | Covers                                                                                                                          | Command             |
+| --------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| **Unit**        | `src/**/*.spec.ts` in each workspace; `apps/web/src/**/*.test.tsx`  | One class or component with fakes: consumers, DTO validation, protocol parsing, scan requests, UI components with a mocked API | `npm run test:unit` |
+| **Integration** | `test/**/*.int-spec.ts` in each service and lib                     | Real SQL against in-process Postgres ([PGlite](https://pglite.dev)), migrations, Nest HTTP apps, real TCP sockets              | `npm run test:int`  |
+| **End-to-end**  | `e2e/tests/*.spec.ts` ([Playwright](https://playwright.dev))        | The UI in Chromium against the whole stack: detection and elimination, endpoint state, on-demand scans, the hash list          | `npm run test:e2e`  |
 
-```bash
-npm run infra:up
-```
+`npm test` runs unit and integration tests together and needs no Docker. The RabbitMQ retry and
+parking test runs only when a broker is given:
 
 ```bash
 RABBITMQ_URL=amqp://window:window@localhost:5672 npm run test:int -w @window/messaging
 ```
 
-End-to-end, against the stack (the simulator should be off, so test endpoints stay on the first page):
+End-to-end and client performance tests (`npm run test:perf`) run against the Docker stack with the
+simulator off; see [e2e/README.md](e2e/README.md).
+
+**Stress test.** `npm run stress` ([`tools/stress/hash-list.mjs`](tools/stress/hash-list.mjs))
+loads hash-analyzer with a large list (1M hashes by default) and a burst of changes, on a throwaway
+stack with several instances (`docker compose up -d --build --scale hash-analyzer=3`). It is not
+part of `npm test`; the script's header describes its four scenarios and settings. Before it
+measures or checks, each scenario waits until every instance holds exactly what the database holds.
+With the defaults the run currently **fails** by design of the current code: each add or delete
+waits for a full reload, which outlasts the gateway's 10 s timeout, so most get a `502` although
+they commit, while verdicts stay correct. With `LIST_SIZE=10000` it passes. The measurements are in
+[docs/architecture.md § 12.2, item 12](docs/architecture.md#122-known-limitations-and-risks).
+
+Lint, formatting and types:
 
 ```bash
-docker compose up -d --build
+npm run lint && npm run format:check && npm run typecheck
 ```
 
-```bash
-npm run install-browsers -w @window/e2e
+## Project structure
+
+```text
+apps/web/                React UI
+services/                api-gateway, state-manager, hash-analyzer, tcp-commander
+libs/                    contracts, messaging, database (shared, built to dist/)
+e2e/                     Playwright end-to-end and performance tests
+tools/endpoint-simulator Test client that simulates endpoint devices over REST and TCP
+tools/stress             Load test for the malicious list
+docs/                    Architecture, requirements and ADRs
+Dockerfile               One image for any backend service (--build-arg SERVICE=<name>)
+docker-compose.yml       The whole stack, plus the optional simulator profile
 ```
 
-```bash
-npm run test:e2e
-```
+Every service has the same NestJS layout (`config/`, `database/`, `messaging/`, `health/`, then one
+folder per feature), and the UI is organised by feature; see
+[docs/architecture.md § 3.5](docs/architecture.md#35-code-layout) and [§ 9](docs/architecture.md#9-web-app).
 
-`E2E_BASE_URL` (default `http://localhost:8080`) and `E2E_TCP_HOST` / `E2E_TCP_PORT` (default
-`localhost:4000`) point the tests at another deployment. A failed run leaves a trace and screenshot
-in `e2e/test-results`; `npm run test:e2e:ui -w @window/e2e` opens the interactive runner.
+## Documentation
 
-### Client performance
+| Document                                     | Contents                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [docs/requirements.md](docs/requirements.md) | The task description, and the clarified and open questions with the assumptions implemented |
+| [docs/architecture.md](docs/architecture.md) | The design: services, flows, messaging, state, data model, scalability, limitations         |
+| [docs/adr/](docs/adr/)                       | Architecture decision records, one per key decision                                         |
+| [GLOSSARY.md](GLOSSARY.md)                   | The project's vocabulary                                                                    |
+| Service, lib and app READMEs                 | How to run each part, its configuration, API, design and tests                              |
 
-[`e2e/perf/ui.perf.ts`](e2e/perf/ui.perf.ts) measures what the UI costs the browser, against the
-same running stack (simulator off), with the production build served on :8080:
+## Contributing
 
-```bash
-npm run test:perf
-```
-
-Each phase (loading the app, 30 s of refreshes on a 100-row list, opening and paging the threats
-dialog of an endpoint with `PERF_THREATS` threats, default 1,000) reports main-thread CPU (busy
-time, script, style, layout), long tasks, frame times (fps, p95 and worst frame), JS heap after a
-garbage collection, DOM nodes and listeners, and network (requests, failures, bytes, slowest
-request); the page load also reports TTFB, FCP, LCP and CLS. While polling, every refresh changes
-every row (rewritten in the network layer), which is the worst case. Results print as a table and
-are attached as `perf.json` to the HTML report in `e2e/perf-report`. Budgets in the spec are soft
-assertions: a run reports every phase and fails if any budget was exceeded.
-
-`PERF_CPU_THROTTLE=4` emulates a CPU four times slower. The run adds `PERF_THREATS` hashes marked
-`perf-test` to the malicious list and removes them at the end; the seeded endpoint stays. Chromium
-only (it reads the DevTools protocol). `PerfProbe` ([`e2e/perf/probe.ts`](e2e/perf/probe.ts)) can
-measure any other flow: attach it to a page before navigating, then wrap steps in `measure`.
-
-### Stress test: the malicious list at scale
-
-[`tools/stress/hash-list.mjs`](tools/stress/hash-list.mjs) loads hash-analyzer with a large list
-and a burst of changes, on a stack with several hash-analyzer instances. It is not part of `npm test`.
-Use a throwaway stack: its reports leave a few endpoints behind.
-
-```bash
-docker compose up -d --build --scale hash-analyzer=3
-```
-
-```bash
-npm run stress
-```
-
-| Scenario | What it does | Reports |
-|---|---|---|
-| **S1 Big list** | Seeds `LIST_SIZE` hashes (default 1,000,000) into Postgres; one API change makes every instance reload | Per instance: read time, time to build the Set (the event loop is blocked meanwhile), peak container memory |
-| **S2 Change burst** | `CHANGES` adds (default 1,000) at `CONCURRENCY` (default 50) | Add latency; full reads per instance (single-flight keeps this far below one per change) |
-| **S3 Scans during reloads** | `SCAN_REPORTS` reports (default 300) while S2 runs, plus a probe timing hash-analyzer's API every 100 ms | Report latency, probe latency (spikes are event-loop pauses); every RabbitMQ work, retry and parking queue must drain |
-| **S4 Correctness** | 50 delete-and-re-add edits, then several reports containing every added hash | Each report must come back with all of them as threats, whichever instance analysed it |
-
-Only correctness fails the run (exit code 1): failed requests, missed hashes, messages left in a
-queue. Timings and memory are printed for discussion; no limits are agreed yet (see
-[§ 7, item 12](docs/architecture-decisions.md#7-known-limitations-and-risks) in the decisions doc). The
-seeded rows are marked `stress-test` and removed at the end; `KEEP=1` keeps them, so a rerun skips
-seeding. `LIST_SIZE=5000000 npm run stress` tries a bigger list. Before it measures or checks, each
-scenario waits until every instance holds exactly what the database holds.
-
-With the defaults (1M hashes) the run currently **fails**, by design of the current code: each add
-or delete waits for a full reload, which outlasts the gateway's 10 s timeout, so most get a 502
-although they commit. Verdicts stay correct. The measurements are in § 7, item 12 of the decisions doc.
-With `LIST_SIZE=10000` it passes.
-
----
-
-## Questions
-
-### Clarified
-
-Answers to the questions asked so far, and how each is implemented.
-
-1. **Two ways a scan result arrives.** Window sends `scan` over TCP and gets the result back, or
-   the endpoint reports over REST at its next connection time (not necessarily a fixed interval).
-2. **Endpoint first seen over TCP.** It is registered on its first TCP `hello` (`endpoint.connected`).
-3. **Next expected time.** Set by the endpoint and reported to Window, which tracks it.
-4. **Contact.** Any valid, identified communication: a scan report (REST or TCP), a TCP `hello` or
-   `terminate_result`, and presence while connected.
-5. **Malicious list updates.** Over REST (`/api/malicious-hashes`).
-6. **Threats count.** Refers to the last report, so a clean report resets it to 0. History is not
-   shown (it is kept in the database).
-7. **Scan for an inactive endpoint.** Allowed; the command waits and is sent when the endpoint
-   connects.
-8. **No next expected time yet** (registered over TCP, not reported yet). Any state may be shown.
-   *Chosen:* active while connected, then unstable (no time given counts as overdue), then
-   inactive; "Next expected" shows "—".
-9. **Connected but silent.** Active for as long as the TCP connection is open. *Implemented* as a
-   lease that tcp-commander extends every 30 s, so a crashed instance cannot keep endpoints active.
-10. **Channels.** Every endpoint uses both: TCP carries commands, REST carries the answers. A scan
-    report answering a `scan` command carries its `commandId`, which closes the command.
-11. **Who opens the TCP connection.** The endpoint.
-12. **Hiding inactive endpoints.** No, they stay listed.
-13. **Pending commands** (our choice). One open `scan` per endpoint; asking again returns it
-    (`alreadyPending`). No expiry. A `terminate` is still delivered after a newer clean report,
-    because the file may still be on disk.
-14. **Duplicate reports** (our choice). `scanId` is required on every report, so a retried report
-    is counted once.
-15. **Clocks.** The clocks of endpoints and of Window's instances are assumed to be NTP-synced.
-    All timestamps are stored and exchanged in UTC (ISO-8601). The UI shows them in the viewer's
-    local time.
-
-### Open
-
-Each lists the assumption implemented until clarified.
-
-1. **Scan content.** *Assumed:* an empty hash list is a valid, clean scan; hashes are hex, 32–128
-   characters (MD5 to SHA-512), case-insensitive.
-2. **Inactivity threshold.** *Assumed:* one global setting (`INACTIVE_AFTER_MS`), not per endpoint.
-3. **Scan for a UUID Window has never seen.** *Assumed:* accepted and kept until that endpoint
-   connects. Should it be refused?
-4. **Elimination status.** *Assumed:* `pending` until the endpoint answers `eliminated` or
-   `failed`; no separate "sent" status and no automatic retry of a failed elimination.
-   `terminate` is delivered at least once, so endpoints must de-duplicate by `commandId`.
-5. **Security.** No authentication of endpoints (REST/TCP) or UI users, and no TLS. Is this in scope?
-6. **Who may edit the malicious list,** and is there a feed to import?
-7. **Retention.** Scans and threats are kept indefinitely; published outbox rows are purged after
-   24 h. Required retention?
-8. **Parked messages.** Messages that keep failing wait in `*.parking` queues for an operator; no
-   alerting or replay tooling is included.
+- Branch from `dev` and open pull requests against `dev`.
+- Use conventional commits with a scope: `feat(web): ...`, `fix(scans): ...`, `docs(repo): ...`.
+- Run `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm test` before pushing.
+- When a change affects one of the questions in [docs/requirements.md](docs/requirements.md),
+  update it; when it makes a decision that is hard to reverse, add an ADR.

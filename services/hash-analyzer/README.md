@@ -5,7 +5,8 @@ it returns the hashes that are on the list. Postgres is the source of truth. Eac
 the whole list in memory, so a verdict is a lookup in a `Set` with no database round trip.
 
 System-wide design: [docs/architecture.md](../../docs/architecture.md) ·
-reasoning: [docs/architecture-decisions.md](../../docs/architecture-decisions.md) (D10, § 7 item 12).
+reasoning: [the malicious list cache](../../docs/architecture.md#63-the-malicious-list-cache-in-hash-analyzer),
+[known limitation 12](../../docs/architecture.md#122-known-limitations-and-risks).
 
 ## Run
 

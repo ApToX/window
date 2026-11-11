@@ -6,7 +6,8 @@ hash-list changes and on-demand scans are forwarded to the internal API of the s
 the data. It is stateless and owns no data.
 
 System-wide design: [docs/architecture.md](../../docs/architecture.md) ·
-reasoning: [docs/architecture-decisions.md](../../docs/architecture-decisions.md) (D9, D11).
+reasoning: [ADR-008](../../docs/adr/0008-synchronous-on-demand-scan-request.md),
+[one gateway](../../docs/architecture.md#32-one-gateway-for-endpoints-and-the-ui).
 
 ## Run
 

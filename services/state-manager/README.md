@@ -6,7 +6,10 @@ scan chain through a transactional outbox, and serves the endpoint list (state, 
 pagination) to api-gateway.
 
 System-wide design: [docs/architecture.md](../../docs/architecture.md) ·
-reasoning: [docs/architecture-decisions.md](../../docs/architecture-decisions.md) (D3, D4, D6, D8).
+reasoning: [ADR-002](../../docs/adr/0002-state-manager-single-writer.md),
+[ADR-003](../../docs/adr/0003-at-least-once-delivery-with-outbox.md),
+[ADR-005](../../docs/adr/0005-endpoint-state-computed-at-read-time.md),
+[ADR-006](../../docs/adr/0006-tcp-connections-as-leases.md).
 
 ## Run
 
@@ -150,7 +153,7 @@ open question.
   are computed per row, so sorting by `state` or `threatsCount` scans every endpoint. That is fine
   for thousands of endpoints. Beyond that the options are: keyset instead of offset pagination,
   read replicas, a materialised state column kept by a sweeper, and time partitions for `scans` and
-  `threats` (architecture § 7).
+  `threats` (architecture § 10).
 - **Postgres is the ceiling.** One primary carries every write and the read API.
 - **Known inefficiency** (decisions § 7, item 11): clean reports and clean verdicts write no outbox
   rows but still nudge the relay. This costs empty passes under heavy, mostly clean traffic.

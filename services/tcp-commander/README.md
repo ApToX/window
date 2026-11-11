@@ -5,8 +5,10 @@ connections as leases, so state-manager can show connected endpoints as active. 
 and `terminate` commands until the endpoint answers, delivers them over TCP, and relays the answers
 to RabbitMQ. It is the only **stateful** service: its sockets live in one process.
 
-System-wide design: [docs/architecture.md](../../docs/architecture.md) (§ 3.2–3.4, § 7) ·
-reasoning: [docs/architecture-decisions.md](../../docs/architecture-decisions.md) (D7, D8, D9).
+System-wide design: [docs/architecture.md](../../docs/architecture.md) (§ 5.2–5.4, § 10) ·
+reasoning: [ADR-006](../../docs/adr/0006-tcp-connections-as-leases.md),
+[ADR-007](../../docs/adr/0007-commands-persisted-until-answered.md),
+[ADR-008](../../docs/adr/0008-synchronous-on-demand-scan-request.md).
 
 ## Run
 
@@ -163,7 +165,7 @@ restart by design: endpoints reconnect, and the commands are still in Postgres.
 - **Sweep cost.** Each sweep runs one `due` query per connected endpoint on that instance, using
   the partial index on open commands. With N connected endpoints that is N queries every 5 s per
   instance. Fine for thousands of endpoints; at larger scale, batch the sweep into one query, or
-  switch to Postgres `LISTEN/NOTIFY` (architecture § 7 lists the options).
+  switch to Postgres `LISTEN/NOTIFY` (architecture § 10 lists the options).
 - **Presence** is one message per instance every 30 s, whatever the number of connections, and one
   `unnest` update in state-manager.
 - **Rebalancing:** restarting an instance drops its sockets. Endpoints reconnect, possibly to

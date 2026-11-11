@@ -41,7 +41,7 @@ npm test -w @window/state-manager -- scan-events.consumer -t "test name" # singl
 
 ## Architecture
 
-Event-driven NestJS microservices over one RabbitMQ topic exchange (`window.events`), one Postgres with a schema per service, and a React + MUI + TanStack Query UI. Full design: `docs/architecture.md` (flows, topology, state, data model) and `docs/architecture-decisions.md` (D1–D12, known limitations). Each service/lib has its own README.
+Event-driven NestJS microservices over one RabbitMQ topic exchange (`window.events`), one Postgres with a schema per service, and a React + MUI + TanStack Query UI. Full design: `docs/architecture.md` (flows, topology, state, data model, scalability, known limitations). Domain terms: `GLOSSARY.md` (use its canonical words). Hard-to-reverse decisions: `docs/adr/` (add one when a decision is hard to reverse, surprising and a real trade-off). Each service/lib has its own README.
 
 Scan event chain (routing keys):
 
@@ -70,4 +70,4 @@ Web (`apps/web/src`): `app/` shell, `features/<name>/` (`api.ts`, `hooks.ts`, pa
 
 - Conventional commits with scope: `feat(web): ...`, `fix(scans): ...`, `test(e2e): ...`, `docs(repo): ...`. PRs target `dev`.
 - Prettier (`.prettierrc`) + ESLint; `noUnusedLocals`/`noUnusedParameters` are on.
-- README "Questions" lists clarified requirements and open assumptions; update it when behavior changes one of them.
+- `docs/requirements.md` lists the task, clarified questions and open assumptions; update it when behavior changes one of them.

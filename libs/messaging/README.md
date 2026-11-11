@@ -4,8 +4,8 @@ The RabbitMQ reliability layer every service uses. It declares the topology, pub
 confirms, and consumes with manual acknowledgement, a delayed retry queue and a parking queue. It is
 the code behind "messages must not be lost" on the broker side.
 
-Design context: [docs/architecture.md § 4](../../docs/architecture.md#4-messaging-topology-and-delivery-guarantees) ·
-[decisions D4](../../docs/architecture-decisions.md).
+Design context: [docs/architecture.md § 6](../../docs/architecture.md#6-messaging-topology-and-delivery-guarantees) ·
+[ADR-003](../../docs/adr/0003-at-least-once-delivery-with-outbox.md).
 
 ## Build and test
 
