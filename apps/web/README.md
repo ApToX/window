@@ -61,7 +61,8 @@ next page or sort order loads.
 
 **Sorting and pagination happen on the server.** The table passes `page`, `pageSize`, `sortBy` and
 `sortDir` through; the default is 20 rows sorted by last seen, newest first. Sorting by state means
-by severity (active, unstable, inactive).
+by severity (active, unstable, inactive). The threats dialog pages the same way (`page`, `pageSize`,
+25 rows by default, ordered by hash).
 
 **Freshness by polling.** Queries refetch every 10 s (`REFRESH_INTERVAL_MS`) and are considered
 fresh for 5 s. Endpoint state and elimination results therefore stay current without a websocket.
@@ -85,7 +86,7 @@ No persistent client storage beyond the light/dark preference. All data comes fr
 | Call | Used by |
 | --- | --- |
 | `GET /api/endpoints?page&pageSize&sortBy&sortDir` | Endpoints table |
-| `GET /api/endpoints/:uuid/threats` | Threats dialog |
+| `GET /api/endpoints/:uuid/threats?page&pageSize` | Threats dialog |
 | `POST /api/endpoints/:uuid/scan` | Scan action |
 | `GET/POST/DELETE /api/malicious-hashes[/:hash]` | Malicious hashes tab |
 

@@ -8,10 +8,13 @@ import type {
 } from '@window/contracts';
 import { request } from '../../shared/api/http';
 
-export interface EndpointQuery {
+export interface PageQuery {
   /** 1-based, as the API expects. */
   page: number;
   pageSize: number;
+}
+
+export interface EndpointQuery extends PageQuery {
   sortBy: EndpointSortField;
   sortDir: SortDirection;
 }
@@ -21,9 +24,9 @@ export function fetchEndpoints(query: EndpointQuery): Promise<Page<EndpointSumma
   return request('/endpoints', { params: { ...query } });
 }
 
-/** Malicious hashes from the endpoint's last scan and their elimination status. */
-export function fetchThreats(endpointUuid: string): Promise<Threat[]> {
-  return request(`/endpoints/${endpointUuid}/threats`);
+/** One page of the malicious hashes from the endpoint's last scan, ordered by hash. */
+export function fetchThreats(endpointUuid: string, query: PageQuery): Promise<Page<Threat>> {
+  return request(`/endpoints/${endpointUuid}/threats`, { params: { ...query } });
 }
 
 /** Sends a `scan` command over TCP, now or when the endpoint next connects. */

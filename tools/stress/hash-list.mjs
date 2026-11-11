@@ -338,9 +338,11 @@ async function correctness(instances, added) {
   const results = await pool(endpoints, endpoints.length, async (endpointUuid) => {
     const deadline = Date.now() + TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const threats = await call('GET', `/endpoints/${endpointUuid}/threats`).catch(() => null);
-      if (threats?.body?.length) {
-        return { endpointUuid, threats: threats.body.length };
+      const threats = await call('GET', `/endpoints/${endpointUuid}/threats?pageSize=1`).catch(
+        () => null,
+      );
+      if (threats?.body?.total) {
+        return { endpointUuid, threats: threats.body.total };
       }
       await sleep(500);
     }

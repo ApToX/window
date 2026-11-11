@@ -30,8 +30,14 @@ export class EndpointsController {
   }
 
   @Get(':uuid/threats')
-  threats(@Param('uuid', ParseUUIDPipe) uuid: string): Promise<Threat[]> {
-    return this.upstream.request(this.config.stateManagerUrl, `/endpoints/${uuid}/threats`);
+  threats(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Query() query: Record<string, string>,
+  ): Promise<Page<Threat>> {
+    return this.upstream.request(
+      this.config.stateManagerUrl,
+      withQuery(`/endpoints/${uuid}/threats`, query),
+    );
   }
 
   /**

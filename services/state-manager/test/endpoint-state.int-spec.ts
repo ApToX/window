@@ -12,6 +12,7 @@ const NOW = new Date('2026-11-02T12:00:00.000Z');
 
 const base = { page: 1, pageSize: 20, sortBy: 'state', sortDir: 'asc' } as const;
 const CONNECTION = '44444444-4444-4444-8444-444444444444';
+const FIRST_PAGE = { page: 1, pageSize: 20 };
 
 describe('EndpointsService', () => {
   let db: Database;
@@ -113,15 +114,21 @@ describe('EndpointsService', () => {
 
     const [withThreat] = (await endpoints.list(base, NOW)).items;
     expect(withThreat.threatsCount).toBe(1);
-    expect(await endpoints.lastScanThreats(ENDPOINT)).toMatchObject([
-      { hash: MALWARE, status: 'pending' },
-    ]);
+    expect(await endpoints.lastScanThreats(ENDPOINT, FIRST_PAGE)).toMatchObject({
+      items: [{ hash: MALWARE, status: 'pending' }],
+      total: 1,
+    });
 
     await scans.recordScan(scanEvent({ receivedAt: '2026-11-02T11:00:00Z', hashes: [] }));
 
     const [clean] = (await endpoints.list(base, NOW)).items;
     expect(clean.threatsCount).toBe(0);
-    expect(await endpoints.lastScanThreats(ENDPOINT)).toEqual([]);
+    expect(await endpoints.lastScanThreats(ENDPOINT, FIRST_PAGE)).toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 20,
+    });
   });
 
   it('keeps a connected endpoint active even past its next expected time', async () => {
@@ -196,7 +203,28 @@ describe('EndpointsService', () => {
     }
   });
 
+  it('pages the threats of the last scan by hash, with the total', async () => {
+    const hashes = ['c', 'a', 'b'].map((digit) => digit.repeat(32));
+    const scan = scanEvent({ hashes });
+    await scans.recordScan(scan);
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: hashes,
+    });
+
+    const pages = await Promise.all(
+      [1, 2].map((page) => endpoints.lastScanThreats(ENDPOINT, { page, pageSize: 2 })),
+    );
+
+    expect(pages.map((page) => page?.items.map((threat) => threat.hash[0]))).toEqual([
+      ['a', 'b'],
+      ['c'],
+    ]);
+    expect(pages[1]).toMatchObject({ total: 3, page: 2, pageSize: 2 });
+  });
+
   it('returns undefined for the threats of an unknown endpoint', async () => {
-    await expect(endpoints.lastScanThreats(ACTIVE)).resolves.toBeUndefined();
+    await expect(endpoints.lastScanThreats(ACTIVE, FIRST_PAGE)).resolves.toBeUndefined();
   });
 });

@@ -245,7 +245,7 @@ Configuration is by environment variable; defaults suit local development. Notab
 |--------|------|-------|
 | `POST` | `/api/scan-results` | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`; `503` = retry with the same `scanId`. `commandId` when answering a `scan` command. Body up to 2 MB (10,000 hashes) |
 | `GET` | `/api/endpoints` | `page`, `pageSize` (≤100), `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`), `sortDir`. Rows include `connected`; `nextExpectedAt` is `null` until the endpoint gives one; `threatsCount` is `null` while the last report is being analysed |
-| `GET` | `/api/endpoints/:uuid/threats` | Malicious hashes of the last scan with elimination status |
+| `GET` | `/api/endpoints/:uuid/threats` | `page`, `pageSize` (≤100). One page of the malicious hashes of the last scan with elimination status, ordered by hash, with the `total` |
 | `POST` | `/api/endpoints/:uuid/scan` | Queues a `scan` command, sent over TCP now or when the endpoint connects → `202 {commandId, alreadyPending}` (a scan still waiting is reused) |
 | `GET` `POST` `DELETE` | `/api/malicious-hashes[/:hash]` | Manage the known-malicious list |
 | `GET` | `/api/health/live` · `/api/health/ready` | Liveness · readiness (`503` while RabbitMQ is unreachable) |

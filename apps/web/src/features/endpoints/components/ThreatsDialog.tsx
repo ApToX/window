@@ -1,9 +1,11 @@
 import CloseIcon from '@mui/icons-material/Close';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
+import LinearProgress from '@mui/material/LinearProgress';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -59,9 +61,10 @@ export function ThreatsDialog({ open, endpoint, onClose }: ThreatsDialogProps) {
 }
 
 function ThreatsList({ uuid }: { uuid: string }) {
-  const threats = useThreats(uuid);
-  const [page, setPage] = useState(0);
+  // 1-based, as the API expects.
+  const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
+  const threats = useThreats(uuid, { page, pageSize });
 
   if (threats.isPending) {
     return (
@@ -77,18 +80,20 @@ function ThreatsList({ uuid }: { uuid: string }) {
     return <QueryError error={threats.error} onRetry={() => void threats.refetch()} />;
   }
 
-  if (threats.data.length === 0) {
+  const { items: rows, total } = threats.data;
+  if (total === 0) {
     return <Alert severity="success">No malicious files in the last scan.</Alert>;
   }
 
-  // The API returns the whole list (an endpoint can have ~1000 threats); mounting every row at
-  // once blocked the page for seconds, so it is paged here. Clamped as a new scan can shrink it.
-  const total = threats.data.length;
-  const shown = Math.min(page, Math.ceil(total / pageSize) - 1);
-  const rows = threats.data.slice(shown * pageSize, (shown + 1) * pageSize);
+  // A new scan can shrink the list below the current page; move back to its last page.
+  const lastPage = Math.ceil(total / pageSize);
+  if (page > lastPage) {
+    setPage(lastPage);
+  }
 
   return (
     <>
+      <Box sx={{ height: 4 }}>{threats.isPlaceholderData && <LinearProgress />}</Box>
       <Table size="small" aria-label="Detected threats">
         <TableHead>
           <TableRow>
@@ -122,13 +127,13 @@ function ThreatsList({ uuid }: { uuid: string }) {
         <TablePagination
           component="div"
           count={total}
-          page={shown}
+          page={Math.min(page, lastPage) - 1}
           rowsPerPage={pageSize}
           rowsPerPageOptions={PAGE_SIZE_OPTIONS}
-          onPageChange={(_, next) => setPage(next)}
+          onPageChange={(_, next) => setPage(next + 1)}
           onRowsPerPageChange={(event) => {
             setPageSize(Number(event.target.value));
-            setPage(0);
+            setPage(1);
           }}
         />
       )}

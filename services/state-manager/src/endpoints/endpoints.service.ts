@@ -13,9 +13,12 @@ import type { Database } from '@window/database';
 import { stateManagerConfig, type StateManagerConfig } from '../config/state-manager.config.js';
 import { DATABASE } from '../database/database.constants.js';
 
-export interface EndpointListQuery {
+export interface PageQuery {
   page: number;
   pageSize: number;
+}
+
+export interface EndpointListQuery extends PageQuery {
   sortBy: EndpointSortField;
   sortDir: SortDirection;
 }
@@ -121,30 +124,47 @@ export class EndpointsService {
   }
 
   /**
-   * Threats found by the endpoint's last scan, with their elimination status.
+   * One page of the threats found by the endpoint's last scan, with their elimination status.
    * Returns undefined for an unknown endpoint.
    */
-  async lastScanThreats(endpointUuid: string): Promise<Threat[] | undefined> {
-    const endpoint = await this.db.query('SELECT 1 FROM state.endpoints WHERE uuid = $1', [
-      endpointUuid,
+  async lastScanThreats(endpointUuid: string, query: PageQuery): Promise<Page<Threat> | undefined> {
+    const [count, { rows }] = await Promise.all([
+      // Grouped so an unknown endpoint gives no row rather than a count of 0.
+      this.db.query<{ total: number }>(
+        `SELECT count(t.hash)::int AS total
+           FROM state.endpoints e
+           LEFT JOIN state.threats t ON t.scan_id = e.last_scan_id
+          WHERE e.uuid = $1
+          GROUP BY e.uuid`,
+        [endpointUuid],
+      ),
+      // A hash is unique within a scan (primary key (scan_id, hash)), so this order is total and
+      // pages never overlap; the primary key index serves it.
+      this.db.query<ThreatRow>(
+        `SELECT t.hash, t.status, t.detected_at, t.updated_at
+           FROM state.endpoints e
+           JOIN state.threats t ON t.scan_id = e.last_scan_id
+          WHERE e.uuid = $1
+          ORDER BY t.hash
+          LIMIT $2 OFFSET $3`,
+        [endpointUuid, query.pageSize, (query.page - 1) * query.pageSize],
+      ),
     ]);
-    if (endpoint.rowCount === 0) {
+    const [endpoint] = count.rows;
+    if (!endpoint) {
       return undefined;
     }
 
-    const { rows } = await this.db.query<ThreatRow>(
-      `SELECT t.hash, t.status, t.detected_at, t.updated_at
-         FROM state.endpoints e
-         JOIN state.threats t ON t.scan_id = e.last_scan_id
-        WHERE e.uuid = $1
-        ORDER BY t.hash`,
-      [endpointUuid],
-    );
-    return rows.map((row) => ({
-      hash: row.hash,
-      status: row.status,
-      detectedAt: new Date(row.detected_at).toISOString(),
-      updatedAt: new Date(row.updated_at).toISOString(),
-    }));
+    return {
+      items: rows.map((row) => ({
+        hash: row.hash,
+        status: row.status,
+        detectedAt: new Date(row.detected_at).toISOString(),
+        updatedAt: new Date(row.updated_at).toISOString(),
+      })),
+      total: endpoint.total,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
   }
 }

@@ -43,14 +43,19 @@ function mockEndpointsApi({ alreadyPending = false } = {}) {
       page: 1,
       pageSize: 20,
     }),
-    [`GET /api/endpoints/${UUID}/threats`]: () => [
-      {
-        hash: HASH,
-        status: EliminationStatus.Eliminated,
-        detectedAt: '2026-11-02T10:00:00.000Z',
-        updatedAt: '2026-11-02T10:00:01.000Z',
-      },
-    ],
+    [`GET /api/endpoints/${UUID}/threats`]: () => ({
+      items: [
+        {
+          hash: HASH,
+          status: EliminationStatus.Eliminated,
+          detectedAt: '2026-11-02T10:00:00.000Z',
+          updatedAt: '2026-11-02T10:00:01.000Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 25,
+    }),
     [`POST /api/endpoints/${UUID}/scan`]: () => ({ commandId: 'c1', alreadyPending }),
     [`POST /api/endpoints/${NEWCOMER}/scan`]: () => ({ commandId: 'c2', alreadyPending }),
   });
@@ -128,27 +133,36 @@ describe('EndpointsPage', () => {
     expect(within(dialog).getByText('Eliminated')).toBeInTheDocument();
   });
 
-  it('pages a long threat list', async () => {
+  it('pages a long threat list on the server', async () => {
     const threats = Array.from({ length: 60 }, (_, index) => ({
       hash: index.toString(16).padStart(32, '0'),
       status: EliminationStatus.Pending,
       detectedAt: '2026-11-02T10:00:00.000Z',
       updatedAt: '2026-11-02T10:00:01.000Z',
     }));
-    mockApi({
+    const fetch = mockApi({
       'GET /api/endpoints': () => ({ items: [{ ...endpoint, threatsCount: 60 }], total: 1 }),
-      [`GET /api/endpoints/${UUID}/threats`]: () => threats,
+      [`GET /api/endpoints/${UUID}/threats`]: ({ url }) => {
+        const page = Number(url.searchParams.get('page'));
+        const pageSize = Number(url.searchParams.get('pageSize'));
+        const start = (page - 1) * pageSize;
+        return { items: threats.slice(start, start + pageSize), total: 60, page, pageSize };
+      },
     });
     const { user } = renderWithProviders(<EndpointsPage />);
 
     await user.click(await screen.findByRole('button', { name: 'Show 60 threats' }));
-    const table = await within(await screen.findByRole('dialog')).findByRole('table');
+    const dialog = await screen.findByRole('dialog');
+    const table = await within(dialog).findByRole('table');
     expect(within(table).getAllByRole('row')).toHaveLength(26); // header + 25
     expect(within(table).getByText(threats[0].hash)).toBeInTheDocument();
+    expect(within(dialog).getByText('1–25 of 60')).toBeInTheDocument();
+    expect(lastThreatsQuery(fetch)).toEqual({ page: '1', pageSize: '25' });
 
     await user.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(await within(table).findByText(threats[25].hash)).toBeInTheDocument();
     expect(within(table).queryByText(threats[0].hash)).not.toBeInTheDocument();
-    expect(within(table).getByText(threats[25].hash)).toBeInTheDocument();
+    expect(lastThreatsQuery(fetch)).toEqual({ page: '2', pageSize: '25' });
   });
 
   it('sends a scan to a connected endpoint', async () => {
@@ -257,8 +271,15 @@ describe('EndpointsPage', () => {
   });
 });
 
-function lastQuery(fetch: ReturnType<typeof mockApi>): Record<string, string> {
-  const calls = fetch.mock.calls.filter(([input]) => String(input).startsWith('/api/endpoints?'));
+function lastQuery(
+  fetch: ReturnType<typeof mockApi>,
+  path = '/api/endpoints',
+): Record<string, string> {
+  const calls = fetch.mock.calls.filter(([input]) => String(input).startsWith(`${path}?`));
   const [input] = calls[calls.length - 1] ?? [''];
   return Object.fromEntries(new URL(String(input), 'http://localhost').searchParams);
+}
+
+function lastThreatsQuery(fetch: ReturnType<typeof mockApi>): Record<string, string> {
+  return lastQuery(fetch, `/api/endpoints/${UUID}/threats`);
 }

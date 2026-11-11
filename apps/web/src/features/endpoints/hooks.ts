@@ -1,11 +1,18 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { EndpointSummary, Page } from '@window/contracts';
-import { fetchEndpoints, fetchThreats, requestScan, type EndpointQuery } from './api';
+import {
+  fetchEndpoints,
+  fetchThreats,
+  requestScan,
+  type EndpointQuery,
+  type PageQuery,
+} from './api';
 
 export const endpointKeys = {
   all: ['endpoints'] as const,
   list: (query: EndpointQuery) => [...endpointKeys.all, 'list', query] as const,
-  threats: (uuid: string) => [...endpointKeys.all, uuid, 'threats'] as const,
+  threats: (uuid: string, query: PageQuery) =>
+    [...endpointKeys.all, uuid, 'threats', query] as const,
 };
 
 export function useEndpoints(query: EndpointQuery) {
@@ -17,10 +24,11 @@ export function useEndpoints(query: EndpointQuery) {
   });
 }
 
-export function useThreats(endpointUuid: string) {
+export function useThreats(endpointUuid: string, query: PageQuery) {
   return useQuery({
-    queryKey: endpointKeys.threats(endpointUuid),
-    queryFn: () => fetchThreats(endpointUuid),
+    queryKey: endpointKeys.threats(endpointUuid, query),
+    queryFn: () => fetchThreats(endpointUuid, query),
+    placeholderData: keepPreviousData,
   });
 }
 

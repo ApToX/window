@@ -552,6 +552,7 @@ classDiagram
 
   Page~T~ o-- EndpointSummary : items
   Page~T~ o-- MaliciousHash : items
+  Page~T~ o-- Threat : items
   EndpointSummary ..> Threat : threatsCount, details on click
 ```
 

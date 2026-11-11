@@ -46,7 +46,7 @@ All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`
 | --- | --- | --- | --- |
 | `POST` | `/scan-results` | this service | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`. `503` = not queued, retry with the same `scanId` |
 | `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager |
-| `GET` | `/endpoints/:uuid/threats` | state-manager | Threats of the last scan; `404` for an unknown endpoint |
+| `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `404` for an unknown endpoint |
 | `POST` | `/endpoints/:uuid/scan` | tcp-commander | `202 {commandId, alreadyPending}` |
 | `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500) |
 | `POST` | `/malicious-hashes` | hash-analyzer | `{hash, description?}`; adds, or updates the description |

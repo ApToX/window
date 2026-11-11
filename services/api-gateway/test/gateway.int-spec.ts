@@ -158,6 +158,19 @@ describe('api-gateway', () => {
     await request(app.getHttpServer()).get('/api/endpoints?sortBy=bogus').expect(400);
   });
 
+  it('forwards the threats page query and relays upstream errors', async () => {
+    await request(app.getHttpServer())
+      .get(`/api/endpoints/${ENDPOINT}/threats?page=3&pageSize=50`)
+      .expect(200)
+      .expect({ items: [], total: 0 });
+    expect(upstreamRequests.at(-1)).toBe(`GET /endpoints/${ENDPOINT}/threats?page=3&pageSize=50`);
+
+    await request(app.getHttpServer())
+      .get(`/api/endpoints/${ENDPOINT}/threats?sortBy=bogus`)
+      .expect(400);
+    await request(app.getHttpServer()).get('/api/endpoints/not-a-uuid/threats').expect(400);
+  });
+
   it('has tcp-commander queue a scan for an endpoint', async () => {
     await request(app.getHttpServer())
       .post(`/api/endpoints/${ENDPOINT.toUpperCase()}/scan`)

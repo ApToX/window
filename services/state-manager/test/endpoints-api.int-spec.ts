@@ -60,6 +60,18 @@ describe('GET /endpoints', () => {
     await request(app.getHttpServer()).get('/endpoints?sortBy=password').expect(400);
   });
 
+  it('pages the threats of the last scan', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/endpoints/${ENDPOINT}/threats?page=1&pageSize=5`)
+      .expect(200);
+
+    expect(response.body).toEqual({ items: [], total: 0, page: 1, pageSize: 5 });
+  });
+
+  it.each(['page=0', 'pageSize=101', 'sortBy=hash'])('rejects threats query %s', async (query) => {
+    await request(app.getHttpServer()).get(`/endpoints/${ENDPOINT}/threats?${query}`).expect(400);
+  });
+
   it('answers 404 for the threats of an unknown endpoint', async () => {
     await request(app.getHttpServer())
       .get('/endpoints/11111111-1111-4111-8111-111111111111/threats')

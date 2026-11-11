@@ -54,7 +54,7 @@ Each service has one job and its own Postgres schema; no service reads another's
 | --------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `POST`                | `/scan-results`                 | Endpoint reports a scan. `202` after the broker confirms; `503` means retry with the same `scanId`.              |
 | `GET`                 | `/endpoints`                    | Paginated, sortable endpoint list (`page`, `pageSize` up to 100, `sortBy`, `sortDir`). Proxied to state-manager. |
-| `GET`                 | `/endpoints/:uuid/threats`      | Threats of the endpoint's last scan with elimination status.                                                     |
+| `GET`                 | `/endpoints/:uuid/threats`      | Paginated threats of the endpoint's last scan with elimination status (`page`, `pageSize` up to 100), by hash.   |
 | `POST`                | `/endpoints/:uuid/scan`         | Queue an on-demand `scan` command. Returns `{commandId, alreadyPending}`. Proxied to tcp-commander.              |
 | `GET` `POST` `DELETE` | `/malicious-hashes[/:hash]`     | Manage the known-malicious list. Proxied to hash-analyzer.                                                       |
 | `GET`                 | `/health/live`, `/health/ready` | Liveness; readiness is `503` while RabbitMQ is unreachable.                                                      |

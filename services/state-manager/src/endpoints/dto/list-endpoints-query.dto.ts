@@ -1,23 +1,12 @@
-import { Type } from 'class-transformer';
-import { IsIn, IsInt, Max, Min } from 'class-validator';
+import { IsIn } from 'class-validator';
 import {
   ENDPOINT_SORT_FIELDS,
   type EndpointSortField,
   type SortDirection,
 } from '@window/contracts';
+import { PageQueryDto } from './page-query.dto.js';
 
-export class ListEndpointsQueryDto {
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page = 1;
-
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  pageSize = 20;
-
+export class ListEndpointsQueryDto extends PageQueryDto {
   @IsIn(ENDPOINT_SORT_FIELDS)
   sortBy: EndpointSortField = 'lastSeenAt';
 
