@@ -315,7 +315,7 @@ How "messages must not be lost" is met:
 | Handler keeps failing                                   | Retry queue (5 s TTL, 10 attempts), then the **parking** queue. Dead-lettering uses the `at-least-once` strategy. A quorum `x-delivery-limit` parks crash-looping messages.           |
 | DB committed but event not published (dual write)       | **Transactional outbox** in state-manager. A relay publishes with confirms using `FOR UPDATE SKIP LOCKED`.                                                                            |
 | Redelivery and duplicates (a cost of at-least-once)     | **Idempotent consumers**: `scanId` and `commandId` primary keys with `ON CONFLICT DO NOTHING`, analysis applied only once (`analyzed_at IS NULL`), status updates that replay safely. |
-| Events from parallel consumers arrive out of order      | `last_seen_at` only moves forward. `receivedAt` is the ingestion time, not the processing time.                                                                                       |
+| Events from parallel consumers arrive out of order      | `last_seen_at` and `last_contact_at` only move forward; the newest report or `hello` sets the endpoint fields, the newest scan `last_scan_id`. `receivedAt` is the ingestion time.    |
 | Endpoint offline when a command is issued               | The command is persisted in `commander.commands` and delivered on `hello`. It is resent if unanswered after 60 s or after a reconnect. Repeated scan requests share one open command. |
 | Disconnect never reported (crash, broker down)          | Connections are **leases**: `connections.present` extends them every 30 s, and one that is not extended expires after 90 s.                                                           |
 | Connection events late or repeated                      | Each carries its `connectionId`. An older `endpoint.connected` is ignored, and a disconnect or presence event applies only to the connection it names.                                |
@@ -360,7 +360,8 @@ erDiagram
   ENDPOINTS {
     uuid uuid PK "generated on the endpoint"
     timestamptz created_at
-    timestamptz last_seen_at "latest contact"
+    timestamptz last_seen_at "latest contact, presence included"
+    timestamptz last_contact_at "latest report, hello or terminate answer"
     timestamptz next_expected_at "NULL until the endpoint gives one"
     text last_communication_type "REST | TCP"
     uuid last_scan_id "newest scan, no FK (circular)"

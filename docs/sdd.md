@@ -113,14 +113,14 @@ One Postgres instance, one schema per service; splitting into separate databases
 
 **Tables**
 
-| Table                    | Key                      | Main columns                                                                                                      | Notes                                                                    |
-| ------------------------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `state.endpoints`        | `uuid` (from the device) | `last_seen_at`, `next_expected_at`, `last_communication_type`, `last_scan_id`, `connection_id`, `connected_until` | `last_seen_at` only moves forward.                                       |
-| `state.scans`            | `id` = `scanId`          | `endpoint_uuid`, `communication_type`, `received_at`, `hashes[]`, `analyzed_at`, `malicious_count`                | `scanId` is the idempotency key; `malicious_count` is the threats count. |
-| `state.threats`          | (`scan_id`, `hash`)      | `endpoint_uuid`, `status`, `detected_at`, `updated_at`                                                            | Status: pending, eliminated, failed.                                     |
-| `state.outbox`           | `id` (bigserial)         | `message_id`, `routing_key`, `payload`, `published_at`                                                            | Published rows purged after 24 h.                                        |
-| `intel.malicious_hashes` | `hash` (lowercase hex)   | `description`, `created_at`                                                                                       | MD5 to SHA-512, 32–128 hex chars.                                        |
-| `commander.commands`     | `id` = `commandId`       | `endpoint_uuid`, `type` (scan, terminate), `payload`, `sent_at`, `send_count`, `completed_at`                     | At most one open `scan` per endpoint.                                    |
+| Table                    | Key                      | Main columns                                                                                                                         | Notes                                                                    |
+| ------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `state.endpoints`        | `uuid` (from the device) | `last_seen_at`, `last_contact_at`, `next_expected_at`, `last_communication_type`, `last_scan_id`, `connection_id`, `connected_until` | `last_seen_at` and `last_contact_at` only move forward.                  |
+| `state.scans`            | `id` = `scanId`          | `endpoint_uuid`, `communication_type`, `received_at`, `hashes[]`, `analyzed_at`, `malicious_count`                                   | `scanId` is the idempotency key; `malicious_count` is the threats count. |
+| `state.threats`          | (`scan_id`, `hash`)      | `endpoint_uuid`, `status`, `detected_at`, `updated_at`                                                                               | Status: pending, eliminated, failed.                                     |
+| `state.outbox`           | `id` (bigserial)         | `message_id`, `routing_key`, `payload`, `published_at`                                                                               | Published rows purged after 24 h.                                        |
+| `intel.malicious_hashes` | `hash` (lowercase hex)   | `description`, `created_at`                                                                                                          | MD5 to SHA-512, 32–128 hex chars.                                        |
+| `commander.commands`     | `id` = `commandId`       | `endpoint_uuid`, `type` (scan, terminate), `payload`, `sent_at`, `send_count`, `completed_at`                                        | At most one open `scan` per endpoint.                                    |
 
 **Events.** All domain events go to the `window.events` topic exchange; the routing key is also the message type. Each consuming service has one durable quorum queue that all its instances share.
 

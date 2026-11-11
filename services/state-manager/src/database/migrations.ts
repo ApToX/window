@@ -71,4 +71,15 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX scans_command_idx ON state.scans (command_id) WHERE command_id IS NOT NULL;
     `,
   },
+  {
+    id: '004-last-contact',
+    sql: `
+      -- Time of the latest message that carried endpoint data: a report, a hello or a terminate
+      -- answer. Presence checks and disconnects move last_seen_at but not this, so a report
+      -- processed after them still sets next_expected_at and last_communication_type.
+      ALTER TABLE state.endpoints ADD COLUMN last_contact_at timestamptz;
+      UPDATE state.endpoints SET last_contact_at = last_seen_at;
+      ALTER TABLE state.endpoints ALTER COLUMN last_contact_at SET NOT NULL;
+    `,
+  },
 ];

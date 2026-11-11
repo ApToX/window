@@ -27,14 +27,15 @@ export class ConnectionsService {
   async connected(event: EndpointConnectedEvent): Promise<void> {
     await this.db.query(
       `INSERT INTO state.endpoints AS e
-         (uuid, last_seen_at, next_expected_at, last_communication_type,
+         (uuid, last_seen_at, last_contact_at, next_expected_at, last_communication_type,
           connection_id, connected_at, connected_until)
-       VALUES ($1, $2, $3, $4, $5, $2, $6)
+       VALUES ($1, $2, $2, $3, $4, $5, $2, $6)
        ON CONFLICT (uuid) DO UPDATE SET
          last_seen_at = GREATEST(e.last_seen_at, EXCLUDED.last_seen_at),
-         last_communication_type = CASE WHEN e.last_seen_at <= EXCLUDED.last_seen_at
+         last_contact_at = GREATEST(e.last_contact_at, EXCLUDED.last_contact_at),
+         last_communication_type = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
            THEN EXCLUDED.last_communication_type ELSE e.last_communication_type END,
-         next_expected_at = CASE WHEN e.last_seen_at <= EXCLUDED.last_seen_at
+         next_expected_at = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
            THEN COALESCE(EXCLUDED.next_expected_at, e.next_expected_at) ELSE e.next_expected_at END,
          connection_id = EXCLUDED.connection_id,
          connected_at = EXCLUDED.connected_at,

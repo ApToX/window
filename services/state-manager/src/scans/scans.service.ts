@@ -35,18 +35,25 @@ export class ScansService {
     const hashes = normalizeHashes(event.hashes);
 
     return this.db.transaction(async (tx) => {
-      // Creates the endpoint on its first report, over REST or TCP.
-      // A report older than the newest one already applied must not move "last seen" backwards.
+      // Creates the endpoint on its first report, over REST or TCP. A report that arrives late
+      // moves nothing backwards: contact fields follow the newest data-carrying message, and the
+      // last scan the newest report, whatever presence checks came in between.
       await tx.query(
         `INSERT INTO state.endpoints AS e
-           (uuid, last_seen_at, next_expected_at, last_communication_type, last_scan_id)
-         VALUES ($1, $2, $3, $4, $5)
+           (uuid, last_seen_at, last_contact_at, next_expected_at, last_communication_type,
+            last_scan_id)
+         VALUES ($1, $2, $2, $3, $4, $5)
          ON CONFLICT (uuid) DO UPDATE SET
-           last_seen_at = EXCLUDED.last_seen_at,
-           next_expected_at = EXCLUDED.next_expected_at,
-           last_communication_type = EXCLUDED.last_communication_type,
-           last_scan_id = EXCLUDED.last_scan_id
-         WHERE e.last_seen_at <= EXCLUDED.last_seen_at`,
+           last_seen_at = GREATEST(e.last_seen_at, EXCLUDED.last_seen_at),
+           last_contact_at = GREATEST(e.last_contact_at, EXCLUDED.last_contact_at),
+           next_expected_at = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
+             THEN EXCLUDED.next_expected_at ELSE e.next_expected_at END,
+           last_communication_type = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
+             THEN EXCLUDED.last_communication_type ELSE e.last_communication_type END,
+           last_scan_id = CASE WHEN EXISTS (
+               SELECT 1 FROM state.scans s
+                WHERE s.id = e.last_scan_id AND s.received_at > EXCLUDED.last_seen_at)
+             THEN e.last_scan_id ELSE EXCLUDED.last_scan_id END`,
         [
           event.endpointUuid,
           event.receivedAt,
@@ -168,10 +175,13 @@ export class ScansService {
       // Only an existing endpoint: the command was sent because it reported before.
       await tx.query(
         `UPDATE state.endpoints SET
-           last_seen_at = $2,
-           last_communication_type = $3,
-           next_expected_at = COALESCE($4, next_expected_at)
-         WHERE uuid = $1 AND last_seen_at <= $2`,
+           last_seen_at = GREATEST(last_seen_at, $2),
+           last_contact_at = GREATEST(last_contact_at, $2),
+           last_communication_type = CASE WHEN last_contact_at <= $2
+             THEN $3 ELSE last_communication_type END,
+           next_expected_at = CASE WHEN last_contact_at <= $2
+             THEN COALESCE($4, next_expected_at) ELSE next_expected_at END
+         WHERE uuid = $1`,
         [event.endpointUuid, event.receivedAt, CommunicationType.Tcp, event.nextExpectedAt ?? null],
       );
 

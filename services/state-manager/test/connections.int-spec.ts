@@ -81,6 +81,50 @@ describe('ConnectionsService', () => {
     });
   });
 
+  it('applies a report processed after a later presence check', async () => {
+    await connected(FIRST, '2026-11-02T10:00:00.000Z');
+    await connections.present({
+      at: '2026-11-02T10:00:30.000Z',
+      connectedUntil: '2026-11-02T10:02:00.000Z',
+      connections: [{ endpointUuid: ENDPOINT, connectionId: FIRST }],
+    });
+
+    // Received before the presence check, processed after it (a retry, another instance).
+    const scan = scanEvent({
+      receivedAt: '2026-11-02T10:00:20.000Z',
+      nextExpectedAt: '2026-11-02T10:30:00.000Z',
+    });
+    await new ScansService(db).recordScan(scan);
+
+    expect(await endpoint()).toMatchObject({
+      last_seen_at: new Date('2026-11-02T10:00:30.000Z'),
+      next_expected_at: new Date('2026-11-02T10:30:00.000Z'),
+      last_communication_type: CommunicationType.Rest,
+    });
+    const { rows } = await db.query<{ last_scan_id: string }>(
+      'SELECT last_scan_id FROM state.endpoints WHERE uuid = $1',
+      [ENDPOINT],
+    );
+    expect(rows[0]?.last_scan_id).toBe(scan.scanId);
+  });
+
+  it('takes the next expected time of a hello processed after a later presence check', async () => {
+    await connected(FIRST, '2026-11-02T10:00:00.000Z');
+    await connections.present({
+      at: '2026-11-02T10:00:30.000Z',
+      connectedUntil: '2026-11-02T10:02:00.000Z',
+      connections: [{ endpointUuid: ENDPOINT, connectionId: FIRST }],
+    });
+
+    await connected(SECOND, '2026-11-02T10:00:20.000Z', '2026-11-02T11:00:00.000Z');
+
+    expect(await endpoint()).toMatchObject({
+      last_seen_at: new Date('2026-11-02T10:00:30.000Z'),
+      next_expected_at: new Date('2026-11-02T11:00:00.000Z'),
+      connection_id: SECOND,
+    });
+  });
+
   it('ignores the disconnect of an older connection after a reconnect', async () => {
     await connected(FIRST, '2026-11-02T10:00:00.000Z');
     await connected(SECOND, '2026-11-02T10:00:05.000Z');
