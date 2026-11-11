@@ -75,7 +75,9 @@ describe('MaliciousHashesPage', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Add hash' }));
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText(/Hash/), NEW_HASH);
+    // Paste: typing 64 keys re-renders the MUI dialog 64 times, making this the slowest test.
+    await user.click(within(dialog).getByLabelText(/Hash/));
+    await user.paste(NEW_HASH);
     await user.type(within(dialog).getByLabelText('Description'), 'Dropper');
     await user.click(within(dialog).getByRole('button', { name: 'Add hash' }));
 

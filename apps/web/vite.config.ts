@@ -30,5 +30,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/setup-tests.ts'],
+    // Full MUI pages in jsdom take ~5.5 s under v8 coverage; the 5 s default is too tight.
+    testTimeout: 15_000,
+    coverage: { provider: 'v8', include: ['src/**/*.{ts,tsx}'] },
   },
 });
