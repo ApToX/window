@@ -37,6 +37,7 @@ npm test -w @window/state-manager -- scan-events.consumer -t "test name" # singl
 - Service tests use `unplugin-swc` so Nest's `emitDecoratorMetadata` works under Vitest; keep it in any new service `vitest.config.ts`.
 - E2E (Playwright) runs against the Docker stack with the simulator **off**: `docker compose up -d --build`, `npm run install-browsers -w @window/e2e`, `npm run test:e2e`. Targets via `E2E_BASE_URL`, `E2E_TCP_HOST`, `E2E_TCP_PORT`. Tests create fresh endpoint UUIDs, so they can share a stack.
 - `npm run stress` (`tools/stress/hash-list.mjs`) is not part of `npm test`; use a throwaway stack (`--scale hash-analyzer=3`).
+- `npm run test:perf` (`e2e/perf/`, own config `playwright.perf.config.ts`, one worker) measures the UI's CPU, frames, memory and network against the Docker stack; not part of `npm test` or `test:e2e`. Don't run it alongside other browser or load work: it measures CPU.
 
 ## Architecture
 

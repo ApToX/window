@@ -28,6 +28,7 @@
     "test:unit": "npm run test:unit --workspaces --if-present",
     "test:int": "npm run test:int --workspaces --if-present",
     "test:e2e": "npm run test:e2e -w @window/e2e",
+    "test:perf": "npm run test:perf -w @window/e2e",
     "test:cov": "npm run test:cov --workspaces --if-present",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

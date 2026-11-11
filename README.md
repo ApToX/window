@@ -305,6 +305,29 @@ npm run test:e2e
 `localhost:4000`) point the tests at another deployment. A failed run leaves a trace and screenshot
 in `e2e/test-results`; `npm run test:e2e:ui -w @window/e2e` opens the interactive runner.
 
+### Client performance
+
+[`e2e/perf/ui.perf.ts`](e2e/perf/ui.perf.ts) measures what the UI costs the browser, against the
+same running stack (simulator off), with the production build served on :8080:
+
+```bash
+npm run test:perf
+```
+
+Each phase (loading the app, 30 s of refreshes on a 100-row list, opening and paging the threats
+dialog of an endpoint with `PERF_THREATS` threats, default 1,000) reports main-thread CPU (busy
+time, script, style, layout), long tasks, frame times (fps, p95 and worst frame), JS heap after a
+garbage collection, DOM nodes and listeners, and network (requests, failures, bytes, slowest
+request); the page load also reports TTFB, FCP, LCP and CLS. While polling, every refresh changes
+every row (rewritten in the network layer), which is the worst case. Results print as a table and
+are attached as `perf.json` to the HTML report in `e2e/perf-report`. Budgets in the spec are soft
+assertions: a run reports every phase and fails if any budget was exceeded.
+
+`PERF_CPU_THROTTLE=4` emulates a CPU four times slower. The run adds `PERF_THREATS` hashes marked
+`perf-test` to the malicious list and removes them at the end; the seeded endpoint stays. Chromium
+only (it reads the DevTools protocol). `PerfProbe` ([`e2e/perf/probe.ts`](e2e/perf/probe.ts)) can
+measure any other flow: attach it to a page before navigating, then wrap steps in `measure`.
+
 ### Stress test: the malicious list at scale
 
 [`tools/stress/hash-list.mjs`](tools/stress/hash-list.mjs) loads hash-analyzer with a large list

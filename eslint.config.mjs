@@ -6,7 +6,17 @@ import globals from 'globals';
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/build/**', '**/coverage/**', '**/*.tsbuildinfo'],
+    ignores: [
+      '**/dist/**',
+      '**/build/**',
+      '**/coverage/**',
+      '**/*.tsbuildinfo',
+      // Generated Playwright reports.
+      'e2e/playwright-report/**',
+      'e2e/perf-report/**',
+      'e2e/perf-results/**',
+      'e2e/test-results/**',
+    ],
   },
   ...tseslint.configs.recommended,
   {

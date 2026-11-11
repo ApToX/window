@@ -30,3 +30,5 @@ Thumbs.db
 # playwright
 e2e/test-results/
 e2e/playwright-report/
+e2e/perf-report/
+e2e/perf-results/
