@@ -1,35 +1,40 @@
-import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get } from '@nestjs/common';
+import {
+  HealthCheck,
+  HealthCheckService,
+  HealthIndicatorService,
+  type HealthCheckResult,
+} from '@nestjs/terminus';
 import { MessageBus } from '@window/messaging';
-
-interface Health {
-  status: 'ok' | 'unavailable';
-  service: string;
-  broker?: 'connected' | 'disconnected';
-}
 
 @Controller('health')
 export class HealthController {
-  constructor(private readonly bus: MessageBus) {}
+  constructor(
+    private readonly health: HealthCheckService,
+    private readonly indicators: HealthIndicatorService,
+    private readonly bus: MessageBus,
+  ) {}
 
-  /** Liveness: the process is up and serving HTTP. */
-  @Get()
-  check(): Health {
-    return { status: 'ok', service: 'api-gateway' };
+  /** Liveness: the process serves HTTP. No dependency is checked, so an outage never restarts it. */
+  @Get('live')
+  @HealthCheck()
+  live(): Promise<HealthCheckResult> {
+    return this.health.check([]);
   }
 
   /**
    * Readiness: 503 while RabbitMQ is unreachable, because every report would be answered 503.
-   * A load balancer should send traffic only to ready instances.
+   * Upstream services are not checked: reports need only the broker, and a down upstream already
+   * fails just its own proxied reads with 502.
    */
   @Get('ready')
-  ready(): Health {
-    if (!this.bus.isConnected()) {
-      throw new ServiceUnavailableException({
-        status: 'unavailable',
-        service: 'api-gateway',
-        broker: 'disconnected',
-      } satisfies Health);
-    }
-    return { status: 'ok', service: 'api-gateway', broker: 'connected' };
+  @HealthCheck()
+  ready(): Promise<HealthCheckResult> {
+    return this.health.check([
+      () => {
+        const rabbitmq = this.indicators.check('rabbitmq');
+        return this.bus.isConnected() ? rabbitmq.up() : rabbitmq.down();
+      },
+    ]);
   }
 }

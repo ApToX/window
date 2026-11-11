@@ -51,8 +51,8 @@ All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`
 | `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500) |
 | `POST` | `/malicious-hashes` | hash-analyzer | `{hash, description?}`; adds, or updates the description |
 | `DELETE` | `/malicious-hashes/:hash` | hash-analyzer | `204`, or `404` when not listed |
-| `GET` | `/health` | this service | Liveness |
-| `GET` | `/health/ready` | this service | `503` while RabbitMQ is unreachable; the Compose health check uses it |
+| `GET` | `/health/live` | this service | Liveness (terminus); checks no dependency |
+| `GET` | `/health/ready` | this service | Readiness (terminus): `503` while RabbitMQ is unreachable; upstreams are not checked. The Compose health check uses it |
 
 Scan report validation (`scan-results/dto/scan-result.dto.ts`): `scanId`, `endpointUuid` and
 `commandId` are UUIDs; `hashes` holds at most 10,000 hex strings of 32–128 characters (MD5 to
@@ -136,5 +136,5 @@ npm test -w services/api-gateway
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | DTO validation, controller payload mapping, `EventPublisher` 503 on failure, `UpstreamClient` error mapping, health |
+| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | DTO validation, controller payload mapping, `EventPublisher` 503 on failure, `UpstreamClient` error mapping |
 | Integration (`npm run test:int`) | `test/*.int-spec.ts` | The real Nest HTTP app with `configureApp`: routing, validation, body limit, forwarding, readiness |

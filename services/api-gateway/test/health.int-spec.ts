@@ -1,4 +1,5 @@
-import { INestApplication } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { TerminusModule } from '@nestjs/terminus';
 import { Test } from '@nestjs/testing';
 import { MessageBus } from '@window/messaging';
 import request from 'supertest';
@@ -10,6 +11,7 @@ describe('GET /api/health', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
+      imports: [TerminusModule.forRoot({ logger: false })],
       controllers: [HealthController],
       providers: [{ provide: MessageBus, useValue: { isConnected } }],
     }).compile();
@@ -23,24 +25,27 @@ describe('GET /api/health', () => {
     await app.close();
   });
 
-  it('reports the gateway as live', async () => {
-    await request(app.getHttpServer())
-      .get('/api/health')
-      .expect(200)
-      .expect({ status: 'ok', service: 'api-gateway' });
+  it('is live without asking the broker', async () => {
+    isConnected.mockReturnValue(false);
+
+    await request(app.getHttpServer()).get('/api/health/live').expect(200).expect({
+      status: 'ok',
+      info: {},
+      error: {},
+      details: {},
+    });
   });
 
-  it('reports ready only while the broker is connected', async () => {
+  it('is ready only while the broker is connected', async () => {
     isConnected.mockReturnValue(true);
-    await request(app.getHttpServer())
-      .get('/api/health/ready')
-      .expect(200)
-      .expect({ status: 'ok', service: 'api-gateway', broker: 'connected' });
+    const ready = await request(app.getHttpServer()).get('/api/health/ready').expect(200);
+    expect(ready.body).toMatchObject({ status: 'ok', info: { rabbitmq: { status: 'up' } } });
 
     isConnected.mockReturnValue(false);
-    await request(app.getHttpServer())
-      .get('/api/health/ready')
-      .expect(503)
-      .expect({ status: 'unavailable', service: 'api-gateway', broker: 'disconnected' });
+    const notReady = await request(app.getHttpServer()).get('/api/health/ready').expect(503);
+    expect(notReady.body).toMatchObject({
+      status: 'error',
+      error: { rabbitmq: { status: 'down' } },
+    });
   });
 });

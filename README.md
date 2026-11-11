@@ -248,7 +248,7 @@ Configuration is by environment variable; defaults suit local development. Notab
 | `GET` | `/api/endpoints/:uuid/threats` | Malicious hashes of the last scan with elimination status |
 | `POST` | `/api/endpoints/:uuid/scan` | Queues a `scan` command, sent over TCP now or when the endpoint connects → `202 {commandId, alreadyPending}` (a scan still waiting is reused) |
 | `GET` `POST` `DELETE` | `/api/malicious-hashes[/:hash]` | Manage the known-malicious list |
-| `GET` | `/api/health` · `/api/health/ready` | Liveness · readiness (`503` while RabbitMQ is unreachable) |
+| `GET` | `/api/health/live` · `/api/health/ready` | Liveness · readiness (`503` while RabbitMQ is unreachable) |
 
 TCP protocol: newline-delimited JSON. The endpoint connects and sends `hello {endpointUuid,
 nextExpectedAt?}`; Window sends `scan` and `terminate`; the endpoint answers `scan` over REST with

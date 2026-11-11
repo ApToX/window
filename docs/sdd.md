@@ -50,14 +50,14 @@ Each service has one job and its own Postgres schema; no service reads another's
 
 **Public REST API** (all through api-gateway, prefix `/api`)
 
-| Method                | Path                        | Purpose                                                                                                          |
-| --------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `POST`                | `/scan-results`             | Endpoint reports a scan. `202` after the broker confirms; `503` means retry with the same `scanId`.              |
-| `GET`                 | `/endpoints`                | Paginated, sortable endpoint list (`page`, `pageSize` up to 100, `sortBy`, `sortDir`). Proxied to state-manager. |
-| `GET`                 | `/endpoints/:uuid/threats`  | Threats of the endpoint's last scan with elimination status.                                                     |
-| `POST`                | `/endpoints/:uuid/scan`     | Queue an on-demand `scan` command. Returns `{commandId, alreadyPending}`. Proxied to tcp-commander.              |
-| `GET` `POST` `DELETE` | `/malicious-hashes[/:hash]` | Manage the known-malicious list. Proxied to hash-analyzer.                                                       |
-| `GET`                 | `/health`, `/health/ready`  | Liveness; readiness is `503` while RabbitMQ is unreachable.                                                      |
+| Method                | Path                            | Purpose                                                                                                          |
+| --------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `POST`                | `/scan-results`                 | Endpoint reports a scan. `202` after the broker confirms; `503` means retry with the same `scanId`.              |
+| `GET`                 | `/endpoints`                    | Paginated, sortable endpoint list (`page`, `pageSize` up to 100, `sortBy`, `sortDir`). Proxied to state-manager. |
+| `GET`                 | `/endpoints/:uuid/threats`      | Threats of the endpoint's last scan with elimination status.                                                     |
+| `POST`                | `/endpoints/:uuid/scan`         | Queue an on-demand `scan` command. Returns `{commandId, alreadyPending}`. Proxied to tcp-commander.              |
+| `GET` `POST` `DELETE` | `/malicious-hashes[/:hash]`     | Manage the known-malicious list. Proxied to hash-analyzer.                                                       |
+| `GET`                 | `/health/live`, `/health/ready` | Liveness; readiness is `503` while RabbitMQ is unreachable.                                                      |
 
 **Code layout.** Every service uses the same NestJS shape: `main.ts` bootstraps only; `config/`, `database/`, `messaging/` and `health/` are infrastructure modules; each feature is a folder with its module, controller, service, DTOs and `*.spec.ts` unit tests. Integration tests sit in `test/*.int-spec.ts`.
 

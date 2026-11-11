@@ -70,6 +70,16 @@ Shared code lives in `libs/`:
 - `@window/messaging` holds the topology, confirmed publishing, and consumption with retry and parking.
 - `@window/database` holds Postgres access, the per-schema migrator and the transactional outbox.
 
+Every service exposes `@nestjs/terminus` health checks under its own HTTP prefix (`/api` on
+api-gateway, none on the internal services):
+
+- `GET /health/live`: liveness. Checks no dependency, so a Postgres or RabbitMQ outage never
+  restarts the process.
+- `GET /health/ready`: readiness, `200` or `503` with terminus' `{status, info, error, details}`
+  body. Checks `database` (`SELECT 1`) and `rabbitmq` (bus connected); api-gateway has no database
+  and checks only `rabbitmq`. Upstream services are not checked, so one down service does not make
+  the gateway unready. Compose health checks use the readiness endpoints.
+
 ## 3. Flows
 
 ### 3.1 REST scan → analysis → elimination (happy path)

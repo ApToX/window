@@ -66,7 +66,8 @@ Called by api-gateway only.
 | Method | Path | Notes |
 | --- | --- | --- |
 | `POST` | `/endpoints/:uuid/scan` | Stores a `scan` command, or returns the open one → `202 {commandId, alreadyPending}`. Also works for an endpoint that is offline or has never been seen |
-| `GET` | `/health` | Liveness |
+| `GET` | `/health/live` | Liveness (terminus); checks no dependency |
+| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable; the Compose health check uses it |
 
 ## Messaging
 

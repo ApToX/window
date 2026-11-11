@@ -1,0 +1,76 @@
+import type { INestApplication } from '@nestjs/common';
+import { TerminusModule } from '@nestjs/terminus';
+import { Test } from '@nestjs/testing';
+import { MessageBus } from '@window/messaging';
+import request from 'supertest';
+import { DATABASE } from '../src/database/database.constants.js';
+import { HealthController } from '../src/health/health.controller.js';
+
+describe('GET /health', () => {
+  let app: INestApplication;
+  const isConnected = vi.fn();
+  const query = vi.fn();
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [TerminusModule.forRoot({ logger: false })],
+      controllers: [HealthController],
+      providers: [
+        { provide: MessageBus, useValue: { isConnected } },
+        { provide: DATABASE, useValue: { query } },
+      ],
+    }).compile();
+
+    app = moduleRef.createNestApplication({ logger: false });
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('is live without checking any dependency', async () => {
+    isConnected.mockReturnValue(false);
+    query.mockRejectedValue(new Error('connection refused'));
+
+    await request(app.getHttpServer()).get('/health/live').expect(200).expect({
+      status: 'ok',
+      info: {},
+      error: {},
+      details: {},
+    });
+  });
+
+  it('is ready while Postgres and RabbitMQ are reachable', async () => {
+    isConnected.mockReturnValue(true);
+    query.mockResolvedValue({ rows: [], rowCount: 1 });
+
+    const response = await request(app.getHttpServer()).get('/health/ready').expect(200);
+    expect(response.body).toMatchObject({
+      status: 'ok',
+      info: { database: { status: 'up' }, rabbitmq: { status: 'up' } },
+    });
+  });
+
+  it('is not ready while Postgres is unreachable', async () => {
+    isConnected.mockReturnValue(true);
+    query.mockRejectedValue(new Error('connection refused'));
+
+    const response = await request(app.getHttpServer()).get('/health/ready').expect(503);
+    expect(response.body).toMatchObject({
+      status: 'error',
+      error: { database: { status: 'down', message: 'connection refused' } },
+    });
+  });
+
+  it('is not ready while RabbitMQ is unreachable', async () => {
+    isConnected.mockReturnValue(false);
+    query.mockResolvedValue({ rows: [], rowCount: 1 });
+
+    const response = await request(app.getHttpServer()).get('/health/ready').expect(503);
+    expect(response.body).toMatchObject({
+      status: 'error',
+      error: { rabbitmq: { status: 'down' } },
+    });
+  });
+});
