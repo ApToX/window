@@ -12,17 +12,16 @@ import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import Typography from '@mui/material/Typography';
-import type { MaliciousHash, Page } from '@window/contracts';
+import type { MaliciousHash, Page, PageQuery } from '@window/contracts';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
 import { MONOSPACE } from '../../../shared/styles';
-import type { HashListQuery } from '../api';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
 interface MaliciousHashesTableProps {
   data: Page<MaliciousHash>;
-  query: HashListQuery;
+  query: PageQuery;
   loading: boolean;
   /** 1-based page. */
   onPageChange: (page: number) => void;

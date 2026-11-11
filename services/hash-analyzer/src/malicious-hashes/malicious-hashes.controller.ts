@@ -10,10 +10,9 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import type { MaliciousHash, Page } from '@window/contracts';
+import { HASH_PATTERN, type MaliciousHash, type Page } from '@window/contracts';
 import { CreateMaliciousHashDto } from './dto/create-malicious-hash.dto.js';
 import { ListMaliciousHashesQueryDto } from './dto/list-malicious-hashes-query.dto.js';
-import { HASH_PATTERN } from './malicious-hashes.constants.js';
 import { MaliciousHashesService } from './malicious-hashes.service.js';
 
 /** Internal API managing the known-malicious list; the UI reaches it through api-gateway. */

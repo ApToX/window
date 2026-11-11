@@ -28,6 +28,14 @@ export enum EliminationStatus {
   Failed = 'failed',
 }
 
+/** Statuses an endpoint reports for a `terminate` command; a hash in one of them is settled. */
+export const FINAL_ELIMINATION_STATUSES = [
+  EliminationStatus.Eliminated,
+  EliminationStatus.Failed,
+] as const;
+
+export type FinalEliminationStatus = (typeof FINAL_ELIMINATION_STATUSES)[number];
+
 /** A detected malicious hash and whether it has been eliminated. */
 export interface Threat {
   hash: string;
@@ -68,6 +76,12 @@ export const ENDPOINT_SORT_FIELDS = [
 export type EndpointSortField = (typeof ENDPOINT_SORT_FIELDS)[number];
 
 export type SortDirection = 'asc' | 'desc';
+
+/** `page` (1-based) and `pageSize` of a paged list request. */
+export interface PageQuery {
+  page: number;
+  pageSize: number;
+}
 
 /** One page of a sorted, paginated list. */
 export interface Page<T> {

@@ -5,19 +5,18 @@ import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { MaliciousHash } from '@window/contracts';
+import type { MaliciousHash, PageQuery } from '@window/contracts';
 import { useState } from 'react';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { QueryError } from '../../shared/components/QueryError';
 import { useNotify } from '../../shared/notifications/useNotify';
 import { MONOSPACE } from '../../shared/styles';
-import type { HashListQuery } from './api';
 import { AddHashDialog } from './components/AddHashDialog';
 import { MaliciousHashesTable } from './components/MaliciousHashesTable';
 import { useMaliciousHashes, useRemoveMaliciousHash } from './hooks';
 
-const INITIAL_QUERY: HashListQuery = { page: 1, pageSize: 25 };
+const INITIAL_QUERY: PageQuery = { page: 1, pageSize: 25 };
 
 export function MaliciousHashesPage() {
   const [query, setQuery] = useState(INITIAL_QUERY);
@@ -101,7 +100,7 @@ export function MaliciousHashesPage() {
  * Subscribes to the list query on its own, so the fetch start and end of every poll re-render
  * only this button instead of the whole page and table.
  */
-function RefreshButton({ query }: { query: HashListQuery }) {
+function RefreshButton({ query }: { query: PageQuery }) {
   const { isFetching, refetch } = useMaliciousHashes(query);
   return (
     <Button

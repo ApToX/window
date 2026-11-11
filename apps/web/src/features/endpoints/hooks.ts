@@ -1,12 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { EndpointSummary, Page } from '@window/contracts';
-import {
-  fetchEndpoints,
-  fetchThreats,
-  requestScan,
-  type EndpointQuery,
-  type PageQuery,
-} from './api';
+import type { EndpointSummary, Page, PageQuery } from '@window/contracts';
+import { fetchEndpoints, fetchThreats, requestScan, type EndpointQuery } from './api';
 
 export const endpointKeys = {
   all: ['endpoints'] as const,

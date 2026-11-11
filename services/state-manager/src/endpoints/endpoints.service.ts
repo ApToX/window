@@ -6,17 +6,13 @@ import {
   type EndpointSortField,
   type EndpointSummary,
   type Page,
+  type PageQuery,
   type SortDirection,
   type Threat,
 } from '@window/contracts';
 import type { Database } from '@window/database';
 import { stateManagerConfig, type StateManagerConfig } from '../config/state-manager.config.js';
 import { DATABASE } from '../database/database.constants.js';
-
-export interface PageQuery {
-  page: number;
-  pageSize: number;
-}
 
 export interface EndpointListQuery extends PageQuery {
   sortBy: EndpointSortField;

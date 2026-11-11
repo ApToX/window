@@ -1,4 +1,12 @@
-import type { CommunicationType, EliminationStatus } from './endpoint.js';
+import type { CommunicationType, FinalEliminationStatus } from './endpoint.js';
+
+/** A file hash: MD5 to SHA-512, hex, either case. */
+export const HASH_PATTERN = /^[0-9a-f]{32,128}$/i;
+
+/** Lowercases and de-duplicates hashes; Window stores and compares them in lowercase. */
+export function normalizeHashes(hashes: readonly string[]): string[] {
+  return [...new Set(hashes.map((hash) => hash.toLowerCase()))];
+}
 
 /** Scan result reported by an endpoint device over REST (or TCP). */
 export interface ScanResult {
@@ -17,7 +25,7 @@ export interface ScanResult {
 /** Outcome reported by an endpoint for one hash of a `terminate` command. */
 export interface EliminationResult {
   hash: string;
-  status: EliminationStatus.Eliminated | EliminationStatus.Failed;
+  status: FinalEliminationStatus;
 }
 
 /** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
@@ -31,6 +39,27 @@ export interface ScanReceivedEvent {
   communicationType: CommunicationType;
   /** When Window received the report; this, not processing time, is the endpoint's "last seen". */
   receivedAt: string;
+}
+
+/** Builds the `scan.received` event for a report, normalised the same way for REST and TCP. */
+export function toScanReceivedEvent(
+  report: ScanResult,
+  communicationType: CommunicationType,
+): ScanReceivedEvent {
+  return {
+    scanId: report.scanId.toLowerCase(),
+    commandId: report.commandId?.toLowerCase(),
+    endpointUuid: report.endpointUuid.toLowerCase(),
+    hashes: normalizeHashes(report.hashes),
+    nextExpectedAt: new Date(report.nextExpectedAt).toISOString(),
+    communicationType,
+    receivedAt: new Date().toISOString(),
+  };
+}
+
+/** Message id of a `scan.received` event; a re-sent report (same scanId) gets the same one. */
+export function scanReceivedMessageId(scanId: string): string {
+  return `scan:${scanId}`;
 }
 
 /**

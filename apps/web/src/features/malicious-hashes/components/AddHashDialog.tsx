@@ -7,9 +7,9 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
+import { HASH_PATTERN } from '@window/contracts';
 import { MONOSPACE } from '../../../shared/styles';
 import { useNotify } from '../../../shared/notifications/useNotify';
-import { HASH_PATTERN } from '../api';
 import { useAddMaliciousHash } from '../hooks';
 
 interface AddHashDialogProps {

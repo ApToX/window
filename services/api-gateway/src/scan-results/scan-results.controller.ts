@@ -1,5 +1,10 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { CommunicationType, ROUTING_KEY } from '@window/contracts';
+import {
+  CommunicationType,
+  ROUTING_KEY,
+  scanReceivedMessageId,
+  toScanReceivedEvent,
+} from '@window/contracts';
 import { EventPublisher } from '../messaging/event-publisher.service.js';
 import { ScanResultDto } from './dto/scan-result.dto.js';
 
@@ -14,22 +19,11 @@ export class ScanResultsController {
   @Post()
   @HttpCode(HttpStatus.ACCEPTED)
   async receive(@Body() dto: ScanResultDto): Promise<{ accepted: true; scanId: string }> {
-    const scanId = dto.scanId.toLowerCase();
+    const event = toScanReceivedEvent(dto, CommunicationType.Rest);
+    await this.events.publish(ROUTING_KEY.ScanReceived, event, {
+      messageId: scanReceivedMessageId(event.scanId),
+    });
 
-    await this.events.publish(
-      ROUTING_KEY.ScanReceived,
-      {
-        scanId,
-        commandId: dto.commandId?.toLowerCase(),
-        endpointUuid: dto.endpointUuid.toLowerCase(),
-        hashes: [...new Set(dto.hashes.map((hash) => hash.toLowerCase()))],
-        nextExpectedAt: new Date(dto.nextExpectedAt).toISOString(),
-        communicationType: CommunicationType.Rest,
-        receivedAt: new Date().toISOString(),
-      },
-      { messageId: `scan:${scanId}` },
-    );
-
-    return { accepted: true, scanId };
+    return { accepted: true, scanId: event.scanId };
   }
 }

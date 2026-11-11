@@ -1,7 +1,10 @@
 import {
-  EliminationStatus,
   type EndpointFrame,
+  FINAL_ELIMINATION_STATUSES,
+  type FinalEliminationStatus,
+  HASH_PATTERN,
   ISO_DATE_TIME_WITH_OFFSET,
+  normalizeHashes,
 } from '@window/contracts';
 
 /** Raised for a frame that breaks the protocol; the connection gets an `error` frame. */
@@ -32,7 +35,6 @@ export class FrameDecoder {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HASH = /^[a-f0-9]{32,128}$/i;
 
 function uuid(value: unknown, field: string): string {
   if (typeof value !== 'string' || !UUID.test(value)) {
@@ -44,11 +46,11 @@ function uuid(value: unknown, field: string): string {
 function hashes(value: unknown, field: string): string[] {
   if (
     !Array.isArray(value) ||
-    !value.every((hash) => typeof hash === 'string' && HASH.test(hash))
+    !value.every((hash) => typeof hash === 'string' && HASH_PATTERN.test(hash))
   ) {
     throw new ProtocolError(`${field} must be an array of hex hashes`);
   }
-  return value.map((hash: string) => hash.toLowerCase());
+  return normalizeHashes(value as string[]);
 }
 
 function isoDate(value: unknown, field: string): string {
@@ -94,13 +96,12 @@ export function parseEndpointFrame(line: string): EndpointFrame {
       };
 
     case 'terminate_result': {
-      const final = [EliminationStatus.Eliminated, EliminationStatus.Failed] as const;
       const results = Array.isArray(raw.results) ? raw.results : [];
       const valid = results.every(
         (result: { hash?: unknown; status?: unknown }) =>
           typeof result?.hash === 'string' &&
-          HASH.test(result.hash) &&
-          final.includes(result.status as (typeof final)[number]),
+          HASH_PATTERN.test(result.hash) &&
+          FINAL_ELIMINATION_STATUSES.includes(result.status as FinalEliminationStatus),
       );
       if (!Array.isArray(raw.results) || !valid) {
         throw new ProtocolError('results must be [{ hash, status: eliminated | failed }]');
@@ -109,7 +110,7 @@ export function parseEndpointFrame(line: string): EndpointFrame {
         type: 'terminate_result',
         commandId: uuid(raw.commandId, 'commandId'),
         scanId: uuid(raw.scanId, 'scanId'),
-        results: results.map((result: { hash: string; status: (typeof final)[number] }) => ({
+        results: results.map((result: { hash: string; status: FinalEliminationStatus }) => ({
           hash: result.hash.toLowerCase(),
           status: result.status,
         })),

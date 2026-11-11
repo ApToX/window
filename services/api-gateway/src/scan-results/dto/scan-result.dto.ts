@@ -7,7 +7,7 @@ import {
   IsUUID,
   Matches,
 } from 'class-validator';
-import { ISO_DATE_TIME_WITH_OFFSET } from '@window/contracts';
+import { HASH_PATTERN, ISO_DATE_TIME_WITH_OFFSET } from '@window/contracts';
 
 export class ScanResultDto {
   /** Generated on the endpoint, so a retried report is recognised and counted once. */
@@ -27,7 +27,7 @@ export class ScanResultDto {
   @IsArray()
   @ArrayMaxSize(10_000)
   @IsString({ each: true })
-  @Matches(/^[a-fA-F0-9]{32,128}$/, { each: true })
+  @Matches(HASH_PATTERN, { each: true })
   hashes!: string[];
 
   /** When this endpoint will contact Window next. */

@@ -1,7 +1,8 @@
 import { Type } from 'class-transformer';
+import type { PageQuery } from '@window/contracts';
 import { IsInt, Max, Min } from 'class-validator';
 
-export class ListMaliciousHashesQueryDto {
+export class ListMaliciousHashesQueryDto implements PageQuery {
   @Type(() => Number)
   @IsInt()
   @Min(1)

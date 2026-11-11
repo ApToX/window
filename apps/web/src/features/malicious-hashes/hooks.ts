@@ -1,17 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  addMaliciousHash,
-  fetchMaliciousHashes,
-  removeMaliciousHash,
-  type HashListQuery,
-} from './api';
+import type { PageQuery } from '@window/contracts';
+import { addMaliciousHash, fetchMaliciousHashes, removeMaliciousHash } from './api';
 
 export const maliciousHashKeys = {
   all: ['malicious-hashes'] as const,
-  list: (query: HashListQuery) => [...maliciousHashKeys.all, 'list', query] as const,
+  list: (query: PageQuery) => [...maliciousHashKeys.all, 'list', query] as const,
 };
 
-export function useMaliciousHashes(query: HashListQuery) {
+export function useMaliciousHashes(query: PageQuery) {
   return useQuery({
     queryKey: maliciousHashKeys.list(query),
     queryFn: () => fetchMaliciousHashes(query),

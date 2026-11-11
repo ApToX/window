@@ -11,6 +11,8 @@ import {
   CommunicationType,
   type EndpointFrame,
   ROUTING_KEY,
+  scanReceivedMessageId,
+  toScanReceivedEvent,
   type WindowFrame,
 } from '@window/contracts';
 import { MessageBus } from '@window/messaging';
@@ -145,19 +147,10 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     const ref = frame.type === 'scan_result' ? frame.scanId : frame.commandId;
     try {
       if (frame.type === 'scan_result') {
-        await this.bus.publish(
-          ROUTING_KEY.ScanReceived,
-          {
-            scanId: frame.scanId,
-            commandId: frame.commandId,
-            endpointUuid,
-            hashes: frame.hashes,
-            nextExpectedAt: frame.nextExpectedAt,
-            communicationType: CommunicationType.Tcp,
-            receivedAt: new Date().toISOString(),
-          },
-          { messageId: `scan:${frame.scanId}` },
-        );
+        const event = toScanReceivedEvent({ ...frame, endpointUuid }, CommunicationType.Tcp);
+        await this.bus.publish(ROUTING_KEY.ScanReceived, event, {
+          messageId: scanReceivedMessageId(event.scanId),
+        });
       } else {
         await this.bus.publish(
           ROUTING_KEY.EliminationReported,

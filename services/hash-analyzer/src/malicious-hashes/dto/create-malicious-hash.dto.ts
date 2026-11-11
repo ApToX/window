@@ -1,5 +1,5 @@
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
-import { HASH_PATTERN } from '../malicious-hashes.constants.js';
+import { HASH_PATTERN } from '@window/contracts';
 
 export class CreateMaliciousHashDto {
   @Matches(HASH_PATTERN)

@@ -4,6 +4,9 @@ import {
   CommunicationType,
   type EliminationReportedEvent,
   EliminationStatus,
+  FINAL_ELIMINATION_STATUSES,
+  type FinalEliminationStatus,
+  normalizeHashes,
   ROUTING_KEY,
   type ScanAnalyzedEvent,
   type ScanPersistedEvent,
@@ -29,7 +32,7 @@ export class ScansService {
 
   /** Records a scan and its endpoint's contact. Returns false when the scan was already recorded. */
   async recordScan(event: ScanReceivedEvent): Promise<boolean> {
-    const hashes = [...new Set(event.hashes.map((hash) => hash.toLowerCase()))];
+    const hashes = normalizeHashes(event.hashes);
 
     return this.db.transaction(async (tx) => {
       // Creates the endpoint on its first report, over REST or TCP.
@@ -114,7 +117,7 @@ export class ScansService {
 
   /** Stores the verdicts of a scan and, when threats were found, asks for their termination. */
   async recordVerdicts(event: ScanAnalyzedEvent): Promise<boolean> {
-    const malicious = [...new Set(event.maliciousHashes.map((hash) => hash.toLowerCase()))];
+    const malicious = normalizeHashes(event.maliciousHashes);
 
     return this.db.transaction(async (tx) => {
       const updated = await tx.query(
@@ -157,8 +160,9 @@ export class ScansService {
    * Replaying it changes nothing.
    */
   async recordElimination(event: EliminationReportedEvent): Promise<void> {
-    const final = new Set<string>([EliminationStatus.Eliminated, EliminationStatus.Failed]);
-    const results = event.results.filter((result) => final.has(result.status));
+    const results = event.results.filter((result) =>
+      FINAL_ELIMINATION_STATUSES.includes(result.status as FinalEliminationStatus),
+    );
 
     await this.db.transaction(async (tx) => {
       // Only an existing endpoint: the command was sent because it reported before.

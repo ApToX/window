@@ -3,16 +3,11 @@ import type {
   EndpointSortField,
   EndpointSummary,
   Page,
+  PageQuery,
   SortDirection,
   Threat,
 } from '@window/contracts';
 import { request } from '../../shared/api/http';
-
-export interface PageQuery {
-  /** 1-based, as the API expects. */
-  page: number;
-  pageSize: number;
-}
 
 export interface EndpointQuery extends PageQuery {
   sortBy: EndpointSortField;
