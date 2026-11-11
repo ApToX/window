@@ -126,13 +126,12 @@ queue (5 s delay, 10 attempts).
 
 ## Data
 
-Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`,
-`001-endpoints-scans-threats`, `002-endpoint-connections`).
+Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`, `001-init`).
 
 | Table | Key | Columns | Indexes |
 | --- | --- | --- | --- |
-| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `connection_id`, `connected_at`, `connected_until` | `last_seen_at`, `next_expected_at` |
-| `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count` | `(endpoint_uuid, received_at DESC)` |
+| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at`, `next_expected_at` |
+| `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count`, `command_id` | `(endpoint_uuid, received_at DESC)`; partial on `command_id` |
 | `threats` | `(scan_id, hash)` | `endpoint_uuid` → endpoints, `status` (`pending`/`eliminated`/`failed`), `detected_at`, `updated_at` | `endpoint_uuid` |
 | `outbox` | `id` bigserial | `message_id`, `routing_key`, `payload jsonb`, `created_at`, `published_at` | partial on `id WHERE published_at IS NULL` |
 | `schema_migrations` | `id` | `applied_at` | |

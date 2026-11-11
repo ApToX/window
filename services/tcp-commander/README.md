@@ -147,7 +147,6 @@ Schema `commander`, migrated by `src/database/migrations.ts`.
 | `commands` | `id` = `commandId` | `endpoint_uuid`, `type` (`scan`/`terminate`), `payload jsonb` (`{scanId, hashes}` for terminate), `created_at`, `sent_at`, `send_count`, `completed_at` | open commands `(endpoint_uuid, created_at) WHERE completed_at IS NULL`; unique open scan per endpoint |
 | `schema_migrations` | `id` | `applied_at` | |
 
-Migration `002` also merges duplicate open scans queued by earlier versions into the oldest one.
 Completed commands are kept; no purge is implemented.
 
 In memory, per instance: a `Map<endpointUuid, Connection>` of the sockets it holds. This is lost on
