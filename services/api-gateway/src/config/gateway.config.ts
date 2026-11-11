@@ -13,6 +13,8 @@ export const gatewayConfig = registerAs('gateway', () => ({
   webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:5173',
   /** How long a request waits for the broker to confirm before answering 503. */
   publishTimeoutMs: Number(process.env.PUBLISH_TIMEOUT_MS ?? 5_000),
+  /** How long a UI read waits for the upstream service before answering 502. */
+  upstreamTimeoutMs: Number(process.env.UPSTREAM_TIMEOUT_MS ?? 10_000),
 }));
 
 export type GatewayConfig = ConfigType<typeof gatewayConfig>;

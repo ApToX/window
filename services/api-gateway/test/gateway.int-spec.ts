@@ -47,6 +47,7 @@ describe('api-gateway', () => {
       tcpCommanderUrl: upstreamUrl,
       webOrigin: '',
       publishTimeoutMs: 100,
+      upstreamTimeoutMs: 1_000,
     };
     const moduleRef = await Test.createTestingModule({
       controllers: [ScanResultsController, EndpointsController],

@@ -1,9 +1,12 @@
-import { BadGatewayException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, HttpException, Inject, Injectable, Logger } from '@nestjs/common';
+import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
 
 /** Forwards UI requests to the internal API of the service that owns the data. */
 @Injectable()
 export class UpstreamClient {
   private readonly logger = new Logger(UpstreamClient.name);
+
+  constructor(@Inject(gatewayConfig.KEY) private readonly config: GatewayConfig) {}
 
   /** Returns the upstream JSON body, or throws with the upstream status and body. */
   async request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
@@ -12,7 +15,7 @@ export class UpstreamClient {
       response = await fetch(new URL(path, baseUrl), {
         ...init,
         headers: { 'content-type': 'application/json', ...init.headers },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(this.config.upstreamTimeoutMs),
       });
     } catch (error) {
       this.logger.error(`${baseUrl}${path} unreachable`, String(error));

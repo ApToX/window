@@ -1,9 +1,10 @@
 import { BadGatewayException, HttpException, Logger } from '@nestjs/common';
+import type { GatewayConfig } from '../config/gateway.config.js';
 import { UpstreamClient, withQuery } from './upstream.client.js';
 
 describe('UpstreamClient', () => {
   const fetchMock = vi.fn<typeof fetch>();
-  const client = new UpstreamClient();
+  const client = new UpstreamClient({ upstreamTimeoutMs: 1_000 } as GatewayConfig);
 
   beforeAll(() => {
     vi.stubGlobal('fetch', fetchMock);

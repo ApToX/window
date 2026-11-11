@@ -37,6 +37,7 @@ hash-analyzer and tcp-commander; while one of them is down, its routes answer `5
 | `TCP_COMMANDER_URL` | `http://localhost:3003` | On-demand scan commands |
 | `WEB_ORIGIN` | `http://localhost:5173` | Allowed CORS origin (the Vite dev server) |
 | `PUBLISH_TIMEOUT_MS` | `5000` | How long a report waits for the broker confirm before `503` |
+| `UPSTREAM_TIMEOUT_MS` | `10000` | How long a UI read waits for state-manager, hash-analyzer or tcp-commander before `502` |
 
 ## API
 
