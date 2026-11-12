@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect } from '@playwright/test';
-import type { ScanCommandResult, ScanResult } from '@window/contracts';
+import type { Page, ScanCommandResult, ScanResult, Threat } from '@window/contracts';
 
 /** In hash-analyzer's seed list, so a report containing it has one threat. */
 export const EICAR_MD5 = '44d88612fea8a8f36de82e1278abb02f';
@@ -33,6 +33,17 @@ export async function requestScan(
   const response = await request.post(`/api/endpoints/${endpointUuid}/scan`);
   expect(response.status()).toBe(202);
   return (await response.json()) as ScanCommandResult;
+}
+
+/** Elimination status of each threat in the endpoint's last scan, by hash. */
+export async function threatStatuses(
+  request: APIRequestContext,
+  endpointUuid: string,
+): Promise<Record<string, string>> {
+  const response = await request.get(`/api/endpoints/${endpointUuid}/threats`);
+  expect(response.status()).toBe(200);
+  const { items } = (await response.json()) as Page<Threat>;
+  return Object.fromEntries(items.map((threat) => [threat.hash, threat.status]));
 }
 
 export async function removeMaliciousHash(request: APIRequestContext, hash: string): Promise<void> {

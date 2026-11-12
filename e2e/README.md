@@ -6,8 +6,10 @@ endpoint UUIDs, so runs can share a stack.
 
 ## End-to-end tests
 
-`tests/*.spec.ts` cover threat detection and elimination, endpoint state, on-demand scans and the
-malicious list. Run them against the Docker stack with the simulator **off**, so the test endpoints
+`tests/*.spec.ts` cover threat detection and elimination, endpoint state, on-demand scans, the
+malicious list, and the TCP channel's edge cases (`tcp-protocol.spec.ts`: bad and oversized frames,
+frames split across writes, hanging up right after a report, resend on reconnect, replaced
+connections). Run them against the Docker stack with the simulator **off**, so the test endpoints
 stay on the first page:
 
 ```bash

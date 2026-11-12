@@ -17,6 +17,7 @@ export class EndpointDevice {
   private buffer = '';
   private readonly frames: WindowFrame[] = [];
   private notify?: () => void;
+  private whenClosed?: Promise<void>;
 
   constructor(uuid: string = randomUUID()) {
     this.uuid = uuid;
@@ -24,21 +25,39 @@ export class EndpointDevice {
 
   /** Connects and says hello; resolves once Window welcomed the endpoint. */
   async connect(nextExpectedAt?: string): Promise<void> {
+    await this.open();
+    this.send({ type: 'hello', endpointUuid: this.uuid, nextExpectedAt });
+    await this.next('welcome');
+  }
+
+  /** Opens the TCP connection without saying hello. */
+  async open(): Promise<void> {
     const socket = connect(TCP_PORT, TCP_HOST);
     this.socket = socket;
+    socket.setNoDelay(true);
+    this.whenClosed = new Promise((resolve) => socket.once('close', () => resolve()));
     await new Promise<void>((resolve, reject) => {
       socket.once('connect', resolve);
       socket.once('error', reject);
     });
+    // A reset by Window ends in `close` too; without a listener it would crash the test worker.
+    socket.on('error', () => undefined);
     socket.on('data', (chunk) => {
       const lines = (this.buffer + chunk.toString()).split('\n');
       this.buffer = lines.pop() ?? '';
       this.frames.push(...lines.filter(Boolean).map((line) => JSON.parse(line) as WindowFrame));
       this.notify?.();
     });
+  }
 
-    this.send({ type: 'hello', endpointUuid: this.uuid, nextExpectedAt });
-    await this.next('welcome');
+  /** Resolves once the connection is closed, by either side. */
+  closed(): Promise<void> {
+    return this.whenClosed ?? Promise.resolve();
+  }
+
+  /** Writes raw bytes, for frames split or shaped in ways `send` cannot. */
+  write(data: string | Uint8Array): Promise<void> {
+    return new Promise((resolve) => this.socket?.write(data, () => resolve()));
   }
 
   send(frame: object): void {
