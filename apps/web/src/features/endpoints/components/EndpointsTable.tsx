@@ -179,7 +179,7 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
             color="error"
             clickable
             onClick={() => onShowThreats(endpoint)}
-            aria-label={`Show ${endpoint.threatsCount} threats`}
+            aria-label={`Show ${endpoint.threatsCount} ${endpoint.threatsCount === 1 ? 'threat' : 'threats'}`}
           />
         ) : (
           <Chip

@@ -32,7 +32,7 @@ test.describe('threat detection and elimination', () => {
     await endpoints.goto();
     await endpoints.eventually(() =>
       expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threats' }),
+        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
       ).toBeVisible(),
     );
     await expect(endpoints.row(device.uuid)).toContainText('REST');
@@ -66,7 +66,7 @@ test.describe('threat detection and elimination', () => {
     await endpoints.goto();
     await endpoints.eventually(() =>
       expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threats' }),
+        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
       ).toBeVisible(),
     );
 

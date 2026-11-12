@@ -126,7 +126,7 @@ describe('EndpointsPage', () => {
     mockEndpointsApi();
     const { user } = renderWithProviders(<EndpointsPage />);
 
-    await user.click(await screen.findByRole('button', { name: 'Show 1 threats' }));
+    await user.click(await screen.findByRole('button', { name: 'Show 1 threat' }));
 
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(HASH)).toBeInTheDocument();

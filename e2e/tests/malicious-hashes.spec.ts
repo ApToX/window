@@ -30,7 +30,7 @@ test.describe('malicious hash list', () => {
     await page.getByRole('tab', { name: 'Endpoints' }).click();
     await endpoints.eventually(() =>
       expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threats' }),
+        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
       ).toBeVisible(),
     );
 

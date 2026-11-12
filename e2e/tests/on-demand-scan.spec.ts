@@ -27,7 +27,7 @@ test.describe('on-demand scans', () => {
     });
     await endpoints.eventually(() =>
       expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threats' }),
+        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
       ).toBeVisible(),
     );
     // The answer closes the pending scan, so it can be requested again.
