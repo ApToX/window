@@ -16,7 +16,9 @@ export class EndpointDevice {
   private socket?: Socket;
   private buffer = '';
   private readonly frames: WindowFrame[] = [];
-  private notify?: () => void;
+  /** Lines from Window that are not JSON; `next` fails on them instead of the worker crashing. */
+  private readonly garbled: string[] = [];
+  private readonly waiters = new Set<() => void>();
   private whenClosed?: Promise<void>;
 
   constructor(uuid: string = randomUUID()) {
@@ -45,8 +47,14 @@ export class EndpointDevice {
     socket.on('data', (chunk) => {
       const lines = (this.buffer + chunk.toString()).split('\n');
       this.buffer = lines.pop() ?? '';
-      this.frames.push(...lines.filter(Boolean).map((line) => JSON.parse(line) as WindowFrame));
-      this.notify?.();
+      for (const line of lines.filter(Boolean)) {
+        try {
+          this.frames.push(JSON.parse(line) as WindowFrame);
+        } catch {
+          this.garbled.push(line);
+        }
+      }
+      this.waiters.forEach((wake) => wake());
     });
   }
 
@@ -68,6 +76,9 @@ export class EndpointDevice {
   async next<T extends WindowFrame['type']>(type: T, timeoutMs = 20_000): Promise<FrameOf<T>> {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
+      if (this.garbled.length > 0) {
+        throw new Error(`Window sent a line that is not JSON: ${this.garbled[0]}`);
+      }
       const index = this.frames.findIndex((frame) => frame.type === type);
       if (index >= 0) {
         return this.frames.splice(index, 1)[0] as FrameOf<T>;
@@ -76,12 +87,15 @@ export class EndpointDevice {
       if (left <= 0) {
         throw new Error(`No ${type} frame for ${this.uuid} within ${timeoutMs} ms`);
       }
+      // One waiter per call, so concurrent `next` calls (e.g. for scan and terminate) all wake.
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, left);
-        this.notify = () => {
+        const wake = () => {
           clearTimeout(timer);
+          this.waiters.delete(wake);
           resolve();
         };
+        const timer = setTimeout(wake, left);
+        this.waiters.add(wake);
       });
     }
   }
@@ -97,7 +111,12 @@ export class EndpointDevice {
       return;
     }
     await new Promise<void>((resolve) => {
-      socket.once('close', () => resolve());
+      // Window should close its side after our FIN; if it does not, stop waiting and reset.
+      const timer = setTimeout(() => socket.destroy(), 5_000);
+      socket.once('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
       socket.end();
     });
   }

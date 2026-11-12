@@ -32,7 +32,7 @@ export class EndpointsPage {
 
   async openThreats(uuid: string): Promise<Locator> {
     await this.row(uuid)
-      .getByRole('button', { name: /threats/ })
+      .getByRole('button', { name: /threat/ })
       .click();
     const dialog = this.page.getByRole('dialog', { name: /Detected threats/ });
     await expect(dialog).toBeVisible();

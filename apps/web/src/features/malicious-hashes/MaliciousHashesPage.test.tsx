@@ -85,6 +85,33 @@ describe('MaliciousHashesPage', () => {
     expect(screen.getByText('Dropper')).toBeInTheDocument();
   });
 
+  it('shows the reasons the server refused a hash, and keeps the dialog open', async () => {
+    mockApi({
+      'GET /api/malicious-hashes': () => ({ items: [], total: 0, page: 1, pageSize: 25 }),
+      'POST /api/malicious-hashes': () =>
+        Response.json(
+          {
+            statusCode: 400,
+            message: ['description must be at most 500 characters', 'hash must be lowercase'],
+            error: 'Bad Request',
+          },
+          { status: 400 },
+        ),
+    });
+    const { user } = renderWithProviders(<MaliciousHashesPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add hash' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByLabelText(/Hash/));
+    await user.paste(NEW_HASH);
+    await user.click(within(dialog).getByRole('button', { name: 'Add hash' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'description must be at most 500 characters; hash must be lowercase',
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   it('removes a hash after confirmation', async () => {
     mockHashesApi();
     const { user } = renderWithProviders(<MaliciousHashesPage />);

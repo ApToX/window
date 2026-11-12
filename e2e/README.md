@@ -29,6 +29,9 @@ npm run test:e2e
 | `E2E_BASE_URL`                  | `http://localhost:8080` | The UI under test          |
 | `E2E_TCP_HOST` / `E2E_TCP_PORT` | `localhost` / `4000`    | tcp-commander's TCP server |
 
+The global setup warns when 10 or more endpoints were seen in the last 30 s: on a stack that busy,
+a test's endpoint can be pushed off the first page and the test times out.
+
 A failed run leaves a trace and a screenshot in `test-results/`; `npm run test:e2e:ui -w @window/e2e`
 opens the interactive runner. When another agent or run uses the same checkout, give yours its own
 output directory (`npx playwright test --output <dir>`).

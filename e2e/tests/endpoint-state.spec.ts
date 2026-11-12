@@ -34,10 +34,10 @@ test.describe('endpoint state', () => {
   }) => {
     const endpoints = new EndpointsPage(page);
     const device = new EndpointDevice();
-    await device.connect(new Date(Date.now() + 2_000).toISOString());
+    // Already overdue when it connects, so no waiting is needed: only the connection keeps it active.
+    await device.connect(new Date(Date.now() - 60_000).toISOString());
 
     await endpoints.goto();
-    await page.waitForTimeout(3_000);
     await endpoints.eventually(() =>
       expect(endpoints.stateOf(device.uuid)).toContainText('Active'),
     );
@@ -72,12 +72,28 @@ test.describe('endpoint state', () => {
     await reportScan(request, { endpointUuid: randomUUID() });
     await endpoints.goto();
 
+    const sorted = (dir: string) =>
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === '/api/endpoints' &&
+          url.searchParams.get('sortBy') === 'threatsCount' &&
+          url.searchParams.get('sortDir') === dir &&
+          response.ok()
+        );
+      });
+
+    // The header state alone would pass with client-side sorting; the request proves the server sorts.
+    const ascending = sorted('asc');
     await page.getByRole('button', { name: 'Threats', exact: true }).click();
+    await ascending;
     await expect(page.getByRole('columnheader', { name: 'Threats' })).toHaveAttribute(
       'aria-sort',
       'ascending',
     );
+    const descending = sorted('desc');
     await page.getByRole('button', { name: 'Threats', exact: true }).click();
+    await descending;
     await expect(page.getByRole('columnheader', { name: 'Threats' })).toHaveAttribute(
       'aria-sort',
       'descending',

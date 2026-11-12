@@ -59,11 +59,15 @@ test.describe('on-demand scans', () => {
     expect((await requestScan(request, device.uuid)).alreadyPending).toBe(true);
 
     // Another user sees the waiting scan and cannot request a second one.
-    const other = new EndpointsPage(await browser.newPage());
-    await other.goto();
-    await other.eventually(() => expect(other.row(device.uuid)).toContainText('Scan queued'));
-    await expect(other.scanButton(device.uuid)).toBeDisabled();
-    await other.page.close();
+    const otherPage = await browser.newPage();
+    try {
+      const other = new EndpointsPage(otherPage);
+      await other.goto();
+      await other.eventually(() => expect(other.row(device.uuid)).toContainText('Scan queued'));
+      await expect(other.scanButton(device.uuid)).toBeDisabled();
+    } finally {
+      await otherPage.close();
+    }
 
     await device.connect();
 
