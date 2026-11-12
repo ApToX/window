@@ -19,6 +19,7 @@ import TableRow from '@mui/material/TableRow';
 import TableSortLabel from '@mui/material/TableSortLabel';
 import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import Typography from '@mui/material/Typography';
+import visuallyHidden from '@mui/utils/visuallyHidden';
 import type { EndpointQuery, EndpointSortField, EndpointSummary, Page } from '@window/contracts';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
@@ -236,16 +237,3 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
     </TableRow>
   );
 }
-
-// Screen-reader-only text. sx reads numbers ≤ 1 as percentages, so sizes are in px.
-const visuallyHidden = {
-  border: 0,
-  clip: 'rect(0 0 0 0)',
-  height: '1px',
-  margin: '-1px',
-  overflow: 'hidden',
-  padding: 0,
-  position: 'absolute',
-  whiteSpace: 'nowrap',
-  width: '1px',
-} as const;
