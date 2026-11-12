@@ -12,6 +12,21 @@ describe('FrameDecoder', () => {
     expect(decoder.push(':3}\n')).toEqual(['{"c":3}']);
   });
 
+  it('skips empty lines', () => {
+    const decoder = new FrameDecoder(1024);
+
+    expect(decoder.push('{"a":1}\n\n  \n{"b":2}\n')).toEqual(['{"a":1}', '{"b":2}']);
+  });
+
+  it('keeps a multi-byte character split across chunks intact', () => {
+    const decoder = new FrameDecoder(1024);
+    const bytes = Buffer.from('{"name":"€"}\n');
+    const split = bytes.indexOf(0xe2) + 1; // inside the 3-byte euro sign
+
+    expect(decoder.push(bytes.subarray(0, split))).toEqual([]);
+    expect(decoder.push(bytes.subarray(split))).toEqual(['{"name":"€"}']);
+  });
+
   it('refuses a frame longer than the limit', () => {
     const decoder = new FrameDecoder(8);
 

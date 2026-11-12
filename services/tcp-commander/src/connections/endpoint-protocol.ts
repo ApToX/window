@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
@@ -18,12 +19,14 @@ export class ProtocolError extends Error {
  */
 export class FrameDecoder {
   private buffer = '';
+  /** Holds back the bytes of a UTF-8 character split across two chunks. */
+  private readonly utf8 = new StringDecoder('utf8');
 
   constructor(private readonly maxFrameBytes: number) {}
 
   /** Returns the complete lines in `chunk`, keeping any trailing partial line for the next call. */
   push(chunk: Buffer | string): string[] {
-    this.buffer += chunk.toString();
+    this.buffer += typeof chunk === 'string' ? chunk : this.utf8.write(chunk);
     const lines = this.buffer.split('\n');
     this.buffer = lines.pop() ?? '';
 
