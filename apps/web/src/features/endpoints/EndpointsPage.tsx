@@ -1,5 +1,3 @@
-import RefreshIcon from '@mui/icons-material/Refresh';
-import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
@@ -9,11 +7,12 @@ import { ApiError } from '../../shared/api/http';
 import { REFRESH_INTERVAL_MS } from '../../shared/api/query-client';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { QueryError } from '../../shared/components/QueryError';
+import { RefreshButton } from '../../shared/components/RefreshButton';
 import { shorten } from '../../shared/format';
 import { useNotify } from '../../shared/notifications/useNotify';
 import { EndpointsTable } from './components/EndpointsTable';
 import { ThreatsDialog } from './components/ThreatsDialog';
-import { useEndpoints, useRequestScan } from './hooks';
+import { endpointKeys, useEndpoints, useRequestScan } from './hooks';
 
 const INITIAL_QUERY: EndpointQuery = {
   page: 1,
@@ -72,7 +71,7 @@ export function EndpointsPage() {
             ? 'Endpoint devices, their state and detected threats'
             : `${total} endpoint${total === 1 ? '' : 's'} · refreshes every ${REFRESH_INTERVAL_MS / 1000} s`
         }
-        actions={<RefreshButton query={query} />}
+        actions={<RefreshButton queryKey={endpointKeys.list(query)} />}
       />
 
       {endpoints.isError && !endpoints.data && (
@@ -110,25 +109,6 @@ export function EndpointsPage() {
         onClose={() => setThreatsOpen(false)}
       />
     </>
-  );
-}
-
-/**
- * Subscribes to the list query on its own, so the fetch start and end of every poll re-render
- * only this button instead of the whole page and table.
- */
-function RefreshButton({ query }: { query: EndpointQuery }) {
-  const { isFetching, refetch } = useEndpoints(query);
-  return (
-    <Button
-      variant="outlined"
-      startIcon={<RefreshIcon />}
-      loading={isFetching}
-      loadingPosition="start"
-      onClick={() => void refetch()}
-    >
-      Refresh
-    </Button>
   );
 }
 

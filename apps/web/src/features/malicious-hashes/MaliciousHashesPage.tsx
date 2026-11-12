@@ -1,5 +1,4 @@
 import AddIcon from '@mui/icons-material/Add';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
@@ -10,11 +9,12 @@ import { useState } from 'react';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { QueryError } from '../../shared/components/QueryError';
+import { RefreshButton } from '../../shared/components/RefreshButton';
 import { useNotify } from '../../shared/notifications/useNotify';
 import { MONOSPACE } from '../../shared/styles';
 import { AddHashDialog } from './components/AddHashDialog';
 import { MaliciousHashesTable } from './components/MaliciousHashesTable';
-import { useMaliciousHashes, useRemoveMaliciousHash } from './hooks';
+import { maliciousHashKeys, useMaliciousHashes, useRemoveMaliciousHash } from './hooks';
 
 const INITIAL_QUERY: PageQuery = { page: 1, pageSize: 25 };
 
@@ -44,7 +44,7 @@ export function MaliciousHashesPage() {
         subtitle="Known-malicious file hashes. Every scan result is compared with this list."
         actions={
           <>
-            <RefreshButton query={query} />
+            <RefreshButton queryKey={maliciousHashKeys.list(query)} />
             <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAdding(true)}>
               Add hash
             </Button>
@@ -93,24 +93,5 @@ export function MaliciousHashesPage() {
         </Typography>
       </ConfirmDialog>
     </>
-  );
-}
-
-/**
- * Subscribes to the list query on its own, so the fetch start and end of every poll re-render
- * only this button instead of the whole page and table.
- */
-function RefreshButton({ query }: { query: PageQuery }) {
-  const { isFetching, refetch } = useMaliciousHashes(query);
-  return (
-    <Button
-      variant="outlined"
-      startIcon={<RefreshIcon />}
-      loading={isFetching}
-      loadingPosition="start"
-      onClick={() => void refetch()}
-    >
-      Refresh
-    </Button>
   );
 }
