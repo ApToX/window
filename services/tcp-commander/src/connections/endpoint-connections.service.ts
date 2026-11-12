@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import {
   Inject,
@@ -13,21 +12,17 @@ import {
   ROUTING_KEY,
   scanReceivedMessageId,
   toScanReceivedEvent,
-  type WindowFrame,
 } from '@window/contracts';
 import { MessageBus } from '@window/messaging';
 import { CommandsRepository, toFrame } from '../commands/commands.repository.js';
 import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
+import { EndpointConnection } from './endpoint-connection.js';
 import { FrameDecoder, parseEndpointFrame } from './endpoint-protocol.js';
 
-interface Connection {
-  /** Distinguishes this connection from the endpoint's earlier and later ones in events. */
-  id: string;
-  socket: Socket;
-  endpointUuid?: string;
-  /** Frames and deliveries of one connection run one after another, in order. */
-  queue: Promise<void>;
-}
+type HelloFrame = Extract<EndpointFrame, { type: 'hello' }>;
+type ReportFrame = Exclude<EndpointFrame, HelloFrame>;
+type ScanResultFrame = Extract<EndpointFrame, { type: 'scan_result' }>;
+type TerminateResultFrame = Extract<EndpointFrame, { type: 'terminate_result' }>;
 
 /**
  * TCP server endpoint devices keep a connection open to.
@@ -43,7 +38,7 @@ interface Connection {
 @Injectable()
 export class EndpointConnectionsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(EndpointConnectionsService.name);
-  private readonly connections = new Map<string, Connection>();
+  private readonly connections = new Map<string, EndpointConnection>();
   private server?: Server;
   private sweep?: NodeJS.Timeout;
   private presence?: NodeJS.Timeout;
@@ -66,10 +61,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     this.server = server;
     await new Promise<void>((resolve) => server.listen(port, resolve));
 
-    this.sweep = setInterval(
-      () => void this.deliverDue([...this.connections.keys()], this.config.resendAfterMs),
-      this.config.sweepIntervalMs,
-    );
+    this.sweep = setInterval(() => void this.sweepDueCommands(), this.config.sweepIntervalMs);
     this.presence = setInterval(() => void this.announcePresence(), this.config.presenceIntervalMs);
     return (server.address() as AddressInfo).port;
   }
@@ -87,7 +79,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     clearInterval(this.sweep);
     clearInterval(this.presence);
     for (const connection of this.connections.values()) {
-      connection.socket.destroy();
+      connection.destroy();
     }
     await new Promise<void>((resolve) =>
       this.server ? this.server.close(() => resolve()) : resolve(),
@@ -95,21 +87,19 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   }
 
   private accept(socket: Socket): void {
-    const connection: Connection = { id: randomUUID(), socket, queue: Promise.resolve() };
+    const connection = new EndpointConnection(socket, this.logger);
     const decoder = new FrameDecoder(this.config.maxFrameBytes);
-    socket.setKeepAlive(true, 30_000);
-    socket.setNoDelay(true);
 
     socket.on('data', (chunk) => {
       let lines: string[];
       try {
         lines = decoder.push(chunk);
       } catch (error) {
-        this.reject(connection, (error as Error).message, true);
+        connection.reject((error as Error).message, true);
         return;
       }
       for (const line of lines) {
-        this.serial(connection, () => this.handle(connection, line));
+        connection.serial(() => this.handle(connection, line));
       }
     });
     socket.on('error', (error) => this.logger.warn(`Socket error: ${error.message}`));
@@ -125,70 +115,33 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     });
   }
 
-  private async handle(connection: Connection, line: string): Promise<void> {
+  private async handle(connection: EndpointConnection, line: string): Promise<void> {
     let frame: EndpointFrame;
     try {
       frame = parseEndpointFrame(line);
     } catch (error) {
-      this.reject(connection, (error as Error).message);
+      connection.reject((error as Error).message);
       return;
     }
 
     if (frame.type === 'hello') {
-      await this.hello(connection, frame.endpointUuid, frame.nextExpectedAt);
+      await this.onHello(connection, frame);
       return;
     }
-    const endpointUuid = connection.endpointUuid;
-    if (!endpointUuid) {
-      this.reject(connection, 'Send hello first', true);
+    if (!connection.endpointUuid) {
+      connection.reject('Send hello first', true);
       return;
     }
-
-    const ref = frame.type === 'scan_result' ? frame.scanId : frame.commandId;
-    try {
-      if (frame.type === 'scan_result') {
-        const event = toScanReceivedEvent({ ...frame, endpointUuid }, CommunicationType.Tcp);
-        await this.bus.publish(ROUTING_KEY.ScanReceived, event, {
-          messageId: scanReceivedMessageId(event.scanId),
-        });
-      } else {
-        await this.bus.publish(
-          ROUTING_KEY.EliminationReported,
-          {
-            commandId: frame.commandId,
-            scanId: frame.scanId,
-            endpointUuid,
-            results: frame.results,
-            receivedAt: new Date().toISOString(),
-            nextExpectedAt: frame.nextExpectedAt,
-          },
-          { messageId: `eliminated:${frame.commandId}` },
-        );
-      }
-      if (frame.commandId) {
-        await this.commands.complete(frame.commandId, endpointUuid);
-      }
-      await this.send(connection, { type: 'ack', ref });
-    } catch (error) {
-      this.logger.error(`Could not accept ${frame.type} from ${endpointUuid}`, String(error));
-      await this.send(connection, {
-        type: 'error',
-        ref,
-        message: 'Not accepted, send it again later',
-      });
-    }
+    await this.acceptReport(connection, connection.endpointUuid, frame);
   }
 
-  private async hello(
-    connection: Connection,
-    endpointUuid: string,
-    nextExpectedAt?: string,
-  ): Promise<void> {
+  private async onHello(connection: EndpointConnection, frame: HelloFrame): Promise<void> {
     if (connection.endpointUuid) {
-      this.reject(connection, 'Already said hello');
+      connection.reject('Already said hello');
       return;
     }
 
+    const { endpointUuid, nextExpectedAt } = frame;
     const connectedAt = new Date();
     try {
       // Registers a new endpoint and marks it active; without it the endpoint must not be served.
@@ -205,13 +158,13 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       );
     } catch (error) {
       this.logger.error(`Could not register the connection of ${endpointUuid}`, String(error));
-      this.reject(connection, 'Not accepted, connect again later', true);
+      connection.reject('Not accepted, connect again later', true);
       return;
     }
 
     // Set even if the socket closed meanwhile: reports it sent before closing still count.
     connection.endpointUuid = endpointUuid;
-    if (connection.socket.destroyed) {
+    if (connection.closed) {
       // Its close event already ran without an endpoint to announce, so announce it here.
       void this.announceDisconnect(connection, endpointUuid);
       return;
@@ -220,17 +173,68 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     const previous = this.connections.get(endpointUuid);
     if (previous && previous !== connection) {
       // The endpoint reconnected before its old connection timed out.
-      previous.socket.destroy();
+      previous.destroy();
     }
     this.connections.set(endpointUuid, connection);
     this.logger.log(`Endpoint ${endpointUuid} connected`);
-    await this.send(connection, { type: 'welcome' });
+    await connection.send({ type: 'welcome' });
 
     // Anything sent over a previous connection may have been lost with it.
     await this.deliverTo(connection, endpointUuid, 0);
   }
 
-  private async announceDisconnect(connection: Connection, endpointUuid: string): Promise<void> {
+  /** Publishes a report, closes the command it answers, and acks it only once both are done. */
+  private async acceptReport(
+    connection: EndpointConnection,
+    endpointUuid: string,
+    frame: ReportFrame,
+  ): Promise<void> {
+    const ref = frame.type === 'scan_result' ? frame.scanId : frame.commandId;
+    try {
+      if (frame.type === 'scan_result') {
+        await this.publishScanResult(endpointUuid, frame);
+      } else {
+        await this.publishTerminateResult(endpointUuid, frame);
+      }
+      if (frame.commandId) {
+        await this.commands.complete(frame.commandId, endpointUuid);
+      }
+      await connection.send({ type: 'ack', ref });
+    } catch (error) {
+      this.logger.error(`Could not accept ${frame.type} from ${endpointUuid}`, String(error));
+      await connection.send({ type: 'error', ref, message: 'Not accepted, send it again later' });
+    }
+  }
+
+  private async publishScanResult(endpointUuid: string, frame: ScanResultFrame): Promise<void> {
+    const event = toScanReceivedEvent({ ...frame, endpointUuid }, CommunicationType.Tcp);
+    await this.bus.publish(ROUTING_KEY.ScanReceived, event, {
+      messageId: scanReceivedMessageId(event.scanId),
+    });
+  }
+
+  private async publishTerminateResult(
+    endpointUuid: string,
+    frame: TerminateResultFrame,
+  ): Promise<void> {
+    await this.bus.publish(
+      ROUTING_KEY.EliminationReported,
+      {
+        commandId: frame.commandId,
+        scanId: frame.scanId,
+        endpointUuid,
+        results: frame.results,
+        receivedAt: new Date().toISOString(),
+        nextExpectedAt: frame.nextExpectedAt,
+      },
+      { messageId: `eliminated:${frame.commandId}` },
+    );
+  }
+
+  private async announceDisconnect(
+    connection: EndpointConnection,
+    endpointUuid: string,
+  ): Promise<void> {
     try {
       await this.bus.publish(
         ROUTING_KEY.EndpointDisconnected,
@@ -241,6 +245,11 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       // The connection's lease runs out on its own.
       this.logger.warn(`Could not publish that ${endpointUuid} disconnected: ${String(error)}`);
     }
+  }
+
+  /** Resends due commands to every endpoint this instance holds. */
+  private async sweepDueCommands(): Promise<void> {
+    await this.deliverDue([...this.connections.keys()], this.config.resendAfterMs);
   }
 
   /** Extends the lease of every connection this instance holds. */
@@ -267,52 +276,27 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     return new Date(time.getTime() + this.config.presenceLeaseMs).toISOString();
   }
 
+  /** Queues a delivery on each held connection; it runs after the connection's earlier tasks. */
   private async deliverDue(endpointUuids: string[], resendAfterMs: number): Promise<void> {
     for (const uuid of endpointUuids) {
       const connection = this.connections.get(uuid);
       if (connection) {
-        this.serial(connection, () => this.deliverTo(connection, uuid, resendAfterMs));
+        connection.serial(() => this.deliverTo(connection, uuid, resendAfterMs));
       }
     }
   }
 
   private async deliverTo(
-    connection: Connection,
+    connection: EndpointConnection,
     endpointUuid: string,
     resendAfterMs: number,
   ): Promise<void> {
     const due = await this.commands.due([endpointUuid], resendAfterMs);
     for (const command of due) {
-      if (!(await this.send(connection, toFrame(command)))) {
+      if (!(await connection.send(toFrame(command)))) {
         return;
       }
       await this.commands.markSent(command.id);
-    }
-  }
-
-  private serial(connection: Connection, work: () => Promise<void>): void {
-    connection.queue = connection.queue
-      .then(work)
-      .catch((error: unknown) => this.logger.error('Connection task failed', String(error)));
-  }
-
-  /** Resolves false instead of throwing when the connection is gone. */
-  private send(connection: Connection, frame: WindowFrame): Promise<boolean> {
-    if (connection.socket.destroyed) {
-      return Promise.resolve(false);
-    }
-    return new Promise((resolve) =>
-      connection.socket.write(`${JSON.stringify(frame)}\n`, (error) => resolve(!error)),
-    );
-  }
-
-  private reject(connection: Connection, message: string, close = false): void {
-    this.logger.warn(
-      `Protocol error from ${connection.endpointUuid ?? 'unidentified'}: ${message}`,
-    );
-    void this.send(connection, { type: 'error', message });
-    if (close) {
-      connection.socket.end();
     }
   }
 }
