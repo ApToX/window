@@ -209,12 +209,19 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       return;
     }
 
+    // Set even if the socket closed meanwhile: reports it sent before closing still count.
+    connection.endpointUuid = endpointUuid;
+    if (connection.socket.destroyed) {
+      // Its close event already ran without an endpoint to announce, so announce it here.
+      void this.announceDisconnect(connection, endpointUuid);
+      return;
+    }
+
     const previous = this.connections.get(endpointUuid);
     if (previous && previous !== connection) {
       // The endpoint reconnected before its old connection timed out.
       previous.socket.destroy();
     }
-    connection.endpointUuid = endpointUuid;
     this.connections.set(endpointUuid, connection);
     this.logger.log(`Endpoint ${endpointUuid} connected`);
     await this.send(connection, { type: 'welcome' });

@@ -177,6 +177,65 @@ describe('EndpointConnectionsService', () => {
     );
   });
 
+  describe('when the endpoint hangs up while its hello is being registered', () => {
+    let register: () => void;
+
+    beforeEach(() => {
+      publish.mockImplementationOnce(() => new Promise<void>((resolve) => (register = resolve)));
+    });
+
+    /** Closes the device, then lets the `endpoint.connected` publish finish. */
+    async function hangUpBeforeRegistered(device: TestEndpoint, close: () => void): Promise<void> {
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+      close();
+      await device.closed();
+      // Give the server side time to see the close.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      register();
+    }
+
+    it('announces the disconnect and does not keep the connection', async () => {
+      endpoint = await TestEndpoint.connect(port);
+      endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
+      const device = endpoint;
+
+      await hangUpBeforeRegistered(device, () => device.socket.destroy());
+
+      const [, connected] = publish.mock.calls[0] as [string, EndpointConnectedEvent];
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledWith(
+          ROUTING_KEY.EndpointDisconnected,
+          expect.objectContaining({ endpointUuid: ENDPOINT, connectionId: connected.connectionId }),
+          expect.anything(),
+        ),
+      );
+      expect(server.isConnected(ENDPOINT)).toBe(false);
+    });
+
+    it('still publishes the reports it sent before hanging up', async () => {
+      endpoint = await TestEndpoint.connect(port);
+      endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
+      endpoint.send({
+        type: 'terminate_result',
+        commandId: COMMAND,
+        scanId: SCAN,
+        results: [{ hash: HASH, status: 'eliminated' }],
+      });
+      const device = endpoint;
+
+      await hangUpBeforeRegistered(device, () => device.socket.end());
+
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledWith(
+          ROUTING_KEY.EliminationReported,
+          expect.objectContaining({ commandId: COMMAND, endpointUuid: ENDPOINT }),
+          expect.anything(),
+        ),
+      );
+      expect(server.isConnected(ENDPOINT)).toBe(false);
+    });
+  });
+
   it('announces the connections it holds', async () => {
     await hello();
     const [, connected] = publish.mock.calls[0] as [string, EndpointConnectedEvent];
