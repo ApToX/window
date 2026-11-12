@@ -1,7 +1,8 @@
-import { ROUTING_KEY } from '@window/contracts';
+import { QUEUE, ROUTING_KEY } from '@window/contracts';
 import { type Database, migrate } from '@window/database';
 import { createTestDatabase } from '@window/database/testing';
 import type { MessageBus } from '@window/messaging';
+import { FakeMessageBus } from '@window/messaging/testing';
 import { MaliciousHashesService } from '../src/malicious-hashes/malicious-hashes.service.js';
 import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 
@@ -84,5 +85,49 @@ describe('MaliciousHashesService', () => {
     publish.mockRejectedValue(new Error('broker down'));
 
     await expect(service.add(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
+  });
+
+  describe('two instances on one database', () => {
+    let instances: MaliciousHashesService[];
+
+    beforeEach(async () => {
+      // Each instance has its own bus; a publish reaches every instance, like the broadcast exchange.
+      const buses = [
+        new FakeMessageBus(QUEUE.HashAnalyzer),
+        new FakeMessageBus(QUEUE.HashAnalyzer),
+      ];
+      for (const bus of buses) {
+        const record = bus.publish.bind(bus);
+        vi.spyOn(bus, 'publish').mockImplementation(async (key, payload, options) => {
+          await record(key, payload, options);
+          await Promise.all(buses.map((each) => each.deliver(key, payload)));
+        });
+      }
+      // The timed refresh is an hour away, so only the broadcast can update the other instance.
+      const config = { port: 0, databaseUrl: '', rabbitmqUrl: '', refreshIntervalMs: 3_600_000 };
+      instances = buses.map((bus) => new MaliciousHashesService(db, config, bus.asBus()));
+      await Promise.all(instances.map((instance) => instance.onModuleInit()));
+    });
+
+    afterEach(() => {
+      instances.forEach((instance) => instance.onModuleDestroy());
+    });
+
+    it('an added hash is matched by the other instance as soon as the add returns', async () => {
+      const [first, second] = instances as [MaliciousHashesService, MaliciousHashesService];
+      expect(second.filterMalicious([NEW_HASH])).toEqual([]);
+
+      await first.add(NEW_HASH);
+
+      expect(second.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
+    });
+
+    it('a removed hash stops matching on the other instance', async () => {
+      const [first, second] = instances as [MaliciousHashesService, MaliciousHashesService];
+
+      await second.remove(EICAR_MD5);
+
+      expect(first.filterMalicious([EICAR_MD5])).toEqual([]);
+    });
   });
 });

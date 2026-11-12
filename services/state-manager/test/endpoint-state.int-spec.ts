@@ -227,4 +227,34 @@ describe('EndpointsService', () => {
   it('returns undefined for the threats of an unknown endpoint', async () => {
     await expect(endpoints.lastScanThreats(ACTIVE, FIRST_PAGE)).resolves.toBeUndefined();
   });
+
+  describe('state boundaries (inactive after 24 h)', () => {
+    const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs).toISOString();
+    const DAY = 24 * 60 * 60 * 1000;
+
+    it.each([
+      ['due exactly now', at(-60_000), at(0), EndpointState.Active],
+      ['overdue by 1 ms', at(-60_000), at(-1), EndpointState.Unstable],
+      ['overdue, seen 1 ms short of a day ago', at(-DAY + 1), at(-DAY + 2), EndpointState.Unstable],
+      ['overdue, seen exactly a day ago', at(-DAY), at(-DAY + 1), EndpointState.Inactive],
+    ])('%s is %s', async (_case, receivedAt, nextExpectedAt, state) => {
+      await scans.recordScan(scanEvent({ endpointUuid: ACTIVE, receivedAt, nextExpectedAt }));
+
+      expect(await stateOf(ACTIVE)).toMatchObject({ state });
+    });
+
+    it.each([
+      ['a lease ending 1 ms from now', at(1), EndpointState.Active, true],
+      ['a lease ending exactly now', at(0), EndpointState.Unstable, false],
+    ])('with %s it is %s', async (_case, connectedUntil, state, connected) => {
+      await connections.connected({
+        endpointUuid: ACTIVE,
+        connectionId: CONNECTION,
+        connectedAt: at(-60_000),
+        connectedUntil,
+      });
+
+      expect(await stateOf(ACTIVE)).toMatchObject({ state, connected });
+    });
+  });
 });

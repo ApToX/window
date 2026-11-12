@@ -2,12 +2,14 @@ import { connect, type Socket } from 'node:net';
 import {
   CommunicationType,
   type EndpointConnectedEvent,
+  QUEUE,
   ROUTING_KEY,
   type WindowFrame,
 } from '@window/contracts';
 import { type Database, migrate, type OutboxRelay } from '@window/database';
 import { createTestDatabase } from '@window/database/testing';
 import type { MessageBus, MessageHandler } from '@window/messaging';
+import { FakeMessageBus } from '@window/messaging/testing';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
 import type { TcpCommanderConfig } from '../src/config/tcp-commander.config.js';
 import { EndpointConnectionsService } from '../src/connections/endpoint-connections.service.js';
@@ -366,5 +368,67 @@ describe('EndpointConnectionsService', () => {
     const second = await hello();
 
     expect(await second.next()).toEqual({ type: 'scan', commandId: COMMAND });
+  });
+});
+
+describe('two tcp-commander instances on one database', () => {
+  const SWEEP_MS = 100;
+  let db: Database;
+  let holder: EndpointConnectionsService;
+  let other: EndpointConnectionsService;
+  let otherBus: FakeMessageBus;
+  let device: TestEndpoint;
+
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    await migrate(db, SCHEMA, MIGRATIONS);
+    const instance = () => {
+      const bus = new FakeMessageBus(QUEUE.TcpCommander);
+      const store = new CommandsRepository(db);
+      const connections = new EndpointConnectionsService(
+        { ...config, sweepIntervalMs: SWEEP_MS },
+        store,
+        bus.asBus(),
+      );
+      new CommandEventsConsumer(bus.asBus(), store, connections).onModuleInit();
+      return { bus, store, connections };
+    };
+    const first = instance();
+    const second = instance();
+    holder = first.connections;
+    other = second.connections;
+    otherBus = second.bus;
+    const [holderPort] = await Promise.all([holder.listen(0), other.listen(0)]);
+
+    // The endpoint's socket is on `holder`; the RabbitMQ queue may hand events to `other`.
+    device = await TestEndpoint.connect(holderPort);
+  });
+
+  afterEach(async () => {
+    device.socket.destroy();
+    await Promise.all([holder.onModuleDestroy(), other.onModuleDestroy()]);
+    await db.close();
+  });
+
+  it('sends a terminate consumed by the other instance on the next sweep of the one holding the socket', async () => {
+    device.send({ type: 'hello', endpointUuid: ENDPOINT });
+    expect(await device.next()).toEqual({ type: 'welcome' });
+
+    const stored = Date.now();
+    await otherBus.deliver(ROUTING_KEY.ThreatsDetected, {
+      commandId: COMMAND,
+      scanId: SCAN,
+      endpointUuid: ENDPOINT,
+      hashes: [HASH],
+    });
+
+    expect(await device.next()).toEqual({
+      type: 'terminate',
+      commandId: COMMAND,
+      scanId: SCAN,
+      hashes: [HASH],
+    });
+    // Only the holder's sweep can send it this soon: hello is past and a resend waits 60 s.
+    expect(Date.now() - stored).toBeLessThan(2_000);
   });
 });
