@@ -4,6 +4,7 @@ import amqp, { type AmqpConnectionManager, type ChannelWrapper } from 'amqp-conn
 import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
 import {
   BROADCAST_KEYS,
+  EVENT_SCHEMAS,
   EXCHANGE,
   type EventMap,
   type Queue,
@@ -15,6 +16,7 @@ import {
   type DeliveryChannel,
   Dispatcher,
   type MessageHandler,
+  NonRetryableError,
   RETRY_COUNT_HEADER,
 } from './dispatcher.js';
 import { declareTopology, retryQueue } from './topology.js';
@@ -58,19 +60,14 @@ export class MessageBus {
 
   /** Registers the handler of one routing key on this service's work queue. Call before `start`. */
   on<K extends RoutingKey>(routingKey: K, handler: MessageHandler<EventMap[K]>): void {
-    const { queue } = this.options;
-    if (!queue || !SUBSCRIPTIONS[queue].includes(routingKey)) {
-      throw new Error(`${queue ?? 'This service'} is not subscribed to ${routingKey}`);
-    }
-    this.handlers.set(routingKey, handler as MessageHandler);
+    assertSubscribed(this.options.queue, routingKey);
+    this.handlers.set(routingKey, validated(routingKey, handler));
   }
 
   /** Registers a handler every instance receives (not competing); for cache invalidation. */
   onBroadcast<K extends RoutingKey>(routingKey: K, handler: MessageHandler<EventMap[K]>): void {
-    if (!BROADCAST_KEYS.includes(routingKey)) {
-      throw new Error(`${routingKey} is not a broadcast routing key`);
-    }
-    this.broadcastHandlers.set(routingKey, handler as MessageHandler);
+    assertBroadcast(routingKey);
+    this.broadcastHandlers.set(routingKey, validated(routingKey, handler));
   }
 
   /** Connects, declares the topology and starts consuming. Resolves once the broker is reachable. */
@@ -198,4 +195,36 @@ export class MessageBus {
       headers: { ...properties.headers, [RETRY_COUNT_HEADER]: attempt },
     });
   }
+}
+
+/** Throws unless `SUBSCRIPTIONS` binds the queue to the routing key. */
+export function assertSubscribed(queue: Queue | undefined, routingKey: RoutingKey): void {
+  if (!queue || !SUBSCRIPTIONS[queue].includes(routingKey)) {
+    throw new Error(`${queue ?? 'This service'} is not subscribed to ${routingKey}`);
+  }
+}
+
+export function assertBroadcast(routingKey: RoutingKey): void {
+  if (!BROADCAST_KEYS.includes(routingKey)) {
+    throw new Error(`${routingKey} is not a broadcast routing key`);
+  }
+}
+
+/**
+ * Checks the payload against its routing key's schema before the handler runs. A payload that
+ * does not match never will, so it is parked at once instead of retried.
+ */
+export function validated<K extends RoutingKey>(
+  routingKey: K,
+  handler: MessageHandler<EventMap[K]>,
+): MessageHandler {
+  const schema = EVENT_SCHEMAS[routingKey];
+  return (payload, meta) => {
+    const result = schema.safeParse(payload);
+    if (!result.success) {
+      const problems = result.error.issues.map((issue) => [...issue.path, issue.message].join(' '));
+      throw new NonRetryableError(`invalid ${routingKey} payload: ${problems.join('; ')}`);
+    }
+    return handler(result.data as EventMap[K], meta);
+  };
 }

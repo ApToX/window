@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import amqplib from 'amqplib';
 import { CommunicationType, QUEUE, ROUTING_KEY, type ScanReceivedEvent } from '@window/contracts';
 import { MessageBus } from '../src/message-bus.js';
@@ -8,7 +9,7 @@ import { parkingQueue, retryQueue } from '../src/topology.js';
 const url = process.env.RABBITMQ_URL;
 const silent = { log: () => {}, warn: () => {}, error: () => {} };
 
-const event = (scanId: string): ScanReceivedEvent => ({
+const event = (scanId = randomUUID()): ScanReceivedEvent => ({
   scanId,
   endpointUuid: '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f',
   hashes: ['44d88612fea8a8f36de82e1278abb02f'],
@@ -66,7 +67,7 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
     });
     await consumer!.start();
 
-    await publisher.publish(ROUTING_KEY.ScanReceived, event('retry-me'));
+    await publisher.publish(ROUTING_KEY.ScanReceived, event());
     await delivered;
 
     expect(attempts).toEqual([0, 1]);
@@ -79,7 +80,8 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
     });
     await consumer.start();
 
-    await publisher.publish(ROUTING_KEY.ScanReceived, event('park-me'));
+    const poison = event();
+    await publisher.publish(ROUTING_KEY.ScanReceived, poison);
 
     const connection = await amqplib.connect(url!);
     const channel = await connection.createChannel();
@@ -90,6 +92,6 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
     }
     await connection.close();
 
-    expect(parked && JSON.parse(parked.content.toString()).scanId).toBe('park-me');
+    expect(parked && JSON.parse(parked.content.toString()).scanId).toBe(poison.scanId);
   }, 20_000);
 });

@@ -27,6 +27,7 @@ It is built automatically on `npm install` (root `postinstall`). Rebuild it with
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `EndpointFrame` (endpoint → Window), `WindowFrame` (Window → endpoint) |
 | `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema`, `isoDateTimeSchema`; `MAX_SCAN_HASHES` (10,000) |
+| `src/events.ts` | `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it |
 
 ## Messaging topology defined here
 
@@ -50,7 +51,8 @@ is the single place that decides routing.
 **Typed events end to end.** `EventMap` ties each routing key to its payload, so
 `bus.publish(ROUTING_KEY.ScanAnalyzed, payload)` and `bus.on(ROUTING_KEY.ScanAnalyzed, handler)`
 are both checked against `ScanAnalyzedEvent`. `MessageBus.on` also checks at runtime that the
-service's queue is subscribed to the key.
+service's queue is subscribed to the key, and parses each delivery with `EVENT_SCHEMAS`, so a
+malformed or incompatible payload is parked instead of reaching a handler.
 
 **Ids that make redelivery harmless.** Payloads carry `scanId` and `commandId`. They are generated
 once, by the endpoint or by state-manager, and every consumer uses them as idempotency keys.
@@ -65,16 +67,20 @@ edge), and enum values are the strings shown above.
 Services are built from one repository, but they may be deployed one at a time. Keep changes
 backward compatible:
 
-1. Add new fields as optional, and deploy the consumers first.
+1. Add new fields as optional (in the interface and in `EVENT_SCHEMAS`), and deploy the consumers
+   first. Event schemas ignore unknown fields, so an older consumer accepts the new field.
 2. Make producers send the field.
 3. Remove a field only after nothing reads it.
-4. A new event needs its routing key in `ROUTING_KEY`, its payload in `EventMap`, and its binding in
-   `SUBSCRIPTIONS`. RabbitMQ applies a new binding on the next start of any service.
+4. A new event needs its routing key in `ROUTING_KEY`, its payload in `EventMap`, its schema in
+   `EVENT_SCHEMAS` (a compile error until it is added), and its binding in `SUBSCRIPTIONS`. RabbitMQ
+   applies a new binding on the next start of any service.
 
 Bindings can be added but are never removed automatically. Removing one requires a manual unbind
 on the broker.
 
 ## Performance
 
-Nothing to measure: the library is types and constants. Only the enums and the name maps produce
-any JavaScript.
+Each delivery and each REST or TCP report is parsed once by a zod schema. That is linear in the
+payload size. Measured on a dev laptop for 10,000 hashes: about 16 ms for the report (with
+de-duplication) and 8 ms for its `scan.received` event. Bundles that import only types and
+constants (the UI) do not include zod.

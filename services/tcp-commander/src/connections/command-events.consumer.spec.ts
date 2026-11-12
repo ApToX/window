@@ -1,62 +1,65 @@
-import { CommunicationType, ROUTING_KEY } from '@window/contracts';
-import type { MessageBus, MessageHandler } from '@window/messaging';
+import { CommunicationType, QUEUE, ROUTING_KEY, type ScanReceivedEvent } from '@window/contracts';
+import { FakeMessageBus } from '@window/messaging/testing';
 import type { CommandsRepository } from '../commands/commands.repository.js';
 import { CommandEventsConsumer } from './command-events.consumer.js';
 import type { EndpointConnectionsService } from './endpoint-connections.service.js';
 
 const ENDPOINT = '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f';
-const delivery = { routingKey: '', attempt: 0 };
+const SCAN = '6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f';
+const COMMAND = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const HASH = 'a'.repeat(32);
 
 describe('CommandEventsConsumer', () => {
-  let handlers: Map<string, MessageHandler>;
+  let bus: FakeMessageBus;
   let commands: { save: ReturnType<typeof vi.fn>; complete: ReturnType<typeof vi.fn> };
   let connections: { deliverPending: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
-    handlers = new Map();
-    const bus = { on: (key: string, handler: MessageHandler) => handlers.set(key, handler) };
+    bus = new FakeMessageBus(QUEUE.TcpCommander);
     commands = { save: vi.fn(), complete: vi.fn() };
     connections = { deliverPending: vi.fn() };
     new CommandEventsConsumer(
-      bus as unknown as MessageBus,
+      bus.asBus(),
       commands as unknown as CommandsRepository,
       connections as unknown as EndpointConnectionsService,
     ).onModuleInit();
   });
 
-  const report = {
-    scanId: 's1',
+  const report: ScanReceivedEvent = {
+    scanId: SCAN,
     endpointUuid: ENDPOINT,
     hashes: [],
-    nextExpectedAt: '2026-11-02T10:05:00Z',
+    nextExpectedAt: '2026-11-02T10:05:00.000Z',
     communicationType: CommunicationType.Rest,
-    receivedAt: '2026-11-02T10:00:00Z',
+    receivedAt: '2026-11-02T10:00:00.000Z',
   };
 
   it('stores a terminate command and hands it to the connections to send', async () => {
-    await handlers.get(ROUTING_KEY.ThreatsDetected)!(
-      { commandId: 'c1', scanId: 's1', endpointUuid: ENDPOINT, hashes: ['h'] },
-      delivery,
-    );
+    await bus.deliver(ROUTING_KEY.ThreatsDetected, {
+      commandId: COMMAND,
+      scanId: SCAN,
+      endpointUuid: ENDPOINT,
+      hashes: [HASH],
+    });
 
     expect(commands.save).toHaveBeenCalledWith({
-      id: 'c1',
+      id: COMMAND,
       endpointUuid: ENDPOINT,
       type: 'terminate',
-      scanId: 's1',
-      hashes: ['h'],
+      scanId: SCAN,
+      hashes: [HASH],
     });
     expect(connections.deliverPending).toHaveBeenCalledWith(ENDPOINT);
   });
 
   it('closes the scan command a report answers', async () => {
-    await handlers.get(ROUTING_KEY.ScanReceived)!({ ...report, commandId: 'c2' }, delivery);
+    await bus.deliver(ROUTING_KEY.ScanReceived, { ...report, commandId: COMMAND });
 
-    expect(commands.complete).toHaveBeenCalledWith('c2', ENDPOINT);
+    expect(commands.complete).toHaveBeenCalledWith(COMMAND, ENDPOINT);
   });
 
   it('ignores reports the endpoint sent on its own schedule', async () => {
-    await handlers.get(ROUTING_KEY.ScanReceived)!(report, delivery);
+    await bus.deliver(ROUTING_KEY.ScanReceived, report);
 
     expect(commands.complete).not.toHaveBeenCalled();
   });

@@ -1,31 +1,50 @@
-import { ROUTING_KEY } from '@window/contracts';
-import type { MessageBus, MessageHandler } from '@window/messaging';
+import { QUEUE, ROUTING_KEY, type ScanPersistedEvent } from '@window/contracts';
+import { FakeMessageBus } from '@window/messaging/testing';
 import { ScanAnalysisConsumer } from './scan-analysis.consumer.js';
 import type { MaliciousHashesService } from '../malicious-hashes/malicious-hashes.service.js';
 
+const BAD = 'b'.repeat(32);
+const GOOD = 'a'.repeat(32);
+const scan: ScanPersistedEvent = {
+  scanId: '6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f',
+  endpointUuid: '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f',
+  hashes: [BAD, GOOD],
+};
+
 describe('ScanAnalysisConsumer', () => {
-  it('publishes the verdicts of a persisted scan', async () => {
-    const handlers = new Map<string, MessageHandler>();
-    const publish = vi.fn().mockResolvedValue(undefined);
-    const bus = {
-      on: (key: string, handler: MessageHandler) => handlers.set(key, handler),
+  let bus: FakeMessageBus;
 
-      publish,
-    } as unknown as MessageBus;
+  beforeEach(() => {
+    bus = new FakeMessageBus(QUEUE.HashAnalyzer);
     const hashes = {
-      filterMalicious: (list: string[]) => list.filter((hash) => hash.startsWith('bad')),
+      filterMalicious: (list: string[]) => list.filter((hash) => hash === BAD),
     } as unknown as MaliciousHashesService;
+    new ScanAnalysisConsumer(bus.asBus(), hashes).onModuleInit();
+  });
 
-    new ScanAnalysisConsumer(bus, hashes).onModuleInit();
-    await handlers.get(ROUTING_KEY.ScanPersisted)!(
-      { scanId: 's-1', endpointUuid: 'e-1', hashes: ['bad1', 'good'] },
-      { routingKey: ROUTING_KEY.ScanPersisted, attempt: 0 },
-    );
+  it('publishes the verdicts of a persisted scan', async () => {
+    await bus.deliver(ROUTING_KEY.ScanPersisted, scan);
 
-    expect(publish).toHaveBeenCalledWith(
-      ROUTING_KEY.ScanAnalyzed,
-      { scanId: 's-1', endpointUuid: 'e-1', maliciousHashes: ['bad1'] },
-      { messageId: 'analyzed:s-1' },
-    );
+    expect(bus.published).toEqual([
+      {
+        routingKey: ROUTING_KEY.ScanAnalyzed,
+        payload: { scanId: scan.scanId, endpointUuid: scan.endpointUuid, maliciousHashes: [BAD] },
+        options: { messageId: `analyzed:${scan.scanId}` },
+      },
+    ]);
+  });
+
+  it('publishes empty verdicts for a scan without hashes, so the scan is still marked analyzed', async () => {
+    await bus.deliver(ROUTING_KEY.ScanPersisted, { ...scan, hashes: [] });
+
+    expect(bus.payloads(ROUTING_KEY.ScanAnalyzed)).toEqual([
+      { scanId: scan.scanId, endpointUuid: scan.endpointUuid, maliciousHashes: [] },
+    ]);
+  });
+
+  it('fails the delivery when the verdicts are not confirmed, so the scan is retried', async () => {
+    vi.spyOn(bus, 'publish').mockRejectedValue(new Error('publish timeout'));
+
+    await expect(bus.deliver(ROUTING_KEY.ScanPersisted, scan)).rejects.toThrow('publish timeout');
   });
 });

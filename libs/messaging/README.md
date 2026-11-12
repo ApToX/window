@@ -42,8 +42,9 @@ import { QUEUE, ROUTING_KEY } from '@window/contracts';
 const bus = new MessageBus({ url: process.env.RABBITMQ_URL!, queue: QUEUE.StateManager });
 
 // 1. Register handlers before start(). The handler must be idempotent.
+// The payload was already checked against EVENT_SCHEMAS; an invalid one is parked before this runs.
 bus.on(ROUTING_KEY.ScanReceived, async (event, meta) => {
-  if (!valid(event)) throw new NonRetryableError('bad payload'); // parked at once
+  if (!(await endpointExists(event.endpointUuid))) throw new NonRetryableError('unknown endpoint'); // parked at once
   await store(event); // a thrown error is retried
 });
 
@@ -61,8 +62,8 @@ publish-only service (api-gateway) omits `queue`.
 | API | Notes |
 | --- | --- |
 | `new MessageBus({url, queue?, prefetch?, maxRetries?, publishTimeoutMs?, logger?})` | Defaults: prefetch 20, maxRetries 10, publishTimeoutMs 5000 |
-| `on(routingKey, handler)` | Work-queue handler. Throws if the queue is not subscribed to the key in `SUBSCRIPTIONS` |
-| `onBroadcast(routingKey, handler)` | Every instance receives it (one exclusive, auto-delete queue per instance). Never retried |
+| `on(routingKey, handler)` | Work-queue handler. Throws if the queue is not subscribed to the key in `SUBSCRIPTIONS`. The handler gets the payload parsed by `EVENT_SCHEMAS[routingKey]`; an invalid payload is parked |
+| `onBroadcast(routingKey, handler)` | Every instance receives it (one exclusive, auto-delete queue per instance). Validated the same way. Never retried |
 | `start()` | Resolves once the broker is reachable and the topology is declared |
 | `publish(key, payload, {messageId?})` | Typed by `EventMap`; persistent unless the key is a broadcast. Rejects on confirm timeout |
 | `publishRaw(key, payload, opts)` | Untyped, for the outbox relay |
@@ -71,13 +72,29 @@ publish-only service (api-gateway) omits `queue`.
 | `NonRetryableError` | Throw it to park a message at once |
 | `retryQueue(q)`, `parkingQueue(q)`, `RETRY_DELAY_MS`, `RETRY_COUNT_HEADER` | Topology helpers |
 
+### Testing
+
+`@window/messaging/testing` exports `FakeMessageBus`, an in-memory bus for unit and integration
+tests. `on` and `onBroadcast` apply the real rules (the `SUBSCRIPTIONS` check and payload
+validation), so a missing binding or an invalid fixture fails the test.
+
+```ts
+const bus = new FakeMessageBus(QUEUE.HashAnalyzer);
+new ScanAnalysisConsumer(bus.asBus(), hashes).onModuleInit();
+
+await bus.deliver(ROUTING_KEY.ScanPersisted, scan); // typed by EventMap
+expect(bus.payloads(ROUTING_KEY.ScanAnalyzed)).toEqual([verdicts]);
+vi.spyOn(bus, 'publish').mockRejectedValue(new Error('publish timeout')); // simulate no confirm
+```
+
 ## Architecture
 
 | File | Role |
 | --- | --- |
 | `src/topology.ts` | `declareTopology`: exchanges, and per work queue `Q` the queues `Q`, `Q.retry` and `Q.parking`. Idempotent |
 | `src/dispatcher.ts` | `Dispatcher`: settles one delivery as `acked`, `retried`, `parked` or `requeued`. Pure logic over a `DeliveryChannel` interface, unit-tested without a broker |
-| `src/message-bus.ts` | `MessageBus`: connection, confirm channel for publishing, consumer channel, broadcast queues, retry publishing |
+| `src/message-bus.ts` | `MessageBus`: connection, confirm channel for publishing, consumer channel, broadcast queues, retry publishing; `validated` wraps each handler with its payload schema |
+| `src/testing.ts` | `FakeMessageBus` (export `@window/messaging/testing`) |
 
 ## Design
 
@@ -104,7 +121,14 @@ requires for it), so a message moving between queues survives a broker crash.
 | Handler resolves | `ack` |
 | Handler throws, attempt < 10 | Copy to `Q.retry` with `x-window-retry-count + 1`, wait for the confirm, **then** `ack` the original. A crash in between duplicates the message but never loses it |
 | The retry copy cannot be confirmed (broker gone) | `nack` with requeue: the original stays in `Q` |
-| `NonRetryableError`, retries exhausted, body not JSON, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
+| `NonRetryableError`, retries exhausted, body not JSON, payload not matching its schema, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
+
+`NonRetryableError` is recognised by a `Symbol.for` brand, not by prototype, so it still parks when
+two copies of this package end up loaded.
+
+**Payload validation.** A payload that fails `EVENT_SCHEMAS` is malformed or comes from an
+incompatible producer version, so retrying cannot help and it is parked. Schemas ignore unknown
+fields, so a producer may add an optional field before its consumers are deployed.
 
 **Publishing** uses a confirm channel. `publish` resolves only once the message is on disk, and
 rejects after `publishTimeoutMs`. Messages carry `type` (= routing key), `messageId`,

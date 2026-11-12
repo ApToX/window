@@ -388,7 +388,7 @@ sequenceDiagram
   MQ->>C: deliver again (attempt 1..10)
   alt succeeds
     C-->>MQ: ack
-  else NonRetryableError, Postgres data error, no handler, invalid JSON, or attempt > 10
+  else NonRetryableError, Postgres data error, no handler, invalid JSON or payload, or attempt > 10
     C-->>MQ: nack(requeue = false)
     MQ->>P: dead-letter (at-least-once)
     Note over P: Waits for an operator, nothing is dropped
@@ -627,7 +627,8 @@ Migrations are `{id, sql}` per schema; ids sort, and a shipped id is never renam
 ### 8.2 Event payloads (`libs/contracts`)
 
 In the order of the event chain ([§ 2.2](#22-event-chain)). Each one carries the ids the next step
-needs; `scanId` and `commandId` are what make redelivery harmless.
+needs; `scanId` and `commandId` are what make redelivery harmless. `EVENT_SCHEMAS` holds a zod schema
+per routing key, and `MessageBus` checks every delivery against it before the handler runs.
 
 ```mermaid
 classDiagram
