@@ -1,8 +1,19 @@
 import type { ConsumeMessage } from 'amqplib';
 
+const NON_RETRYABLE = Symbol.for('@window/messaging.NonRetryableError');
+
 /** Thrown by a handler when retrying cannot help; the message is parked straight away. */
 export class NonRetryableError extends Error {
   override readonly name = 'NonRetryableError';
+  readonly [NON_RETRYABLE] = true;
+
+  /**
+   * Checks a global brand instead of the prototype: when two copies of this package are loaded, a
+   * plain `instanceof` misses errors from the other copy and the message is retried 10 times.
+   */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return typeof value === 'object' && value !== null && NON_RETRYABLE in value;
+  }
 }
 
 /** Header counting how many times a message went through the retry queue. */

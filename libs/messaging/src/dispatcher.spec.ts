@@ -74,6 +74,17 @@ describe('Dispatcher', () => {
     expect(channel.retry).not.toHaveBeenCalled();
   });
 
+  it('parks a non-retryable failure thrown by another copy of the package', async () => {
+    const fromOtherCopy = Object.assign(new Error('unknown endpoint'), {
+      [Symbol.for('@window/messaging.NonRetryableError')]: true,
+    });
+    const { channel, dispatcher } = setup(() => Promise.reject(fromOtherCopy));
+
+    await expect(dispatcher.dispatch(message('{}'))).resolves.toBe('parked');
+    expect(channel.retry).not.toHaveBeenCalled();
+    expect(new Error('db down')).not.toBeInstanceOf(NonRetryableError);
+  });
+
   it('parks a body that is not JSON and a type nobody handles', async () => {
     const { channel, dispatcher } = setup(vi.fn());
 
