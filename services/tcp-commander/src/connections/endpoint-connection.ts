@@ -2,8 +2,16 @@ import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import type { Logger } from '@nestjs/common';
 import type { WindowFrame } from '@window/contracts';
+import { FrameDecoder } from './endpoint-protocol.js';
 
-/** One endpoint device's TCP connection: its identity, its socket and its task queue. */
+export interface ConnectionHandlers {
+  /** One complete line from the endpoint; runs on the connection's queue, after earlier ones. */
+  onLine(connection: EndpointConnection, line: string): Promise<void>;
+  /** The socket closed, for whatever reason. */
+  onClose(connection: EndpointConnection): void;
+}
+
+/** One endpoint device's TCP connection: its identity, its socket, its framing and task queue. */
 export class EndpointConnection {
   /** Distinguishes this connection from the endpoint's earlier and later ones in events. */
   readonly id = randomUUID();
@@ -15,9 +23,27 @@ export class EndpointConnection {
   constructor(
     private readonly socket: Socket,
     private readonly logger: Logger,
+    maxFrameBytes: number,
+    handlers: ConnectionHandlers,
   ) {
     socket.setKeepAlive(true, 30_000);
     socket.setNoDelay(true);
+
+    const decoder = new FrameDecoder(maxFrameBytes);
+    socket.on('data', (chunk) => {
+      let lines: string[];
+      try {
+        lines = decoder.push(chunk);
+      } catch (error) {
+        this.rejectAndClose((error as Error).message);
+        return;
+      }
+      for (const line of lines) {
+        this.serial(() => handlers.onLine(this, line));
+      }
+    });
+    socket.on('error', (error) => logger.warn(`Socket error: ${error.message}`));
+    socket.on('close', () => handlers.onClose(this));
   }
 
   /** True once the socket is gone: its `close` event has run or is about to. */
@@ -42,13 +68,16 @@ export class EndpointConnection {
     );
   }
 
-  /** Answers a protocol violation with an `error` frame, closing the connection if asked. */
-  reject(message: string, close = false): void {
+  /** Answers a frame Window will not take with an `error` frame; the connection stays open. */
+  reject(message: string): void {
     this.logger.warn(`Protocol error from ${this.endpointUuid ?? 'unidentified'}: ${message}`);
     void this.send({ type: 'error', message });
-    if (close) {
-      this.socket.end();
-    }
+  }
+
+  /** Like `reject`, then closes the connection. */
+  rejectAndClose(message: string): void {
+    this.reject(message);
+    this.socket.end();
   }
 
   destroy(): void {

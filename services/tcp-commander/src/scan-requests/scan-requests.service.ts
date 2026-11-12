@@ -24,9 +24,7 @@ export class ScanRequestsService {
     }
     // Publishes `scan.requested` now instead of on the relay's next poll.
     this.relay.nudge();
-    if (this.connections.isConnected(endpointUuid)) {
-      await this.connections.deliverPending(endpointUuid);
-    }
+    this.connections.deliverPending(endpointUuid);
     return result;
   }
 }

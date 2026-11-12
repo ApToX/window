@@ -28,8 +28,8 @@ describe('POST /endpoints/:uuid/scan', () => {
         ScanRequestsService,
         CommandsRepository,
         { provide: DATABASE, useValue: db },
-        // No endpoint is connected: every scan waits for its endpoint.
-        { provide: EndpointConnectionsService, useValue: { isConnected: () => false } },
+        // No endpoint is connected here: every scan waits for its endpoint.
+        { provide: EndpointConnectionsService, useValue: { deliverPending: () => undefined } },
         { provide: OutboxRelay, useValue: { nudge: () => undefined } },
       ],
     }).compile();
@@ -58,7 +58,8 @@ describe('POST /endpoints/:uuid/scan', () => {
     const other = await requestScan(OTHER).expect(202);
     expect(other.body.commandId).not.toBe(first.body.commandId);
 
-    expect(await commands.due([ENDPOINT, OTHER], 0)).toHaveLength(2);
+    expect(await commands.due(ENDPOINT, 0)).toHaveLength(1);
+    expect(await commands.due(OTHER, 0)).toHaveLength(1);
 
     // Each new scan, not a repeated request, is announced once.
     const { rows } = await db.query<{ message_id: string; payload: unknown }>(

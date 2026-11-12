@@ -99,7 +99,7 @@ src/
 ├── commands/                       CommandsRepository: save, requestScan, due, markSent, complete
 ├── connections/
 │   ├── endpoint-connections.service.ts   TCP server, hello, reports, delivery, sweep, presence
-│   ├── endpoint-connection.ts            One socket: id, endpoint, task queue, send, reject
+│   ├── endpoint-connection.ts            One socket: id, endpoint, framing, task queue, send, reject
 │   ├── endpoint-protocol.ts              FrameDecoder (stream → lines), parseEndpointFrame (zod)
 │   └── command-events.consumer.ts        threats.detected / scan.received → commands
 ├── scan-requests/                  POST /endpoints/:uuid/scan

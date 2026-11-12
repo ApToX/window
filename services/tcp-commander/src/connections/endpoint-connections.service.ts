@@ -1,4 +1,4 @@
-import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
+import { createServer, type AddressInfo, type Server } from 'node:net';
 import {
   Inject,
   Injectable,
@@ -17,7 +17,7 @@ import { MessageBus } from '@window/messaging';
 import { CommandsRepository, toFrame } from '../commands/commands.repository.js';
 import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
 import { EndpointConnection } from './endpoint-connection.js';
-import { FrameDecoder, parseEndpointFrame } from './endpoint-protocol.js';
+import { parseEndpointFrame } from './endpoint-protocol.js';
 
 type HelloFrame = Extract<EndpointFrame, { type: 'hello' }>;
 type ReportFrame = Exclude<EndpointFrame, HelloFrame>;
@@ -57,11 +57,17 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
 
   /** Starts accepting endpoints; resolves with the bound port (useful with port 0 in tests). */
   async listen(port = this.config.tcpPort): Promise<number> {
-    const server = createServer((socket) => this.accept(socket));
+    const server = createServer(
+      (socket) =>
+        new EndpointConnection(socket, this.logger, this.config.maxFrameBytes, {
+          onLine: (connection, line) => this.handle(connection, line),
+          onClose: (connection) => this.onClose(connection),
+        }),
+    );
     this.server = server;
     await new Promise<void>((resolve) => server.listen(port, resolve));
 
-    this.sweep = setInterval(() => void this.sweepDueCommands(), this.config.sweepIntervalMs);
+    this.sweep = setInterval(() => this.sweepDueCommands(), this.config.sweepIntervalMs);
     this.presence = setInterval(() => void this.announcePresence(), this.config.presenceIntervalMs);
     return (server.address() as AddressInfo).port;
   }
@@ -70,9 +76,15 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     return this.connections.has(endpointUuid);
   }
 
-  /** Sends the endpoint's due commands now if this instance holds its connection. */
-  async deliverPending(endpointUuid: string): Promise<void> {
-    await this.deliverDue([endpointUuid], this.config.resendAfterMs);
+  /**
+   * Queues a send of the endpoint's due commands if this instance holds its connection; does
+   * nothing otherwise. Returns at once: the send runs after the connection's earlier tasks.
+   */
+  deliverPending(endpointUuid: string): void {
+    const connection = this.connections.get(endpointUuid);
+    if (connection) {
+      connection.serial(() => this.deliverTo(connection, endpointUuid, this.config.resendAfterMs));
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -86,33 +98,16 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     );
   }
 
-  private accept(socket: Socket): void {
-    const connection = new EndpointConnection(socket, this.logger);
-    const decoder = new FrameDecoder(this.config.maxFrameBytes);
-
-    socket.on('data', (chunk) => {
-      let lines: string[];
-      try {
-        lines = decoder.push(chunk);
-      } catch (error) {
-        connection.reject((error as Error).message, true);
-        return;
-      }
-      for (const line of lines) {
-        connection.serial(() => this.handle(connection, line));
-      }
-    });
-    socket.on('error', (error) => this.logger.warn(`Socket error: ${error.message}`));
-    socket.on('close', () => {
-      const uuid = connection.endpointUuid;
-      if (uuid && this.connections.get(uuid) === connection) {
-        this.connections.delete(uuid);
-        this.logger.log(`Endpoint ${uuid} disconnected`);
-      }
-      if (uuid) {
-        void this.announceDisconnect(connection, uuid);
-      }
-    });
+  private onClose(connection: EndpointConnection): void {
+    const uuid = connection.endpointUuid;
+    if (!uuid) {
+      return;
+    }
+    if (this.connections.get(uuid) === connection) {
+      this.connections.delete(uuid);
+      this.logger.log(`Endpoint ${uuid} disconnected`);
+    }
+    void this.announceDisconnect(connection, uuid);
   }
 
   private async handle(connection: EndpointConnection, line: string): Promise<void> {
@@ -129,7 +124,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       return;
     }
     if (!connection.endpointUuid) {
-      connection.reject('Send hello first', true);
+      connection.rejectAndClose('Send hello first');
       return;
     }
     await this.acceptReport(connection, connection.endpointUuid, frame);
@@ -158,7 +153,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       );
     } catch (error) {
       this.logger.error(`Could not register the connection of ${endpointUuid}`, String(error));
-      connection.reject('Not accepted, connect again later', true);
+      connection.rejectAndClose('Not accepted, connect again later');
       return;
     }
 
@@ -248,8 +243,10 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   }
 
   /** Resends due commands to every endpoint this instance holds. */
-  private async sweepDueCommands(): Promise<void> {
-    await this.deliverDue([...this.connections.keys()], this.config.resendAfterMs);
+  private sweepDueCommands(): void {
+    for (const endpointUuid of this.connections.keys()) {
+      this.deliverPending(endpointUuid);
+    }
   }
 
   /** Extends the lease of every connection this instance holds. */
@@ -276,22 +273,12 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     return new Date(time.getTime() + this.config.presenceLeaseMs).toISOString();
   }
 
-  /** Queues a delivery on each held connection; it runs after the connection's earlier tasks. */
-  private async deliverDue(endpointUuids: string[], resendAfterMs: number): Promise<void> {
-    for (const uuid of endpointUuids) {
-      const connection = this.connections.get(uuid);
-      if (connection) {
-        connection.serial(() => this.deliverTo(connection, uuid, resendAfterMs));
-      }
-    }
-  }
-
   private async deliverTo(
     connection: EndpointConnection,
     endpointUuid: string,
     resendAfterMs: number,
   ): Promise<void> {
-    const due = await this.commands.due([endpointUuid], resendAfterMs);
+    const due = await this.commands.due(endpointUuid, resendAfterMs);
     for (const command of due) {
       if (!(await connection.send(toFrame(command)))) {
         return;

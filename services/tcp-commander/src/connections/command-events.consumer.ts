@@ -29,7 +29,7 @@ export class CommandEventsConsumer implements OnModuleInit {
         scanId: event.scanId,
         hashes: event.hashes,
       });
-      await this.deliver(event.endpointUuid);
+      this.connections.deliverPending(event.endpointUuid);
     });
 
     this.bus.on(ROUTING_KEY.ScanReceived, async (event) => {
@@ -37,11 +37,5 @@ export class CommandEventsConsumer implements OnModuleInit {
         await this.commands.complete(event.commandId, event.endpointUuid);
       }
     });
-  }
-
-  private async deliver(endpointUuid: string): Promise<void> {
-    if (this.connections.isConnected(endpointUuid)) {
-      await this.connections.deliverPending(endpointUuid);
-    }
   }
 }

@@ -10,16 +10,13 @@ const delivery = { routingKey: '', attempt: 0 };
 describe('CommandEventsConsumer', () => {
   let handlers: Map<string, MessageHandler>;
   let commands: { save: ReturnType<typeof vi.fn>; complete: ReturnType<typeof vi.fn> };
-  let connections: {
-    isConnected: ReturnType<typeof vi.fn>;
-    deliverPending: ReturnType<typeof vi.fn>;
-  };
+  let connections: { deliverPending: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     handlers = new Map();
     const bus = { on: (key: string, handler: MessageHandler) => handlers.set(key, handler) };
     commands = { save: vi.fn(), complete: vi.fn() };
-    connections = { isConnected: vi.fn().mockReturnValue(false), deliverPending: vi.fn() };
+    connections = { deliverPending: vi.fn() };
     new CommandEventsConsumer(
       bus as unknown as MessageBus,
       commands as unknown as CommandsRepository,
@@ -36,9 +33,7 @@ describe('CommandEventsConsumer', () => {
     receivedAt: '2026-11-02T10:00:00Z',
   };
 
-  it('stores a terminate command and sends it when the endpoint is connected here', async () => {
-    connections.isConnected.mockReturnValue(true);
-
+  it('stores a terminate command and hands it to the connections to send', async () => {
     await handlers.get(ROUTING_KEY.ThreatsDetected)!(
       { commandId: 'c1', scanId: 's1', endpointUuid: ENDPOINT, hashes: ['h'] },
       delivery,

@@ -91,21 +91,18 @@ export class CommandsRepository {
   }
 
   /**
-   * Open commands of the given endpoints that are due: never sent, or sent longer ago than
+   * The endpoint's open commands that are due: never sent, or sent longer ago than
    * `resendAfterMs` (all sent ones when 0, e.g. on reconnect).
    */
-  async due(endpointUuids: string[], resendAfterMs: number): Promise<Command[]> {
-    if (endpointUuids.length === 0) {
-      return [];
-    }
+  async due(endpointUuid: string, resendAfterMs: number): Promise<Command[]> {
     const { rows } = await this.db.query<CommandRow>(
       `SELECT id::text AS id, endpoint_uuid::text AS endpoint_uuid, type, payload
          FROM commander.commands
-        WHERE endpoint_uuid = ANY($1::uuid[])
+        WHERE endpoint_uuid = $1
           AND completed_at IS NULL
           AND (sent_at IS NULL OR sent_at <= now() - ($2::bigint * interval '1 millisecond'))
         ORDER BY created_at`,
-      [endpointUuids, resendAfterMs],
+      [endpointUuid, resendAfterMs],
     );
 
     return rows.map((row) =>
