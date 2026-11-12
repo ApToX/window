@@ -171,7 +171,7 @@ api-gateway, none on the internal services):
 Every service has the same NestJS shape: `main.ts` bootstraps only; `config/` (typed `registerAs`
 configs injected via `<name>Config.KEY`), `database/` (an async provider that runs migrations before
 anything injects the database), `messaging/` and `health/` are infrastructure modules; each feature
-is a folder with its module, controller, service, DTOs and `*.spec.ts` unit tests. Integration
+is a folder with its module, controller, service, zod request schemas and `*.spec.ts` unit tests. Integration
 tests sit in `test/*.int-spec.ts`. Each service and lib has its own README with its configuration,
 API, design, data and tests.
 

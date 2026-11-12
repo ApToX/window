@@ -76,7 +76,7 @@ src/
 ├── messaging/                  MessageBus + OutboxRelay; parkOnPermanentDbError
 ├── scans/                      write side: ScansService + ScanEventsConsumer
 ├── connections/                TCP presence: ConnectionsService + ConnectionEventsConsumer
-├── endpoints/                  read side: EndpointsService, controller, query DTO
+├── endpoints/                  read side: EndpointsService, controller, zod query schemas
 └── health/
 test/                           integration tests on PGlite + shared fixtures
 ```
@@ -166,5 +166,5 @@ npm test -w services/state-manager
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.spec.ts` | Consumers (routing, parking on permanent errors, relay nudges), query DTO validation |
+| Unit | `src/**/*.spec.ts` | Consumers (routing, parking on permanent errors, relay nudges), query schema validation |
 | Integration | `test/*.int-spec.ts` | Real SQL on in-process Postgres (PGlite): idempotent scans and verdicts, out-of-order reports, connection leases and stale events, state derivation and thresholds, sorting and pagination, the HTTP API |

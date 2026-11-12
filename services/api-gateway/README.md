@@ -56,22 +56,25 @@ All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`
 | `GET` | `/health/live` | this service | Liveness (terminus); checks no dependency |
 | `GET` | `/health/ready` | this service | Readiness (terminus): `503` while RabbitMQ is unreachable; upstreams are not checked. The Compose health check uses it |
 
-Scan report validation (`scan-results/dto/scan-result.dto.ts`): `scanId`, `endpointUuid` and
-`commandId` are UUIDs; `hashes` holds at most 10,000 hex strings of 32–128 characters (MD5 to
-SHA-512, any case); an empty list is a valid clean scan; `nextExpectedAt` is an ISO-8601 date with a `Z` or `±hh:mm` offset.
+Scan report validation (zod schema in `scan-results/scan-result.schema.ts`): `scanId`,
+`endpointUuid` and `commandId` are UUIDs; `hashes` holds at most 10,000 hex strings of 32–128
+characters (MD5 to SHA-512, any case); an empty list is a valid clean scan; `nextExpectedAt` is an
+ISO-8601 date with a `Z` or `±hh:mm` offset; unknown fields are rejected. A `400` lists every
+problem as `field message` lines in `message`.
 
 ## Architecture
 
 ```text
 src/
 ├── main.ts                 bootstrap: config, configureApp, listen
-├── app.setup.ts            body limit (2 MB), helmet, CORS, /api prefix, ValidationPipe
+├── app.setup.ts            body limit (2 MB), helmet, CORS, /api prefix
 ├── config/                 gatewayConfig (registerAs)
-├── scan-results/           POST /scan-results: DTO + controller that publishes scan.received
+├── scan-results/           POST /scan-results: zod schema + controller that publishes scan.received
 ├── endpoints/              GET list and threats, POST scan (forwarded)
 ├── malicious-hashes/       list, add, delete (forwarded)
 ├── upstream/               UpstreamClient: fetch to internal services
 ├── messaging/              publish-only MessageBus + EventPublisher (confirm, else 503)
+├── validation/             ZodValidationPipe: parses a body or query, else 400
 └── health/                 liveness and readiness
 ```
 
@@ -138,5 +141,5 @@ npm test -w services/api-gateway
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | DTO validation, controller payload mapping, `EventPublisher` 503 on failure, `UpstreamClient` error mapping |
+| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | Request schema validation, controller payload mapping, `EventPublisher` 503 on failure, `UpstreamClient` error mapping |
 | Integration (`npm run test:int`) | `test/*.int-spec.ts` | The real Nest HTTP app with `configureApp`: routing, validation, body limit, forwarding, readiness |

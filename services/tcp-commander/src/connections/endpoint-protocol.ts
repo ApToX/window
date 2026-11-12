@@ -2,9 +2,10 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
-  HASH_PATTERN,
-  ISO_DATE_TIME_WITH_OFFSET,
-  normalizeHashes,
+  hashSchema,
+  isoDateTimeSchema,
+  scanResultSchema,
+  uuidSchema,
 } from '@window/contracts';
 import { z } from 'zod';
 
@@ -37,40 +38,31 @@ export class FrameDecoder {
   }
 }
 
-const uuid = z.uuid({ error: 'must be a UUID' }).toLowerCase();
-const hash = z.string().regex(HASH_PATTERN, { error: 'must be a 32-128 character hex hash' });
-const isoDate = z
-  .string()
-  .regex(ISO_DATE_TIME_WITH_OFFSET, { error: 'must be an ISO-8601 date with a timezone offset' })
-  .refine((value) => !Number.isNaN(Date.parse(value)), { error: 'must be a valid date' })
-  .transform((value) => new Date(value).toISOString());
-
+// Unlike the REST body, a frame's unknown fields are ignored (z.object, not z.strictObject).
 const endpointFrameSchema: z.ZodType<EndpointFrame> = z.discriminatedUnion(
   'type',
   [
     z.object({
       type: z.literal('hello'),
-      endpointUuid: uuid,
-      nextExpectedAt: isoDate.optional(),
+      endpointUuid: uuidSchema,
+      nextExpectedAt: isoDateTimeSchema.optional(),
     }),
     z.object({
       type: z.literal('scan_result'),
-      commandId: uuid.optional(),
-      scanId: uuid,
-      hashes: z.array(hash).transform(normalizeHashes),
-      nextExpectedAt: isoDate,
+      // The same rules as a REST report; the endpoint is the one that said hello.
+      ...scanResultSchema.omit({ endpointUuid: true }).shape,
     }),
     z.object({
       type: z.literal('terminate_result'),
-      commandId: uuid,
-      scanId: uuid,
+      commandId: uuidSchema,
+      scanId: uuidSchema,
       results: z.array(
         z.object({
-          hash: hash.toLowerCase(),
+          hash: hashSchema,
           status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
         }),
       ),
-      nextExpectedAt: isoDate.optional(),
+      nextExpectedAt: isoDateTimeSchema.optional(),
     }),
   ],
   { error: 'Unknown frame type' },

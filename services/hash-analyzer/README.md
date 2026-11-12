@@ -72,7 +72,7 @@ src/
 ├── config/                     hashAnalyzerConfig
 ├── database/                   DatabaseModule (migrate, then expose), migrations + seed
 ├── messaging/                  MessageBus on window.hash-analyzer
-├── malicious-hashes/           MaliciousHashesService (store, cache, reload), controller, DTOs
+├── malicious-hashes/           MaliciousHashesService (store, cache, reload), controller, zod request schemas
 ├── analysis/                   ScanAnalysisConsumer: scan.persisted → scan.analyzed
 └── health/
 ```
@@ -142,6 +142,6 @@ npm test -w services/hash-analyzer
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.spec.ts` | Single-flight reload ordering, the analysis consumer, DTO validation |
+| Unit | `src/**/*.spec.ts` | Single-flight reload ordering, the analysis consumer, request schema validation |
 | Integration | `test/*.int-spec.ts` | PGlite: seeded matches regardless of case, add/remove take effect, picking up another instance's change, paging, reload on broadcast, surviving a failed broadcast |
 | Stress | `tools/stress/hash-list.mjs` | 1M-hash list, change bursts, scans during reloads, cross-instance correctness. Not part of `npm test` |

@@ -1,7 +1,4 @@
-import 'reflect-metadata';
-import { plainToInstance } from 'class-transformer';
-import { validateSync } from 'class-validator';
-import { ScanResultDto } from './scan-result.dto.js';
+import { scanResultSchema } from '@window/contracts';
 
 const valid = {
   scanId: '11111111-1111-4111-8111-111111111111',
@@ -11,10 +8,13 @@ const valid = {
 };
 
 function invalidFields(body: object): string[] {
-  return validateSync(plainToInstance(ScanResultDto, body)).map((error) => error.property);
+  const result = scanResultSchema.safeParse(body);
+  // An unknown field is reported on the object itself, so with an empty path.
+  const fields = result.success ? [] : result.error.issues.map((issue) => issue.path[0] ?? '');
+  return [...new Set(fields)].map(String);
 }
 
-describe('ScanResultDto', () => {
+describe('POST /scan-results body (scanResultSchema)', () => {
   it('accepts a report, with or without the scan command it answers', () => {
     expect(invalidFields(valid)).toEqual([]);
     expect(invalidFields({ ...valid, commandId: '22222222-2222-4222-8222-222222222222' })).toEqual(
@@ -32,8 +32,10 @@ describe('ScanResultDto', () => {
     [{ endpointUuid: 'endpoint-1' }, 'endpointUuid'],
     [{ hashes: ['not-hex'] }, 'hashes'],
     [{ hashes: ['ab'] }, 'hashes'],
+    [{ hashes: Array.from({ length: 10_001 }, () => 'a'.repeat(32)) }, 'hashes'],
     [{ nextExpectedAt: 'tomorrow' }, 'nextExpectedAt'],
     [{ nextExpectedAt: '2026-11-02T10:05:00' }, 'nextExpectedAt'],
+    [{ extra: true }, ''],
   ])('rejects %o', (change, field) => {
     expect(invalidFields({ ...valid, ...change })).toEqual([field]);
   });

@@ -128,6 +128,19 @@ describe('parseEndpointFrame', () => {
     },
   );
 
+  it('refuses a scan result with more hashes than a REST report may carry', () => {
+    const line = JSON.stringify({
+      type: 'scan_result',
+      scanId: UUID,
+      hashes: Array.from({ length: 10_001 }, (_, i) => i.toString(16).padStart(32, '0')),
+      nextExpectedAt: '2026-11-02T10:05:00Z',
+    });
+
+    expect(() => parseEndpointFrame(line)).toThrow(
+      new ProtocolError('hashes must hold at most 10000 hashes'),
+    );
+  });
+
   it('names only the first problem, however many there are', () => {
     const line = JSON.stringify({
       type: 'scan_result',

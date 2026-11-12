@@ -1,4 +1,3 @@
-import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import type { GatewayConfig } from './config/gateway.config.js';
@@ -15,7 +14,4 @@ export function configureApp(app: NestExpressApplication, config: GatewayConfig)
   app.use(helmet());
   app.enableCors({ origin: config.webOrigin });
   app.setGlobalPrefix('api');
-  app.useGlobalPipes(
-    new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
-  );
 }

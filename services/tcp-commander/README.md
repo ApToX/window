@@ -142,7 +142,9 @@ broker has confirmed the event. If the confirm does not come, the endpoint gets
 character split between two chunks) and splits chunks that hold several frames. A partial line
 longer than `MAX_FRAME_BYTES` closes the connection. A zod schema per frame type validates and
 normalizes UUIDs (RFC 9562, as on REST), hashes (32–128 hex) and dates (lowercase, ISO-8601 with a
-required timezone offset) before anything is published. A rejected frame gets one short `error`
+required timezone offset) before anything is published. The field schemas come from
+`@window/contracts`, and `scan_result` reuses the REST report's fields, so both channels apply the
+same rules, including the 10,000-hash limit per report. A rejected frame gets one short `error`
 message naming the first problem only (`hashes.0 must be a 32-128 character hex hash`). Any frame
 other than `hello` sent before `hello` closes the connection.
 Sockets use TCP keep-alive (30 s) and `noDelay`.

@@ -109,7 +109,9 @@ npm run simulate
 
 ## Configuration
 
-Every setting is an environment variable with a default that suits local development.
+Every setting is an environment variable with a default that suits local development. Each
+service checks its settings with a zod schema at startup and refuses to start on an invalid value
+(a port or duration that is not a positive whole number, an empty URL), naming the variable.
 
 | Service       | Variable                    | Default | Meaning                                                    |
 | ------------- | --------------------------- | ------- | ---------------------------------------------------------- |
@@ -150,7 +152,7 @@ Endpoints also keep a TCP connection (newline-delimited JSON): they send `hello`
 
 | Level           | Where                                                               | Covers                                                                                                                          | Command             |
 | --------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| **Unit**        | `src/**/*.spec.ts` in each workspace; `apps/web/src/**/*.test.tsx`  | One class or component with fakes: consumers, DTO validation, protocol parsing, scan requests, UI components with a mocked API | `npm run test:unit` |
+| **Unit**        | `src/**/*.spec.ts` in each workspace; `apps/web/src/**/*.test.tsx`  | One class or component with fakes: consumers, zod request validation, protocol parsing, scan requests, UI components with a mocked API | `npm run test:unit` |
 | **Integration** | `test/**/*.int-spec.ts` in each service and lib                     | Real SQL against in-process Postgres ([PGlite](https://pglite.dev)), migrations, Nest HTTP apps, real TCP sockets              | `npm run test:int`  |
 | **End-to-end**  | `e2e/tests/*.spec.ts` ([Playwright](https://playwright.dev))        | The UI in Chromium against the whole stack: detection and elimination, endpoint state, on-demand scans, the hash list          | `npm run test:e2e`  |
 

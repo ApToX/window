@@ -5,8 +5,9 @@ event payloads, exchange, queue and routing-key names, the map of which queue re
 and the TCP frames. Producers and consumers are type-checked against the same definitions, so a
 mismatched event is a compile error (decision D12).
 
-Types and constants only, with no runtime dependencies. Used by every service, `@window/messaging`,
-`apps/web` and `e2e`.
+Types, constants and the zod schemas shared by REST and TCP; zod is the only runtime dependency, and
+`sideEffects: false` keeps it out of bundles that import only types and constants. Used by every
+service, `@window/messaging`, `apps/web` and `e2e`.
 
 ## Build
 
@@ -25,6 +26,7 @@ It is built automatically on `npm install` (root `postinstall`). Rebuild it with
 | `src/scan.ts` | `ScanResult` (REST body), `EliminationResult`, and one payload per event: `ScanReceivedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent` |
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `EndpointFrame` (endpoint → Window), `WindowFrame` (Window → endpoint) |
+| `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema`, `isoDateTimeSchema`; `MAX_SCAN_HASHES` (10,000) |
 
 ## Messaging topology defined here
 

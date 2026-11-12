@@ -1,20 +1,39 @@
 import { type ConfigType, registerAs } from '@nestjs/config';
+import { z } from 'zod';
 
-/** Runtime settings, read once from the environment. */
-export const gatewayConfig = registerAs('gateway', () => ({
-  port: Number(process.env.PORT ?? 3000),
-  rabbitmqUrl: process.env.RABBITMQ_URL ?? 'amqp://localhost:5672',
-  /** Internal base URL of state-manager's read API. */
-  stateManagerUrl: process.env.STATE_MANAGER_URL ?? 'http://localhost:3001',
-  /** Internal base URL of hash-analyzer's list API. */
-  hashAnalyzerUrl: process.env.HASH_ANALYZER_URL ?? 'http://localhost:3002',
-  /** Internal base URL of tcp-commander, which queues scan commands. */
-  tcpCommanderUrl: process.env.TCP_COMMANDER_URL ?? 'http://localhost:3003',
-  webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:5173',
-  /** How long a request waits for the broker to confirm before answering 503. */
-  publishTimeoutMs: Number(process.env.PUBLISH_TIMEOUT_MS ?? 5_000),
-  /** How long a UI read waits for the upstream service before answering 502. */
-  upstreamTimeoutMs: Number(process.env.UPSTREAM_TIMEOUT_MS ?? 10_000),
-}));
+const port = z.coerce.number().int().min(1).max(65_535);
+const ms = z.coerce.number().int().positive();
+const text = z.string().min(1);
+
+const envSchema = z.object({
+  PORT: port.default(3000),
+  RABBITMQ_URL: text.default('amqp://localhost:5672'),
+  STATE_MANAGER_URL: text.default('http://localhost:3001'),
+  HASH_ANALYZER_URL: text.default('http://localhost:3002'),
+  TCP_COMMANDER_URL: text.default('http://localhost:3003'),
+  WEB_ORIGIN: text.default('http://localhost:5173'),
+  PUBLISH_TIMEOUT_MS: ms.default(5_000),
+  UPSTREAM_TIMEOUT_MS: ms.default(10_000),
+});
+
+/** Runtime settings, read once from the environment; an invalid value stops the service at boot. */
+export const gatewayConfig = registerAs('gateway', () => {
+  const env = envSchema.parse(process.env);
+  return {
+    port: env.PORT,
+    rabbitmqUrl: env.RABBITMQ_URL,
+    /** Internal base URL of state-manager's read API. */
+    stateManagerUrl: env.STATE_MANAGER_URL,
+    /** Internal base URL of hash-analyzer's list API. */
+    hashAnalyzerUrl: env.HASH_ANALYZER_URL,
+    /** Internal base URL of tcp-commander, which queues scan commands. */
+    tcpCommanderUrl: env.TCP_COMMANDER_URL,
+    webOrigin: env.WEB_ORIGIN,
+    /** How long a request waits for the broker to confirm before answering 503. */
+    publishTimeoutMs: env.PUBLISH_TIMEOUT_MS,
+    /** How long a UI read waits for the upstream service before answering 502. */
+    upstreamTimeoutMs: env.UPSTREAM_TIMEOUT_MS,
+  };
+});
 
 export type GatewayConfig = ConfigType<typeof gatewayConfig>;
