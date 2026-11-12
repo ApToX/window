@@ -2,11 +2,11 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
-  type FinalEliminationStatus,
   HASH_PATTERN,
   ISO_DATE_TIME_WITH_OFFSET,
   normalizeHashes,
 } from '@window/contracts';
+import { z } from 'zod';
 
 /** Raised for a frame that breaks the protocol; the connection gets an `error` frame. */
 export class ProtocolError extends Error {
@@ -37,91 +37,62 @@ export class FrameDecoder {
   }
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid = z.uuid({ error: 'must be a UUID' }).toLowerCase();
+const hash = z.string().regex(HASH_PATTERN, { error: 'must be a 32-128 character hex hash' });
+const isoDate = z
+  .string()
+  .regex(ISO_DATE_TIME_WITH_OFFSET, { error: 'must be an ISO-8601 date with a timezone offset' })
+  .refine((value) => !Number.isNaN(Date.parse(value)), { error: 'must be a valid date' })
+  .transform((value) => new Date(value).toISOString());
 
-function uuid(value: unknown, field: string): string {
-  if (typeof value !== 'string' || !UUID.test(value)) {
-    throw new ProtocolError(`${field} must be a UUID`);
-  }
-  return value.toLowerCase();
-}
+const endpointFrameSchema: z.ZodType<EndpointFrame> = z.discriminatedUnion(
+  'type',
+  [
+    z.object({
+      type: z.literal('hello'),
+      endpointUuid: uuid,
+      nextExpectedAt: isoDate.optional(),
+    }),
+    z.object({
+      type: z.literal('scan_result'),
+      commandId: uuid.optional(),
+      scanId: uuid,
+      hashes: z.array(hash).transform(normalizeHashes),
+      nextExpectedAt: isoDate,
+    }),
+    z.object({
+      type: z.literal('terminate_result'),
+      commandId: uuid,
+      scanId: uuid,
+      results: z.array(
+        z.object({
+          hash: hash.toLowerCase(),
+          status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
+        }),
+      ),
+      nextExpectedAt: isoDate.optional(),
+    }),
+  ],
+  { error: 'Unknown frame type' },
+);
 
-function hashes(value: unknown, field: string): string[] {
-  if (
-    !Array.isArray(value) ||
-    !value.every((hash) => typeof hash === 'string' && HASH_PATTERN.test(hash))
-  ) {
-    throw new ProtocolError(`${field} must be an array of hex hashes`);
-  }
-  return normalizeHashes(value as string[]);
-}
-
-function isoDate(value: unknown, field: string): string {
-  const time =
-    typeof value === 'string' && ISO_DATE_TIME_WITH_OFFSET.test(value) ? Date.parse(value) : NaN;
-  if (Number.isNaN(time)) {
-    throw new ProtocolError(`${field} must be an ISO-8601 date with a timezone offset`);
-  }
-  return new Date(time).toISOString();
-}
-
-function optionalIsoDate(value: unknown, field: string): string | undefined {
-  return value === undefined ? undefined : isoDate(value, field);
-}
-
-/** Parses and validates one line sent by an endpoint device. */
+/**
+ * Parses and validates one line sent by an endpoint device.
+ * Throws a `ProtocolError` naming the first problem only, so the `error` frame stays short.
+ */
 export function parseEndpointFrame(line: string): EndpointFrame {
-  let raw: Record<string, unknown>;
+  let raw: unknown;
   try {
-    raw = JSON.parse(line) as Record<string, unknown>;
+    raw = JSON.parse(line);
   } catch {
     throw new ProtocolError('Frame is not valid JSON');
   }
-  if (typeof raw !== 'object' || raw === null) {
-    throw new ProtocolError('Frame must be a JSON object');
+
+  const result = endpointFrameSchema.safeParse(raw);
+  if (!result.success) {
+    const [issue] = result.error.issues;
+    const field = issue.path.join('.');
+    throw new ProtocolError(field ? `${field} ${issue.message}` : issue.message);
   }
-
-  switch (raw.type) {
-    case 'hello':
-      return {
-        type: 'hello',
-        endpointUuid: uuid(raw.endpointUuid, 'endpointUuid'),
-        nextExpectedAt: optionalIsoDate(raw.nextExpectedAt, 'nextExpectedAt'),
-      };
-
-    case 'scan_result':
-      return {
-        type: 'scan_result',
-        commandId: raw.commandId === undefined ? undefined : uuid(raw.commandId, 'commandId'),
-        scanId: uuid(raw.scanId, 'scanId'),
-        hashes: hashes(raw.hashes, 'hashes'),
-        nextExpectedAt: isoDate(raw.nextExpectedAt, 'nextExpectedAt'),
-      };
-
-    case 'terminate_result': {
-      const results = Array.isArray(raw.results) ? raw.results : [];
-      const valid = results.every(
-        (result: { hash?: unknown; status?: unknown }) =>
-          typeof result?.hash === 'string' &&
-          HASH_PATTERN.test(result.hash) &&
-          FINAL_ELIMINATION_STATUSES.includes(result.status as FinalEliminationStatus),
-      );
-      if (!Array.isArray(raw.results) || !valid) {
-        throw new ProtocolError('results must be [{ hash, status: eliminated | failed }]');
-      }
-      return {
-        type: 'terminate_result',
-        commandId: uuid(raw.commandId, 'commandId'),
-        scanId: uuid(raw.scanId, 'scanId'),
-        results: results.map((result: { hash: string; status: FinalEliminationStatus }) => ({
-          hash: result.hash.toLowerCase(),
-          status: result.status,
-        })),
-        nextExpectedAt: optionalIsoDate(raw.nextExpectedAt, 'nextExpectedAt'),
-      };
-    }
-
-    default:
-      throw new ProtocolError(`Unknown frame type ${String(raw.type)}`);
-  }
+  return result.data;
 }

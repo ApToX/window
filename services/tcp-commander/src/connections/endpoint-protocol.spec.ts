@@ -79,8 +79,21 @@ describe('parseEndpointFrame', () => {
       'nextExpectedAt',
     ],
     [
-      JSON.stringify({ type: 'scan_result', scanId: UUID, hashes: ['zz'], nextExpectedAt: 'x' }),
-      'hashes must be',
+      JSON.stringify({
+        type: 'scan_result',
+        scanId: UUID,
+        hashes: ['zz'],
+        nextExpectedAt: '2026-11-02T10:05:00Z',
+      }),
+      'hashes.0 must be a 32-128 character hex hash',
+    ],
+    [
+      JSON.stringify({ type: 'scan_result', hashes: [], nextExpectedAt: '2026-11-02T10:05:00Z' }),
+      'scanId',
+    ],
+    [
+      JSON.stringify({ type: 'hello', endpointUuid: '12345678-1234-1234-1234-123456789012' }),
+      'endpointUuid must be a UUID',
     ],
     [
       JSON.stringify({ type: 'hello', endpointUuid: UUID, nextExpectedAt: 'soon' }),
@@ -97,10 +110,25 @@ describe('parseEndpointFrame', () => {
         scanId: UUID,
         results: [{ hash: HASH, status: 'pending' }],
       }),
-      'results must be',
+      'results.0.status must be eliminated or failed',
     ],
     [JSON.stringify({ type: 'reboot' }), 'Unknown frame type'],
+    ['42', 'Unknown frame type'],
   ])('rejects %s', (line, message) => {
+    expect(() => parseEndpointFrame(line)).toThrow(ProtocolError);
     expect(() => parseEndpointFrame(line)).toThrow(message);
+  });
+
+  it('names only the first problem, however many there are', () => {
+    const line = JSON.stringify({
+      type: 'scan_result',
+      scanId: UUID,
+      hashes: Array<string>(10_000).fill('zz'),
+      nextExpectedAt: '2026-11-02T10:05:00Z',
+    });
+
+    expect(() => parseEndpointFrame(line)).toThrow(
+      new ProtocolError('hashes.0 must be a 32-128 character hex hash'),
+    );
   });
 });
