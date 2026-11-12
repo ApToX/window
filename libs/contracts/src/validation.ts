@@ -14,11 +14,22 @@ export const hashSchema = z
   .regex(HASH_PATTERN, { error: 'must be a 32-128 character hex hash' })
   .toLowerCase();
 
+/** `Date.parse` rolls an impossible day over (`2026-02-30` is 2 March), so the day is checked too. */
+function isRealDate(value: string): boolean {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  const date = new Date(Date.UTC(year!, month! - 1, day));
+  return (
+    !Number.isNaN(Date.parse(value)) &&
+    date.getUTCMonth() === month! - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 /** An ISO-8601 date with a `Z` or `±hh:mm` offset, normalised to UTC (`toISOString`). */
 export const isoDateTimeSchema = z
   .string()
   .regex(ISO_DATE_TIME_WITH_OFFSET, { error: 'must be an ISO-8601 date with a timezone offset' })
-  .refine((value) => !Number.isNaN(Date.parse(value)), { error: 'must be a valid date' })
+  .refine(isRealDate, { error: 'must be a valid date' })
   .transform((value) => new Date(value).toISOString());
 
 /**

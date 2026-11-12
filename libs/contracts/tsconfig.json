@@ -5,8 +5,8 @@
     "moduleResolution": "nodenext",
     "lib": ["ES2023"],
     "outDir": "dist",
-    "rootDir": "src",
+    "types": ["node", "vitest/globals"],
     "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "vitest.config.ts"]
 }

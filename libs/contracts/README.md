@@ -18,6 +18,13 @@ npm run build -w @window/contracts
 It is built automatically on `npm install` (root `postinstall`). Rebuild it with
 `npm run build:libs` after editing, because consumers import the compiled `dist/`.
 
+```bash
+npm test -w @window/contracts
+```
+
+Unit tests cover the shared schemas (dates, hashes, UUIDs), `toScanReceivedEvent`, and the
+topology: every non-broadcast routing key is bound to a queue, and every key has a payload schema.
+
 ## Contents
 
 | File | Exports |

@@ -88,3 +88,22 @@ describe('event payload validation', () => {
     );
   });
 });
+
+describe('FakeMessageBus.publish', () => {
+  it('records a valid event', async () => {
+    const bus = new FakeMessageBus();
+
+    await bus.publish(ROUTING_KEY.ScanAnalyzed, analyzed, { messageId: 'm' });
+
+    expect(bus.payloads(ROUTING_KEY.ScanAnalyzed)).toEqual([analyzed]);
+  });
+
+  it('fails the test when a producer publishes an event its consumer would park', async () => {
+    const bus = new FakeMessageBus();
+
+    await expect(
+      bus.publish(ROUTING_KEY.ScanAnalyzed, { ...analyzed, scanId: 's-1' }),
+    ).rejects.toThrow('Published an invalid scan.analyzed payload');
+    expect(bus.published).toEqual([]);
+  });
+});

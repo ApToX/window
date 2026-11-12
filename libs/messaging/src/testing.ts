@@ -1,4 +1,4 @@
-import type { EventMap, Queue, RoutingKey } from '@window/contracts';
+import { EVENT_SCHEMAS, type EventMap, type Queue, type RoutingKey } from '@window/contracts';
 import type { MessageHandler } from './dispatcher.js';
 import {
   assertBroadcast,
@@ -38,11 +38,16 @@ export class FakeMessageBus {
     this.broadcastHandlers.set(routingKey, validated(routingKey, handler));
   }
 
+  /** Records the message. Stricter than the real bus: an invalid payload throws, as its consumer would park it. */
   async publish<K extends RoutingKey>(
     routingKey: K,
     payload: EventMap[K],
     options?: PublishOptions,
   ): Promise<void> {
+    const result = EVENT_SCHEMAS[routingKey].safeParse(payload);
+    if (!result.success) {
+      throw new Error(`Published an invalid ${routingKey} payload: ${result.error.message}`);
+    }
     this.published.push({ routingKey, payload, options });
   }
 
