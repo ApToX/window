@@ -91,7 +91,8 @@ export function parseEndpointFrame(line: string): EndpointFrame {
   const result = endpointFrameSchema.safeParse(raw);
   if (!result.success) {
     const [issue] = result.error.issues;
-    const field = issue.path.join('.');
+    // An unknown or missing `type` is reported at path `type`; its message already says so.
+    const field = issue.code === 'invalid_union' ? '' : issue.path.join('.');
     throw new ProtocolError(field ? `${field} ${issue.message}` : issue.message);
   }
   return result.data;

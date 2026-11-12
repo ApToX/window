@@ -119,6 +119,15 @@ describe('parseEndpointFrame', () => {
     expect(() => parseEndpointFrame(line)).toThrow(message);
   });
 
+  it.each([[{ type: 'reboot' }], [{}], [42]])(
+    'answers %j with exactly "Unknown frame type"',
+    (frame) => {
+      expect(() => parseEndpointFrame(JSON.stringify(frame))).toThrow(
+        new ProtocolError('Unknown frame type'),
+      );
+    },
+  );
+
   it('names only the first problem, however many there are', () => {
     const line = JSON.stringify({
       type: 'scan_result',
