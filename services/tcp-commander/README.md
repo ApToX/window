@@ -98,8 +98,9 @@ src/
 ├── messaging/                      MessageBus on window.tcp-commander
 ├── commands/                       CommandsRepository: save, requestScan, due, markSent, complete
 ├── connections/
-│   ├── endpoint-connections.service.ts   TCP server, hello, frames, delivery, sweep, presence
-│   ├── endpoint-protocol.ts              FrameDecoder (stream → lines), parseEndpointFrame
+│   ├── endpoint-connections.service.ts   TCP server, hello, reports, delivery, sweep, presence
+│   ├── endpoint-connection.ts            One socket: id, endpoint, task queue, send, reject
+│   ├── endpoint-protocol.ts              FrameDecoder (stream → lines), parseEndpointFrame (zod)
 │   └── command-events.consumer.ts        threats.detected / scan.received → commands
 ├── scan-requests/                  POST /endpoints/:uuid/scan
 └── health/
@@ -127,17 +128,23 @@ shown as connected once the lease runs out. Every event carries the `connectionI
 events of an older connection change nothing.
 
 **Per-connection ordering.** Frames and deliveries of one connection run one after another, on a
-promise chain, so replies and commands never interleave. A second `hello` for the same endpoint
-replaces the older socket, which is destroyed.
+promise chain in `EndpointConnection`, so replies and commands never interleave. A frame already
+received is handled even if the endpoint hangs up meanwhile; only the reply is skipped, and the
+endpoint resends anything it saw no `ack` for. A second `hello` for the same endpoint replaces the
+older socket, which is destroyed. An endpoint that hangs up while its `hello` is being registered
+is announced as disconnected and never registered.
 
 **Ack after confirm.** A `terminate_result` or `scan_result` is answered `ack` only after the
 broker has confirmed the event. If the confirm does not come, the endpoint gets
 `error {ref, "send it again later"}` and resends.
 
-**Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks and splits chunks
-that hold several frames. A partial line longer than `MAX_FRAME_BYTES` closes the connection.
-UUIDs, hashes (32–128 hex) and dates are validated and normalized (lowercase, ISO-8601 with a required timezone offset) before
-anything is published. Any frame other than `hello` sent before `hello` closes the connection.
+**Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks (including a UTF-8
+character split between two chunks) and splits chunks that hold several frames. A partial line
+longer than `MAX_FRAME_BYTES` closes the connection. A zod schema per frame type validates and
+normalizes UUIDs (RFC 9562, as on REST), hashes (32–128 hex) and dates (lowercase, ISO-8601 with a
+required timezone offset) before anything is published. A rejected frame gets one short `error`
+message naming the first problem only (`hashes.0 must be a 32-128 character hex hash`). Any frame
+other than `hello` sent before `hello` closes the connection.
 Sockets use TCP keep-alive (30 s) and `noDelay`.
 
 ## Data
