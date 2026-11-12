@@ -61,6 +61,7 @@ const db = await createTestDatabase(); // same Database interface, in process
 | `isPermanentDbError(error)` | True for SQLSTATE classes 22 (data) and 23 (constraint). Consumers park these |
 | `assertIdentifier(name)` | Guards schema names, which are interpolated into SQL |
 | `createTestDatabase()` (`/testing`) | PGlite-backed `Database` |
+| `createPostgresTestDatabase(url)`, `POSTGRES_TEST_URL` (`/testing`) | `{db, drop}`: a throwaway database on a real Postgres, for concurrency tests PGlite cannot run (one connection) |
 
 ## Design
 

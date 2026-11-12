@@ -1,6 +1,8 @@
 import { CommunicationType, EliminationStatus, ROUTING_KEY } from '@window/contracts';
-import type { Database } from '@window/database';
+import { type Database, migrate } from '@window/database';
+import { createTestDatabase } from '@window/database/testing';
 import { NonRetryableError } from '@window/messaging';
+import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 import { ScansService } from '../src/scans/scans.service.js';
 import { BENIGN, ENDPOINT, MALWARE, migratedDatabase, outbox, scanEvent } from './fixtures.js';
 
@@ -204,5 +206,38 @@ describe('ScansService', () => {
 
       expect(await pending()).toEqual(new Date('2026-11-02T10:05:00.000Z'));
     });
+  });
+});
+
+describe('migration 002-last-scan-received-at', () => {
+  it('backfills the last scan time of existing endpoints, so a late report cannot replace it', async () => {
+    const db = await createTestDatabase();
+    await migrate(
+      db,
+      SCHEMA,
+      MIGRATIONS.filter((migration) => migration.id < '002'),
+    );
+    const newest = scanEvent({ receivedAt: '2026-11-02T10:02:00.000Z' });
+    await db.query(
+      `INSERT INTO state.endpoints
+         (uuid, last_seen_at, last_contact_at, last_communication_type, last_scan_id)
+       VALUES ($1, $2, $2, 'REST', $3)`,
+      [ENDPOINT, newest.receivedAt, newest.scanId],
+    );
+    await db.query(
+      `INSERT INTO state.scans (id, endpoint_uuid, communication_type, received_at,
+                                next_expected_at, hashes)
+       VALUES ($1, $2, 'REST', $3, $3, '{}')`,
+      [newest.scanId, ENDPOINT, newest.receivedAt],
+    );
+
+    await migrate(db, SCHEMA, MIGRATIONS);
+    await new ScansService(db).recordScan(scanEvent({ receivedAt: '2026-11-02T10:01:00.000Z' }));
+
+    const { rows } = await db.query<{ last_scan_id: string }>(
+      'SELECT last_scan_id FROM state.endpoints',
+    );
+    expect(rows[0]?.last_scan_id).toBe(newest.scanId);
+    await db.close();
   });
 });

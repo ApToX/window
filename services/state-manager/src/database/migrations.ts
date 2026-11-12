@@ -60,4 +60,14 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX threats_endpoint_idx ON state.threats (endpoint_uuid);
     `,
   },
+  {
+    // Lets recordScan pick the newest scan from the endpoint row itself. A subquery on scans
+    // missed a newer scan committed while the upsert waited on the row lock.
+    id: '002-last-scan-received-at',
+    sql: `
+      ALTER TABLE state.endpoints ADD COLUMN last_scan_received_at timestamptz;
+      UPDATE state.endpoints e SET last_scan_received_at = s.received_at
+        FROM state.scans s WHERE s.id = e.last_scan_id;
+    `,
+  },
 ];

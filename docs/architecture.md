@@ -565,6 +565,7 @@ erDiagram
     timestamptz next_expected_at "NULL until the endpoint gives one"
     text last_communication_type "REST | TCP"
     uuid last_scan_id "newest scan, no FK (circular)"
+    timestamptz last_scan_received_at "received_at of last_scan_id"
     uuid connection_id "latest TCP connection, NULL once closed"
     timestamptz connected_at
     timestamptz connected_until "lease, extended while connected"

@@ -100,7 +100,10 @@ between services. Other services learn about endpoints only through events.
 included) and `last_contact_at` (the latest report, `hello` or terminate answer) only move forward.
 `next_expected_at` and `last_communication_type` come from the message with the newest
 `last_contact_at`, and `last_scan_id` from the scan with the newest `received_at`. A presence check
-processed between a report and its handling therefore never hides that report.
+processed between a report and its handling therefore never hides that report. Every comparison
+reads the endpoint row itself (`last_scan_received_at` is kept on it for that), because `ON
+CONFLICT DO UPDATE` re-reads the row after waiting on a concurrent report while a subquery would
+still see the older snapshot. `test/scans.postgres.int-spec.ts` covers this on a real Postgres.
 
 **Transactional outbox.** Events are written to `state.outbox` in the same transaction as the data.
 `OutboxRelay` from `@window/database` publishes them with confirms. It polls every 1 s, and
@@ -133,7 +136,7 @@ Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`, `001-ini
 
 | Table | Key | Columns | Indexes |
 | --- | --- | --- | --- |
-| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at`, `next_expected_at` |
+| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `last_scan_received_at`, `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at`, `next_expected_at` |
 | `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count`, `command_id` | `(endpoint_uuid, received_at DESC)`; partial on `command_id` |
 | `threats` | `(scan_id, hash)` | `endpoint_uuid` → endpoints, `status` (`pending`/`eliminated`/`failed`), `detected_at`, `updated_at` | `endpoint_uuid` |
 | `outbox` | `id` bigserial | `message_id`, `routing_key`, `payload jsonb`, `created_at`, `published_at` | partial on `id WHERE published_at IS NULL` |

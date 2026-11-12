@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { PGlite, type Transaction } from '@electric-sql/pglite';
-import type { Database, Queryable, QueryResult } from './database.js';
+import { type Database, PgDatabase, type Queryable, type QueryResult } from './database.js';
 
 type Executor = Pick<PGlite, 'query' | 'exec'> | Pick<Transaction, 'query' | 'exec'>;
 
@@ -39,5 +40,33 @@ export async function createTestDatabase(): Promise<Database> {
         work({ query: <R>(sql: string, params?: unknown[]) => run<R>(tx, sql, params) }),
       ),
     close: () => pglite.close(),
+  };
+}
+
+/** Server for the real-Postgres tests, e.g. `postgres://window:window@localhost:5433/window`. */
+export const POSTGRES_TEST_URL = process.env.POSTGRES_TEST_URL;
+
+/**
+ * A new, empty database on a real Postgres server, for tests that need concurrent connections
+ * (PGlite has one, so it never runs two transactions at once). `drop()` closes and deletes it.
+ */
+export async function createPostgresTestDatabase(
+  serverUrl: string,
+  maxConnections = 10,
+): Promise<{ db: Database; drop: () => Promise<void> }> {
+  const name = `window_test_${randomUUID().replaceAll('-', '')}`;
+  const admin = new PgDatabase(serverUrl, 1);
+  await admin.query(`CREATE DATABASE ${name}`);
+  const url = new URL(serverUrl);
+  url.pathname = `/${name}`;
+  const db = new PgDatabase(url.toString(), maxConnections);
+
+  return {
+    db,
+    drop: async () => {
+      await db.close();
+      await admin.query(`DROP DATABASE ${name}`);
+      await admin.close();
+    },
   };
 }

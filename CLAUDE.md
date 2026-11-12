@@ -33,7 +33,7 @@ npm test -w @window/state-manager -- scan-events.consumer -t "test name" # singl
 ```
 
 - **Libs are consumed from `dist/`.** After editing anything in `libs/*`, run `npm run build:libs` or the services keep using the old build.
-- Integration tests need no Docker: Postgres is in-process PGlite (`createTestDatabase()` from `@window/database/testing`). The one exception is the RabbitMQ test in `libs/messaging`, skipped unless `RABBITMQ_URL` is set: `RABBITMQ_URL=amqp://window:window@localhost:5672 npm run test:int -w @window/messaging`.
+- Integration tests need no Docker: Postgres is in-process PGlite (`createTestDatabase()` from `@window/database/testing`). The one exception is the RabbitMQ test in `libs/messaging`, skipped unless `RABBITMQ_URL` is set: `RABBITMQ_URL=amqp://window:window@localhost:5672 npm run test:int -w @window/messaging`. Concurrency tests (`test/*.postgres.int-spec.ts`) run only with `POSTGRES_TEST_URL` (a real Postgres server; each test creates and drops its own database), since PGlite has one connection.
 - Service tests use `unplugin-swc` so Nest's `emitDecoratorMetadata` works under Vitest; keep it in any new service `vitest.config.ts`.
 - E2E (Playwright) runs against the Docker stack with the simulator **off**: `docker compose up -d --build`, `npm run install-browsers -w @window/e2e`, `npm run test:e2e`. Targets via `E2E_BASE_URL`, `E2E_TCP_HOST`, `E2E_TCP_PORT`. Tests create fresh endpoint UUIDs, so they can share a stack.
 - `npm run stress` (`tools/stress/hash-list.mjs`) is not part of `npm test`; use a throwaway stack (`--scale hash-analyzer=3`).
