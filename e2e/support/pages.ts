@@ -17,12 +17,8 @@ export class EndpointsPage {
       .filter({ has: this.page.getByText(uuid, { exact: true }) });
   }
 
-  /** Re-runs `assertion` after clicking Refresh until it passes, instead of waiting for polling. */
-  async eventually(assertion: () => Promise<void>, timeout = 20_000): Promise<void> {
-    await expect(async () => {
-      await this.page.getByRole('button', { name: 'Refresh' }).click();
-      await assertion();
-    }).toPass({ timeout, intervals: [500, 1_000, 2_000] });
+  eventually(assertion: () => Promise<void>, timeout?: number): Promise<void> {
+    return eventually(this.page, assertion, timeout);
   }
 
   /** The state cell; its text starts with the state, followed by the connection icon's title. */
@@ -80,11 +76,19 @@ export class MaliciousHashesPage {
     return this.page.getByRole('row').filter({ hasText: hash });
   }
 
-  /** Re-runs `assertion` after clicking Refresh until it passes, instead of waiting for polling. */
-  async eventually(assertion: () => Promise<void>, timeout = 20_000): Promise<void> {
-    await expect(async () => {
-      await this.page.getByRole('button', { name: 'Refresh' }).click();
-      await assertion();
-    }).toPass({ timeout, intervals: [500, 1_000, 2_000] });
+  eventually(assertion: () => Promise<void>, timeout?: number): Promise<void> {
+    return eventually(this.page, assertion, timeout);
   }
+}
+
+/** Re-runs `assertion` after clicking Refresh until it passes, instead of waiting for polling. */
+async function eventually(
+  page: Page,
+  assertion: () => Promise<void>,
+  timeout = 20_000,
+): Promise<void> {
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await assertion();
+  }).toPass({ timeout, intervals: [500, 1_000, 2_000] });
 }

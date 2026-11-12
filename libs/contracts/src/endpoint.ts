@@ -83,6 +83,12 @@ export interface PageQuery {
   pageSize: number;
 }
 
+/** A page of the endpoint list, sorted by one field. */
+export interface EndpointQuery extends PageQuery {
+  sortBy: EndpointSortField;
+  sortDir: SortDirection;
+}
+
 /** One page of a sorted, paginated list. */
 export interface Page<T> {
   items: T[];

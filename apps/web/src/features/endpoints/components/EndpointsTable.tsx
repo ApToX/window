@@ -19,12 +19,11 @@ import TableRow from '@mui/material/TableRow';
 import TableSortLabel from '@mui/material/TableSortLabel';
 import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import Typography from '@mui/material/Typography';
-import type { EndpointSortField, EndpointSummary, Page } from '@window/contracts';
+import type { EndpointQuery, EndpointSortField, EndpointSummary, Page } from '@window/contracts';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
 import { formatRelative, isPast } from '../../../shared/format';
 import { MONOSPACE } from '../../../shared/styles';
-import type { EndpointQuery } from '../api';
 import { EndpointStateChip } from './EndpointStateChip';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];

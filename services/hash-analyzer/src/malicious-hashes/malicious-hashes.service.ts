@@ -17,6 +17,14 @@ interface HashRow {
   created_at: Date;
 }
 
+function toMaliciousHash(row: HashRow): MaliciousHash {
+  return {
+    hash: row.hash,
+    description: row.description,
+    createdAt: new Date(row.created_at).toISOString(),
+  };
+}
+
 /**
  * The dynamic known-malicious list.
  *
@@ -126,11 +134,7 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
     ]);
 
     return {
-      items: rows.map((row) => ({
-        hash: row.hash,
-        description: row.description,
-        createdAt: new Date(row.created_at).toISOString(),
-      })),
+      items: rows.map(toMaliciousHash),
       total: count.rows[0]?.total ?? 0,
       page,
       pageSize,
@@ -146,13 +150,7 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
       [hash.toLowerCase(), description],
     );
     await this.changed();
-
-    const [row] = rows;
-    return {
-      hash: row.hash,
-      description: row.description,
-      createdAt: new Date(row.created_at).toISOString(),
-    };
+    return toMaliciousHash(rows[0]);
   }
 
   /** Returns false when the hash was not listed. */

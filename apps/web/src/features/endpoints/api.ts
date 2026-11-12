@@ -1,18 +1,12 @@
 import type {
   ScanCommandResult,
-  EndpointSortField,
+  EndpointQuery,
   EndpointSummary,
   Page,
   PageQuery,
-  SortDirection,
   Threat,
 } from '@window/contracts';
 import { request } from '../../shared/api/http';
-
-export interface EndpointQuery extends PageQuery {
-  sortBy: EndpointSortField;
-  sortDir: SortDirection;
-}
 
 /** Endpoint list backing the UI table, sorted and paginated server side. */
 export function fetchEndpoints(query: EndpointQuery): Promise<Page<EndpointSummary>> {

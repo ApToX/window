@@ -3,21 +3,16 @@ import {
   CommunicationType,
   type EliminationStatus,
   EndpointState,
+  type EndpointQuery,
   type EndpointSortField,
   type EndpointSummary,
   type Page,
   type PageQuery,
-  type SortDirection,
   type Threat,
 } from '@window/contracts';
 import type { Database } from '@window/database';
 import { stateManagerConfig, type StateManagerConfig } from '../config/state-manager.config.js';
 import { DATABASE } from '../database/database.constants.js';
-
-export interface EndpointListQuery extends PageQuery {
-  sortBy: EndpointSortField;
-  sortDir: SortDirection;
-}
 
 /** Sort keys mapped to SQL; only these strings are ever interpolated into the query. */
 const SORT_COLUMNS: Record<EndpointSortField, string> = {
@@ -66,7 +61,7 @@ export class EndpointsService {
     @Inject(stateManagerConfig.KEY) private readonly config: StateManagerConfig,
   ) {}
 
-  async list(query: EndpointListQuery, now = new Date()): Promise<Page<EndpointSummary>> {
+  async list(query: EndpointQuery, now = new Date()): Promise<Page<EndpointSummary>> {
     const column = SORT_COLUMNS[query.sortBy];
     const direction = query.sortDir === 'asc' ? 'ASC' : 'DESC';
 
