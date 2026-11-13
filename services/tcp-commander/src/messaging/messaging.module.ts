@@ -1,6 +1,6 @@
 import { Logger, Module, type OnApplicationBootstrap } from '@nestjs/common';
 import { QUEUE } from '@window/contracts';
-import { type Database, OutboxRelay } from '@window/database';
+import { type Database, isDbUnavailable, OutboxRelay } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
 import { DATABASE } from '../database/database.constants.js';
@@ -23,6 +23,8 @@ import { SCHEMA } from '../database/migrations.js';
         new MessageBus({
           url: config.rabbitmqUrl,
           queue: QUEUE.TcpCommander,
+          // Handlers store commands in Postgres: an outage must delay messages, not park them.
+          isTransient: isDbUnavailable,
           logger: new Logger(MessageBus.name),
         }),
     },

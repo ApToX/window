@@ -21,6 +21,11 @@ export class PgDatabase implements Database {
 
   constructor(connectionString: string, maxConnections = 10) {
     this.pool = new pg.Pool({ connectionString, max: maxConnections });
+    // An idle connection the server dropped (Postgres restarting) is discarded by the pool; the
+    // next query opens a new one. Without a listener, this event crashes the process.
+    this.pool.on('error', (error) =>
+      console.warn(`Postgres dropped an idle connection: ${error.message}`),
+    );
   }
 
   async query<T>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
@@ -30,6 +35,12 @@ export class PgDatabase implements Database {
 
   async transaction<T>(work: (tx: Queryable) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
+    // A connection dropped while checked out emits on the client, not the pool; without a
+    // listener that crashes the process. The next statement fails instead, and the broken
+    // connection is destroyed on release rather than returned to the pool.
+    let broken: Error | undefined;
+    const onError = (error: Error) => (broken = error);
+    client.on('error', onError);
     const tx: Queryable = {
       query: async <R>(sql: string, params?: unknown[]) => {
         const result = await client.query(sql, params);
@@ -43,10 +54,11 @@ export class PgDatabase implements Database {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch((rollbackError: Error) => (broken ??= rollbackError));
       throw error;
     } finally {
-      client.release();
+      client.off('error', onError);
+      client.release(broken);
     }
   }
 
@@ -76,4 +88,36 @@ export function assertIdentifier(name: string): string {
 export function isPermanentDbError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' && (code.startsWith('22') || code.startsWith('23'));
+}
+
+/** Postgres shutting down, restarting or out of connection slots; and the network errors. */
+const UNAVAILABLE_CODES = new Set([
+  '57P01',
+  '57P02',
+  '57P03',
+  '53300',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+]);
+
+/**
+ * True when Postgres could not be reached or dropped the connection, so the same work will
+ * succeed once it is back. The message bus retries such failures without using up attempts.
+ */
+export function isDbUnavailable(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  const text = typeof message === 'string' ? message : '';
+  if (typeof code === 'string') {
+    return (
+      code.startsWith('08') ||
+      UNAVAILABLE_CODES.has(code) ||
+      // 55000 also covers unrelated misuse; only this message means the database is closed.
+      (code === '55000' && text.includes('not currently accepting connections'))
+    );
+  }
+  // node-postgres raises these without a code.
+  return /^Connection terminated|timeout exceeded when trying to connect/.test(text);
 }

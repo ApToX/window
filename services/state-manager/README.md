@@ -127,7 +127,8 @@ scan, which is marked as analysed on insert.
 
 **Errors are sorted into retryable and permanent.** Postgres data and constraint errors (SQLSTATE
 classes 22 and 23) become `NonRetryableError` and are parked at once. Verdicts for a scan that was
-never stored are parked too. Anything else, such as a database outage, goes through the retry
+never stored are parked too. A database outage (`isDbUnavailable`) is retried every 5 s for as long
+as it lasts, without using up attempts (ADR-009). Anything else goes through the retry
 queue (5 s delay, 10 attempts).
 
 ## Data

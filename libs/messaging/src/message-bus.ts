@@ -29,6 +29,12 @@ export interface MessageBusOptions {
   prefetch?: number;
   /** Retries before a failing message is parked. */
   maxRetries?: number;
+  /**
+   * Recognises failures that mean a dependency is down (e.g. `isDbUnavailable`), not that the
+   * message is bad. Those are retried every 5 s without counting toward `maxRetries`, so an outage
+   * of any length parks nothing.
+   */
+  isTransient?: (error: unknown) => boolean;
   /** How long a publish may wait for the broker's confirm before it fails. */
   publishTimeoutMs?: number;
   logger?: BusLogger;
@@ -72,7 +78,11 @@ export class MessageBus {
 
   /** Connects, declares the topology and starts consuming. Resolves once the broker is reachable. */
   async start(): Promise<void> {
-    const connection = amqp.connect([this.options.url], { heartbeatIntervalInSeconds: 15 });
+    const connection = amqp.connect([this.options.url], {
+      heartbeatIntervalInSeconds: 15,
+      // Defaults to the heartbeat interval, which kept every service down 15 s after a broker blip.
+      reconnectTimeInSeconds: 2,
+    });
     connection.on('connect', () => this.logger.log('Connected to RabbitMQ'));
     connection.on('disconnect', ({ err }) =>
       this.logger.warn(`Disconnected from RabbitMQ: ${err?.message ?? 'unknown reason'}`),
@@ -159,6 +169,7 @@ export class MessageBus {
         this.handlers,
         this.options.maxRetries ?? 10,
         this.logger,
+        this.options.isTransient,
       );
       await consumer.consume(this.options.queue, (message) => void dispatcher.dispatch(message), {
         prefetch,

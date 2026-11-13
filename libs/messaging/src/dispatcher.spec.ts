@@ -74,6 +74,25 @@ describe('Dispatcher', () => {
     expect(channel.retry).not.toHaveBeenCalled();
   });
 
+  it('keeps retrying a failure caused by a dependency being down, without using up attempts', async () => {
+    const down = Object.assign(new Error('database is starting up'), { transient: true });
+    const channel = { ack: vi.fn(), nack: vi.fn(), retry: vi.fn().mockResolvedValue(undefined) };
+    const dispatcher = new Dispatcher(
+      channel,
+      new Map([['scan.received', () => Promise.reject(down)]]),
+      3,
+      silent,
+      (error) => (error as { transient?: boolean }).transient === true,
+    );
+    // Well past the 3 allowed retries.
+    const msg = message('{}', 'scan.received', 7);
+
+    await expect(dispatcher.dispatch(msg)).resolves.toBe('retried');
+
+    expect(channel.retry).toHaveBeenCalledWith(msg, 7);
+    expect(channel.nack).not.toHaveBeenCalled();
+  });
+
   it('parks a non-retryable failure thrown by another copy of the package', async () => {
     const fromOtherCopy = Object.assign(new Error('unknown endpoint'), {
       [Symbol.for('@window/messaging.NonRetryableError')]: true,

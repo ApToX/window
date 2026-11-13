@@ -119,7 +119,7 @@ requires for it), so a message moving between queues survives a broker crash.
 | Situation | Outcome |
 | --- | --- |
 | Handler resolves | `ack` |
-| Handler throws, attempt < 10 | Copy to `Q.retry` with `x-window-retry-count + 1`, wait for the confirm, **then** `ack` the original. A crash in between duplicates the message but never loses it |
+| Handler throws, attempt < 10, or `isTransient(error)` (a dependency is down; the count is not increased) | Copy to `Q.retry` with `x-window-retry-count + 1`, wait for the confirm, **then** `ack` the original. A crash in between duplicates the message but never loses it |
 | The retry copy cannot be confirmed (broker gone) | `nack` with requeue: the original stays in `Q` |
 | `NonRetryableError`, retries exhausted, body not JSON, payload not matching its schema, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
 
@@ -145,7 +145,7 @@ one only delays a periodic refresh.
 - **Publish latency** is one confirm round trip. Publishers wait for it; nothing is batched.
 - **Retry costs one extra publish** with confirm, plus a 5 s wait, per failed attempt. Ten attempts
   span about 50 s before a message is parked.
-- **Heartbeat** every 15 s. Reconnects are automatic, and handlers and broadcast queues are set up
+- **Heartbeat** every 15 s. Reconnects are automatic, retried every 2 s, and handlers and broadcast queues are set up
   again on reconnect.
 - **Quorum queues** cost more disk and network than classic queues. In exchange, a 3-node cluster
   replicates every queue with no code change.

@@ -54,6 +54,8 @@ export class Dispatcher {
     private readonly handlers: ReadonlyMap<string, MessageHandler>,
     private readonly maxRetries: number,
     private readonly logger: BusLogger,
+    /** Failures that mean a dependency is down: retried without using up `maxRetries`. */
+    private readonly isTransient: (error: unknown) => boolean = () => false,
   ) {}
 
   async dispatch(message: ConsumeMessage): Promise<Outcome> {
@@ -83,14 +85,21 @@ export class Dispatcher {
       if (error instanceof NonRetryableError) {
         return this.park(message, `${label}: ${reason}`);
       }
-      if (attempt >= this.maxRetries) {
+      // The message is fine and the dependency will return: parking it would drop accepted work
+      // after any outage longer than the retry budget.
+      const transient = this.isTransient(error);
+      if (!transient && attempt >= this.maxRetries) {
         return this.park(message, `${label}: gave up after ${attempt} retries: ${reason}`);
       }
 
       try {
-        await this.channel.retry(message, attempt + 1);
+        await this.channel.retry(message, transient ? attempt : attempt + 1);
         this.channel.ack(message);
-        this.logger.warn(`${label}: attempt ${attempt + 1} failed, retrying: ${reason}`);
+        this.logger.warn(
+          transient
+            ? `${label}: dependency unavailable, retrying without counting an attempt: ${reason}`
+            : `${label}: attempt ${attempt + 1} failed, retrying: ${reason}`,
+        );
         return 'retried';
       } catch (retryError) {
         // The broker is unreachable; leave the original where it is.
