@@ -185,6 +185,14 @@ waits for a full reload, which outlasts the gateway's 10 s timeout, so most get 
 they commit, while verdicts stay correct. With `LIST_SIZE=10000` it passes. The measurements are in
 [docs/architecture.md § 12.2, item 12](docs/architecture.md#122-known-limitations-and-risks).
 
+**Chaos test.** `npm run chaos` ([`tools/chaos/chaos.mjs`](tools/chaos/chaos.mjs)) keeps endpoint
+traffic flowing (REST reports, TCP terminate answers, on-demand scans) while it kills, restarts and
+freezes containers at random, Postgres and RabbitMQ included. It then checks that nothing was lost
+or left stuck: every accepted report stored and analysed, every threat terminated, outboxes and
+queues empty, endpoints active with their newest scan. Run it only on a throwaway stack; `SEED`
+replays a fault sequence, and `TARGETS`, `ACTIONS`, `MIN_DOWN_S` and `MAX_DOWN_S` shape it (see the
+script's header).
+
 Lint, formatting and types:
 
 ```bash

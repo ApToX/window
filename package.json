@@ -40,7 +40,8 @@
     "docker:down": "docker compose down -v",
     "infra:up": "docker compose up -d postgres rabbitmq",
     "simulate": "node tools/endpoint-simulator/simulator.mjs",
-    "stress": "node tools/stress/hash-list.mjs"
+    "stress": "node tools/stress/hash-list.mjs",
+    "chaos": "node tools/chaos/chaos.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
