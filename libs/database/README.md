@@ -52,13 +52,14 @@ const db = await createTestDatabase(); // same Database interface, in process
 | Export | Notes |
 | --- | --- |
 | `Database`, `Queryable`, `QueryResult` | The slice of Postgres the services use: `query`, `transaction`, `close` |
-| `PgDatabase(url, maxConnections = 10)` | `pg.Pool` implementation. `transaction` runs BEGIN, COMMIT or ROLLBACK on one client |
+| `PgDatabase(url, {maxConnections = 10, connectTimeoutMs = 10_000, logger = console})` | `pg.Pool` implementation. `transaction` runs BEGIN, COMMIT or ROLLBACK on one client; a connection Postgres drops is logged and discarded, never a crash, and a transaction it breaks rejects with the server's own error (e.g. `57P01`) |
 | `migrate(db, schema, migrations)` | Applies pending migrations; returns the ids it applied |
 | `Migration` | `{id, sql}`. The id sorts, and is never renamed once shipped |
 | `outboxMigration(schema)` | Creates `<schema>.outbox` (id `000-outbox`) |
 | `enqueue(tx, schema, routingKey, payload, messageId?)` | Writes an outbox row in the caller's transaction |
 | `OutboxRelay(db, schema, publish, {intervalMs, batchSize, retentionMs, logger})` | Defaults: 1000 ms, 100 rows, 24 h |
 | `isPermanentDbError(error)` | True for SQLSTATE classes 22 (data) and 23 (constraint). Consumers park these |
+| `isDbUnavailable(error)` | True when Postgres is down, restarting, full or unreachable (class 08 except 08P01, 57P01–57P03, 53300, network errors, node-postgres' uncoded connection errors), including inside `cause` or `AggregateError`. Passed to `MessageBus` as `isTransient` (ADR-009) |
 | `assertIdentifier(name)` | Guards schema names, which are interpolated into SQL |
 | `createTestDatabase()` (`/testing`) | PGlite-backed `Database` |
 | `createPostgresTestDatabase(url)`, `POSTGRES_TEST_URL` (`/testing`) | `{db, drop}`: a throwaway database on a real Postgres, for concurrency tests PGlite cannot run (one connection) |

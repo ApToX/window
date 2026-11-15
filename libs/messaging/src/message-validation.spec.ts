@@ -1,7 +1,7 @@
 import type { ConsumeMessage } from 'amqplib';
 import { QUEUE, ROUTING_KEY, type ScanAnalyzedEvent } from '@window/contracts';
 import { Dispatcher, NonRetryableError } from './dispatcher.js';
-import { validated } from './message-bus.js';
+import { validated } from './registration.js';
 import { FakeMessageBus } from './testing.js';
 
 const SCAN = '6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f';

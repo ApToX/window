@@ -1,12 +1,13 @@
-import { EVENT_SCHEMAS, type EventMap, type Queue, type RoutingKey } from '@window/contracts';
-import type { MessageHandler } from './dispatcher.js';
 import {
-  assertBroadcast,
-  assertSubscribed,
-  type MessageBus,
-  type PublishOptions,
-  validated,
-} from './message-bus.js';
+  EVENT_SCHEMAS,
+  type EventMap,
+  issueMessages,
+  type Queue,
+  type RoutingKey,
+} from '@window/contracts';
+import type { MessageHandler } from './dispatcher.js';
+import type { MessageBus, PublishOptions } from './message-bus.js';
+import { assertBroadcast, assertSubscribed, validated } from './registration.js';
 
 export interface PublishedMessage {
   routingKey: RoutingKey;
@@ -14,13 +15,16 @@ export interface PublishedMessage {
   options?: PublishOptions;
 }
 
+/** The part of `MessageBus` that consumers and producers use. */
+type BusSurface = Pick<MessageBus, 'on' | 'onBroadcast' | 'publish'>;
+
 /**
  * In-memory stand-in for `MessageBus` in tests. Registering a handler applies the same rules
  * (the queue must be subscribed in `SUBSCRIPTIONS`) and delivering applies the same payload
  * validation, so a missing binding or an invalid fixture fails the test instead of the deploy.
  * `publish` records the message; `vi.spyOn(bus, 'publish')` makes it fail or wait.
  */
-export class FakeMessageBus {
+export class FakeMessageBus implements BusSurface {
   readonly published: PublishedMessage[] = [];
   private readonly handlers = new Map<string, MessageHandler>();
   private readonly broadcastHandlers = new Map<string, MessageHandler>();
@@ -38,7 +42,10 @@ export class FakeMessageBus {
     this.broadcastHandlers.set(routingKey, validated(routingKey, handler));
   }
 
-  /** Records the message. Stricter than the real bus: an invalid payload throws, as its consumer would park it. */
+  /**
+   * Records the message. Stricter than the real bus: an invalid payload throws, because its
+   * consumer would park it.
+   */
   async publish<K extends RoutingKey>(
     routingKey: K,
     payload: EventMap[K],
@@ -46,7 +53,8 @@ export class FakeMessageBus {
   ): Promise<void> {
     const result = EVENT_SCHEMAS[routingKey].safeParse(payload);
     if (!result.success) {
-      throw new Error(`Published an invalid ${routingKey} payload: ${result.error.message}`);
+      const problems = issueMessages(result.error).join('; ');
+      throw new Error(`Published an invalid ${routingKey} payload: ${problems}`);
     }
     this.published.push({ routingKey, payload, options });
   }
@@ -66,13 +74,19 @@ export class FakeMessageBus {
 
   /** The payloads published under one routing key, in order. */
   payloads<K extends RoutingKey>(routingKey: K): EventMap[K][] {
-    return this.published
-      .filter((message) => message.routingKey === routingKey)
-      .map((message) => message.payload as EventMap[K]);
+    return (
+      this.published
+        .filter((message) => message.routingKey === routingKey)
+        // `publish` stored each payload under its own key, typed EventMap[K] there.
+        .map((message) => message.payload as EventMap[K])
+    );
   }
 
-  /** This fake typed as the real bus, for constructors that take a `MessageBus`. */
+  /**
+   * This fake typed as the real bus, for constructors that take a `MessageBus` (the Nest
+   * injection token). Only `BusSurface` is implemented, which `implements` keeps in sync.
+   */
   asBus(): MessageBus {
-    return this as unknown as MessageBus;
+    return this as BusSurface as MessageBus;
   }
 }

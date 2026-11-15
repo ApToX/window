@@ -55,18 +55,27 @@ export async function createPostgresTestDatabase(
   maxConnections = 10,
 ): Promise<{ db: Database; drop: () => Promise<void> }> {
   const name = `window_test_${randomUUID().replaceAll('-', '')}`;
-  const admin = new PgDatabase(serverUrl, 1);
-  await admin.query(`CREATE DATABASE ${name}`);
+  const admin = new PgDatabase(serverUrl, { maxConnections: 1 });
+  try {
+    await admin.query(`CREATE DATABASE ${name}`);
+  } catch (error) {
+    await admin.close();
+    throw error;
+  }
   const url = new URL(serverUrl);
   url.pathname = `/${name}`;
-  const db = new PgDatabase(url.toString(), maxConnections);
+  const db = new PgDatabase(url.toString(), { maxConnections });
 
   return {
     db,
     drop: async () => {
-      await db.close();
-      await admin.query(`DROP DATABASE ${name}`);
-      await admin.close();
+      try {
+        await db.close();
+        // FORCE ends connections a failed test left open, so no database is leaked.
+        await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+      } finally {
+        await admin.close();
+      }
     },
   };
 }

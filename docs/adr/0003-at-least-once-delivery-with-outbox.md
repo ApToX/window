@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-10
 - **Detail:** [architecture.md § 6.2](../architecture.md#62-failure-handling-the-same-pattern-for-each-queue)
+- **Amended by:** [ADR-009](0009-dependency-outages-do-not-use-up-retries.md) (a database outage does not use up the 10 retries)
 
 ## Context
 

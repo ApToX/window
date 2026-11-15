@@ -10,8 +10,12 @@ export class NonRetryableError extends Error {
   /**
    * Checks a global brand instead of the prototype: when two copies of this package are loaded, a
    * plain `instanceof` misses errors from the other copy and the message is retried 10 times.
+   * A subclass keeps the ordinary prototype check, so it does not match every NonRetryableError.
    */
   static override [Symbol.hasInstance](value: unknown): boolean {
+    if (this !== NonRetryableError) {
+      return Function.prototype[Symbol.hasInstance].call(this, value);
+    }
     return typeof value === 'object' && value !== null && NON_RETRYABLE in value;
   }
 }
@@ -22,7 +26,10 @@ export const RETRY_COUNT_HEADER = 'x-window-retry-count';
 export interface MessageMeta {
   routingKey: string;
   messageId?: string;
-  /** 0 on the first delivery, then 1, 2, … after each retry. */
+  /**
+   * 0 on the first delivery, then 1, 2, … after each counted retry. A retry because a dependency
+   * was down (`isTransient`) keeps the count, so the same attempt can be delivered many times.
+   */
   attempt: number;
 }
 

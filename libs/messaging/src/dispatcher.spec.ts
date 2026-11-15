@@ -104,6 +104,14 @@ describe('Dispatcher', () => {
     expect(new Error('db down')).not.toBeInstanceOf(NonRetryableError);
   });
 
+  it('keeps the ordinary instanceof check for a subclass', () => {
+    class UnknownEndpointError extends NonRetryableError {}
+
+    expect(new UnknownEndpointError('x')).toBeInstanceOf(NonRetryableError);
+    expect(new UnknownEndpointError('x')).toBeInstanceOf(UnknownEndpointError);
+    expect(new NonRetryableError('x')).not.toBeInstanceOf(UnknownEndpointError);
+  });
+
   it('parks a body that is not JSON and a type nobody handles', async () => {
     const { channel, dispatcher } = setup(vi.fn());
 
