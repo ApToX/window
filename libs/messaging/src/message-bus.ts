@@ -33,7 +33,7 @@ export interface MessageBusOptions {
    * message is bad. Those are retried every 5 s without counting toward `maxRetries`, so an outage
    * of any length parks nothing.
    */
-  isTransient?: (error: unknown) => boolean;
+  isDependencyOutage?: (error: unknown) => boolean;
   /** How long a publish may wait for the broker's confirm before it fails. */
   publishTimeoutMs?: number;
   logger?: BusLogger;
@@ -168,7 +168,7 @@ export class MessageBus {
         this.handlers,
         this.options.maxRetries ?? 10,
         this.logger,
-        this.options.isTransient,
+        this.options.isDependencyOutage,
       );
       await consumer.consume(this.options.queue, (message) => void dispatcher.dispatch(message), {
         prefetch,

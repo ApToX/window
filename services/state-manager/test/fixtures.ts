@@ -1,6 +1,6 @@
 import { CommunicationType, type ScanReceivedEvent } from '@window/contracts';
 import { type Database, migrate } from '@window/database';
-import { createTestDatabase } from '@window/database/testing';
+import { createInProcessDatabase } from '@window/database/testing';
 import type { StateManagerConfig } from '../src/config/state-manager.config.js';
 import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 
@@ -17,7 +17,7 @@ export const config: StateManagerConfig = {
 
 /** A migrated, in-process Postgres for one test. */
 export async function migratedDatabase(): Promise<Database> {
-  const db = await createTestDatabase();
+  const db = await createInProcessDatabase();
   await migrate(db, SCHEMA, MIGRATIONS);
   return db;
 }

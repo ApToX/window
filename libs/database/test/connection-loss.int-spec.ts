@@ -1,16 +1,17 @@
-import { type Database, isDbUnavailable, PgDatabase } from '../src/database.js';
-import { createPostgresTestDatabase, POSTGRES_TEST_URL } from '../src/testing.js';
+import { type Database, PgDatabase } from '../src/database.js';
+import { isDbUnavailable } from '../src/errors.js';
+import { createServerDatabase, POSTGRES_SERVER_URL } from '../src/testing.js';
 
 const silent = { warn: () => undefined };
 
-describe.skipIf(!POSTGRES_TEST_URL)('PgDatabase on a real Postgres', () => {
+describe.skipIf(!POSTGRES_SERVER_URL)('PgDatabase on a real Postgres', () => {
   let db: Database;
   let drop: () => Promise<void>;
   let admin: PgDatabase;
 
   beforeEach(async () => {
-    ({ db, drop } = await createPostgresTestDatabase(POSTGRES_TEST_URL!));
-    admin = new PgDatabase(POSTGRES_TEST_URL!, { maxConnections: 1, logger: silent });
+    ({ db, drop } = await createServerDatabase(POSTGRES_SERVER_URL!));
+    admin = new PgDatabase(POSTGRES_SERVER_URL!, { maxConnections: 1, logger: silent });
   });
 
   afterEach(async () => {
@@ -50,7 +51,7 @@ describe.skipIf(!POSTGRES_TEST_URL)('PgDatabase on a real Postgres', () => {
   });
 
   it('classifies a server that is not listening as unavailable', async () => {
-    const url = new URL(POSTGRES_TEST_URL!);
+    const url = new URL(POSTGRES_SERVER_URL!);
     url.port = '1'; // nothing listens there
     const unreachable = new PgDatabase(url.toString(), { logger: silent });
 

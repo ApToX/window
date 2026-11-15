@@ -1,16 +1,16 @@
 import { type Database, migrate } from '@window/database';
-import { createPostgresTestDatabase, POSTGRES_TEST_URL } from '@window/database/testing';
+import { createServerDatabase, POSTGRES_SERVER_URL } from '@window/database/testing';
 import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 import { ScansService } from '../src/scans/scans.service.js';
 import { ENDPOINT, scanEvent } from './fixtures.js';
 
-describe.skipIf(!POSTGRES_TEST_URL)('ScansService on a real Postgres', () => {
+describe.skipIf(!POSTGRES_SERVER_URL)('ScansService on a real Postgres', () => {
   let db: Database;
   let drop: () => Promise<void>;
   let scans: ScansService;
 
   beforeEach(async () => {
-    ({ db, drop } = await createPostgresTestDatabase(POSTGRES_TEST_URL!));
+    ({ db, drop } = await createServerDatabase(POSTGRES_SERVER_URL!));
     await migrate(db, SCHEMA, MIGRATIONS);
     scans = new ScansService(db);
   });

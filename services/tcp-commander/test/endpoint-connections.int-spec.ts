@@ -7,7 +7,7 @@ import {
   type WindowFrame,
 } from '@window/contracts';
 import { type Database, migrate, type OutboxRelay } from '@window/database';
-import { createTestDatabase } from '@window/database/testing';
+import { createInProcessDatabase } from '@window/database/testing';
 import type { MessageBus, MessageHandler } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
@@ -84,7 +84,7 @@ describe('EndpointConnectionsService', () => {
   let endpoint: TestEndpoint | undefined;
 
   beforeEach(async () => {
-    db = await createTestDatabase();
+    db = await createInProcessDatabase();
     await migrate(db, SCHEMA, MIGRATIONS);
     store = new CommandsRepository(db);
     publish = vi.fn().mockResolvedValue(undefined);
@@ -380,7 +380,7 @@ describe('two tcp-commander instances on one database', () => {
   let device: TestEndpoint;
 
   beforeEach(async () => {
-    db = await createTestDatabase();
+    db = await createInProcessDatabase();
     await migrate(db, SCHEMA, MIGRATIONS);
     const instance = () => {
       const bus = new FakeMessageBus(QUEUE.TcpCommander);

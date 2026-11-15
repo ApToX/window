@@ -1,16 +1,16 @@
 import { type Database, migrate } from '@window/database';
-import { createPostgresTestDatabase, POSTGRES_TEST_URL } from '@window/database/testing';
+import { createServerDatabase, POSTGRES_SERVER_URL } from '@window/database/testing';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
 import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 
 const ENDPOINT = '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f';
 
-describe.skipIf(!POSTGRES_TEST_URL)('CommandsRepository on a real Postgres', () => {
+describe.skipIf(!POSTGRES_SERVER_URL)('CommandsRepository on a real Postgres', () => {
   let db: Database;
   let drop: () => Promise<void>;
 
   beforeEach(async () => {
-    ({ db, drop } = await createPostgresTestDatabase(POSTGRES_TEST_URL!, 20));
+    ({ db, drop } = await createServerDatabase(POSTGRES_SERVER_URL!, 20));
     await migrate(db, SCHEMA, MIGRATIONS);
   });
 

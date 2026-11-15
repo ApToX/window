@@ -1,13 +1,13 @@
 import type { Database } from '../src/database.js';
 import { migrate } from '../src/migrate.js';
 import { enqueue, OutboxRelay, outboxMigration } from '../src/outbox.js';
-import { createTestDatabase } from '../src/testing.js';
+import { createInProcessDatabase } from '../src/testing.js';
 
 describe('outbox', () => {
   let db: Database;
 
   beforeEach(async () => {
-    db = await createTestDatabase();
+    db = await createInProcessDatabase();
     await migrate(db, 'svc', [outboxMigration('svc')]);
   });
 

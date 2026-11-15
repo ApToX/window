@@ -119,7 +119,7 @@ requires for it), so a message moving between queues survives a broker crash.
 | Situation | Outcome |
 | --- | --- |
 | Handler resolves | `ack` |
-| Handler throws, attempt < 10, or `isTransient(error)` (a dependency is down; the count is not increased) | Copy to `Q.retry` with `x-window-retry-count + 1`, wait for the confirm, **then** `ack` the original. A crash in between duplicates the message but never loses it |
+| Handler throws, attempt < 10, or `isDependencyOutage(error)` (a dependency is down; the count is not increased) | Copy to `Q.retry` with `x-window-retry-count + 1`, wait for the confirm, **then** `ack` the original. A crash in between duplicates the message but never loses it |
 | The retry copy cannot be confirmed (broker gone) | `nack` with requeue: the original stays in `Q` |
 | `NonRetryableError`, retries exhausted, body not JSON, payload not matching its schema, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
 

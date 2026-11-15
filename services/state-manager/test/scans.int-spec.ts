@@ -1,6 +1,6 @@
 import { CommunicationType, EliminationStatus, ROUTING_KEY } from '@window/contracts';
 import { type Database, migrate } from '@window/database';
-import { createTestDatabase } from '@window/database/testing';
+import { createInProcessDatabase } from '@window/database/testing';
 import { NonRetryableError } from '@window/messaging';
 import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 import { ScansService } from '../src/scans/scans.service.js';
@@ -211,7 +211,7 @@ describe('ScansService', () => {
 
 describe('migration 002-last-scan-received-at', () => {
   it('backfills the last scan time of existing endpoints, so a late report cannot replace it', async () => {
-    const db = await createTestDatabase();
+    const db = await createInProcessDatabase();
     try {
       await migrate(
         db,

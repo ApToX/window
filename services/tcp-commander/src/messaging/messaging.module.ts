@@ -24,7 +24,7 @@ import { SCHEMA } from '../database/migrations.js';
           url: config.rabbitmqUrl,
           queue: QUEUE.TcpCommander,
           // Handlers store commands in Postgres: an outage must delay messages, not park them.
-          isTransient: isDbUnavailable,
+          isDependencyOutage: isDbUnavailable,
           logger: new Logger(MessageBus.name),
         }),
     },

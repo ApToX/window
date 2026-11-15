@@ -165,12 +165,13 @@ RABBITMQ_URL=amqp://window:window@localhost:5672 npm run test:int -w @window/mes
 ```
 
 PGlite has a single connection, so it never runs two transactions at once. The concurrency tests
-(`test/*.postgres.int-spec.ts`: outbox relays sharing rows, racing scan requests, racing reports)
+(`*-concurrency.int-spec.ts`: outbox relays sharing rows, racing scan requests, racing reports;
+`connection-loss.int-spec.ts`: Postgres dropping connections)
 run only against a real Postgres server. Each test creates a throwaway database there and drops it
 afterwards:
 
 ```bash
-POSTGRES_TEST_URL=postgres://window:window@localhost:5432/window npm run test:int
+POSTGRES_SERVER_URL=postgres://window:window@localhost:5432/window npm run test:int
 ```
 
 End-to-end and client performance tests (`npm run test:perf`) run against the Docker stack with the

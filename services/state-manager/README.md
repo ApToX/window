@@ -103,7 +103,7 @@ included) and `last_contact_at` (the latest report, `hello` or terminate answer)
 processed between a report and its handling therefore never hides that report. Every comparison
 reads the endpoint row itself (`last_scan_received_at` is kept on it for that), because `ON
 CONFLICT DO UPDATE` re-reads the row after waiting on a concurrent report while a subquery would
-still see the older snapshot. `test/scans.postgres.int-spec.ts` covers this on a real Postgres.
+still see the older snapshot. `test/scans-concurrency.int-spec.ts` covers this on a real Postgres.
 
 Deploying migration `002-last-scan-received-at`: replace all state-manager instances at once
 rather than one by one. An older instance still running sets `last_scan_id` without

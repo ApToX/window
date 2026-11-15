@@ -1,4 +1,4 @@
-import { isDbUnavailable, isPermanentDbError } from './database.js';
+import { isDbUnavailable, isPermanentDbError } from './errors.js';
 
 const pgError = (code: string, message = 'error') => Object.assign(new Error(message), { code });
 
@@ -47,6 +47,10 @@ describe('isDbUnavailable', () => {
     ['a string', 'ECONNREFUSED'],
   ])('is false for %s', (_case, error) => {
     expect(isDbUnavailable(error)).toBe(false);
+  });
+
+  it('works as an array callback, which passes an index as the second argument', () => {
+    expect([new Error('x'), pgError('ECONNREFUSED')].some(isDbUnavailable)).toBe(true);
   });
 
   it('stops on an error that is its own cause', () => {

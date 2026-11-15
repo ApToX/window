@@ -30,7 +30,7 @@ async function run<T>(
  * An in-process Postgres (PGlite, Postgres compiled to WebAssembly) for integration tests.
  * It runs the same SQL as production without Docker.
  */
-export async function createTestDatabase(): Promise<Database> {
+export async function createInProcessDatabase(): Promise<Database> {
   const pglite = await PGlite.create();
 
   return {
@@ -44,13 +44,13 @@ export async function createTestDatabase(): Promise<Database> {
 }
 
 /** Server for the real-Postgres tests, e.g. `postgres://window:window@localhost:5433/window`. */
-export const POSTGRES_TEST_URL = process.env.POSTGRES_TEST_URL;
+export const POSTGRES_SERVER_URL = process.env.POSTGRES_SERVER_URL;
 
 /**
  * A new, empty database on a real Postgres server, for tests that need concurrent connections
  * (PGlite has one, so it never runs two transactions at once). `drop()` closes and deletes it.
  */
-export async function createPostgresTestDatabase(
+export async function createServerDatabase(
   serverUrl: string,
   maxConnections = 10,
 ): Promise<{ db: Database; drop: () => Promise<void> }> {

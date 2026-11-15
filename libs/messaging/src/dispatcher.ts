@@ -28,7 +28,7 @@ export interface MessageMeta {
   messageId?: string;
   /**
    * 0 on the first delivery, then 1, 2, … after each counted retry. A retry because a dependency
-   * was down (`isTransient`) keeps the count, so the same attempt can be delivered many times.
+   * was down (`isDependencyOutage`) keeps the count, so the same attempt can be delivered many times.
    */
   attempt: number;
 }
@@ -62,7 +62,7 @@ export class Dispatcher {
     private readonly maxRetries: number,
     private readonly logger: BusLogger,
     /** Failures that mean a dependency is down: retried without using up `maxRetries`. */
-    private readonly isTransient: (error: unknown) => boolean = () => false,
+    private readonly isDependencyOutage: (error: unknown) => boolean = () => false,
   ) {}
 
   async dispatch(message: ConsumeMessage): Promise<Outcome> {
@@ -94,16 +94,16 @@ export class Dispatcher {
       }
       // The message is fine and the dependency will return: parking it would drop accepted work
       // after any outage longer than the retry budget.
-      const transient = this.isTransient(error);
-      if (!transient && attempt >= this.maxRetries) {
+      const outage = this.isDependencyOutage(error);
+      if (!outage && attempt >= this.maxRetries) {
         return this.park(message, `${label}: gave up after ${attempt} retries: ${reason}`);
       }
 
       try {
-        await this.channel.retry(message, transient ? attempt : attempt + 1);
+        await this.channel.retry(message, outage ? attempt : attempt + 1);
         this.channel.ack(message);
         this.logger.warn(
-          transient
+          outage
             ? `${label}: dependency unavailable, retrying without counting an attempt: ${reason}`
             : `${label}: attempt ${attempt + 1} failed, retrying: ${reason}`,
         );

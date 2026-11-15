@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { type Database, migrate, OutboxRelay } from '@window/database';
-import { createTestDatabase } from '@window/database/testing';
+import { createInProcessDatabase } from '@window/database/testing';
 import request from 'supertest';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
 import { EndpointConnectionsService } from '../src/connections/endpoint-connections.service.js';
@@ -19,7 +19,7 @@ describe('POST /endpoints/:uuid/scan', () => {
   let commands: CommandsRepository;
 
   beforeAll(async () => {
-    db = await createTestDatabase();
+    db = await createInProcessDatabase();
     await migrate(db, SCHEMA, MIGRATIONS);
 
     const moduleRef = await Test.createTestingModule({

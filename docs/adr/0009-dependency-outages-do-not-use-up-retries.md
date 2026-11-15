@@ -14,7 +14,7 @@ those reports were effectively lost.
 
 ## Decision
 
-`MessageBus` takes an `isTransient(error)` predicate. A failure it recognises is retried through
+`MessageBus` takes an `isDependencyOutage(error)` predicate. A failure it recognises is retried through
 `Q.retry` like any other, but the attempt count is not increased, so it is never parked.
 state-manager and tcp-commander pass `isDbUnavailable` from `@window/database`: connection
 exceptions (SQLSTATE class 08), shutdown and start-up (57P01–57P03), too many connections (53300),

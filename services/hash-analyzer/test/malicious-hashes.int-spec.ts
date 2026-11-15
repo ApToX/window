@@ -1,6 +1,6 @@
 import { QUEUE, ROUTING_KEY } from '@window/contracts';
 import { type Database, migrate } from '@window/database';
-import { createTestDatabase } from '@window/database/testing';
+import { createInProcessDatabase } from '@window/database/testing';
 import type { MessageBus } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
 import { MaliciousHashesService } from '../src/malicious-hashes/malicious-hashes.service.js';
@@ -15,7 +15,7 @@ describe('MaliciousHashesService', () => {
   let service: MaliciousHashesService;
 
   beforeEach(async () => {
-    db = await createTestDatabase();
+    db = await createInProcessDatabase();
     await migrate(db, SCHEMA, MIGRATIONS);
     publish = vi.fn().mockResolvedValue(undefined);
     service = new MaliciousHashesService(

@@ -1,16 +1,16 @@
 import type { Database } from '../src/database.js';
 import { migrate } from '../src/migrate.js';
 import { enqueue, OutboxRelay, outboxMigration } from '../src/outbox.js';
-import { createPostgresTestDatabase, POSTGRES_TEST_URL } from '../src/testing.js';
+import { createServerDatabase, POSTGRES_SERVER_URL } from '../src/testing.js';
 
 const ROWS = 300;
 
-describe.skipIf(!POSTGRES_TEST_URL)('outbox on a real Postgres', () => {
+describe.skipIf(!POSTGRES_SERVER_URL)('outbox on a real Postgres', () => {
   let db: Database;
   let drop: () => Promise<void>;
 
   beforeEach(async () => {
-    ({ db, drop } = await createPostgresTestDatabase(POSTGRES_TEST_URL!));
+    ({ db, drop } = await createServerDatabase(POSTGRES_SERVER_URL!));
     await migrate(db, 'svc', [outboxMigration('svc')]);
     for (let i = 0; i < ROWS; i += 1) {
       await enqueue(db, 'svc', 'scan.persisted', { n: i });

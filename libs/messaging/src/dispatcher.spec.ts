@@ -75,14 +75,14 @@ describe('Dispatcher', () => {
   });
 
   it('keeps retrying a failure caused by a dependency being down, without using up attempts', async () => {
-    const down = Object.assign(new Error('database is starting up'), { transient: true });
+    const down = Object.assign(new Error('database is starting up'), { outage: true });
     const channel = { ack: vi.fn(), nack: vi.fn(), retry: vi.fn().mockResolvedValue(undefined) };
     const dispatcher = new Dispatcher(
       channel,
       new Map([['scan.received', () => Promise.reject(down)]]),
       3,
       silent,
-      (error) => (error as { transient?: boolean }).transient === true,
+      (error) => (error as { outage?: boolean }).outage === true,
     );
     // Well past the 3 allowed retries.
     const msg = message('{}', 'scan.received', 7);
