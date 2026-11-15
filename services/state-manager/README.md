@@ -105,6 +105,11 @@ reads the endpoint row itself (`last_scan_received_at` is kept on it for that), 
 CONFLICT DO UPDATE` re-reads the row after waiting on a concurrent report while a subquery would
 still see the older snapshot. `test/scans.postgres.int-spec.ts` covers this on a real Postgres.
 
+Deploying migration `002-last-scan-received-at`: replace all state-manager instances at once
+rather than one by one. An older instance still running sets `last_scan_id` without
+`last_scan_received_at`, so a newer one can briefly point an endpoint back at an older scan, until
+that endpoint's next report.
+
 **Transactional outbox.** Events are written to `state.outbox` in the same transaction as the data.
 `OutboxRelay` from `@window/database` publishes them with confirms. It polls every 1 s, and
 consumers nudge it right after a commit. It claims rows with `FOR UPDATE SKIP LOCKED`, so several

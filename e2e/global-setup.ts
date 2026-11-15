@@ -27,7 +27,14 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
  */
 async function warnIfBusy(baseURL: string): Promise<void> {
   const url = new URL('/api/endpoints?pageSize=100&sortBy=lastSeenAt&sortDir=desc', baseURL);
-  const page = (await (await fetch(url)).json()) as Page<EndpointSummary>;
+  const response = await fetch(url).catch(() => undefined);
+  if (!response?.ok) {
+    // Only a hint: the tests themselves report a broken endpoint list.
+    console.warn(`Could not check how busy the stack is (${response?.status ?? 'unreachable'})`);
+    return;
+  }
+  // Typed by the gateway's contract (the same Page<EndpointSummary> the UI reads).
+  const page = (await response.json()) as Page<EndpointSummary>;
   const recent = page.items.filter(
     (endpoint) => Date.now() - Date.parse(endpoint.lastSeenAt) < 30_000,
   ).length;

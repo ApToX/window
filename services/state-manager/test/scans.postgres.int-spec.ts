@@ -4,8 +4,6 @@ import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 import { ScansService } from '../src/scans/scans.service.js';
 import { ENDPOINT, scanEvent } from './fixtures.js';
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe.skipIf(!POSTGRES_TEST_URL)('ScansService on a real Postgres', () => {
   let db: Database;
   let drop: () => Promise<void>;
@@ -26,7 +24,25 @@ describe.skipIf(!POSTGRES_TEST_URL)('ScansService on a real Postgres', () => {
       'SELECT last_scan_id, last_seen_at FROM state.endpoints WHERE uuid = $1',
       [ENDPOINT],
     );
-    return rows[0]!;
+    return rows[0];
+  }
+
+  /** Resolves once `count` sessions of this database are blocked waiting for a lock. */
+  async function waitForLockWaiters(count: number): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const { rows } = await db.query<{ waiting: number }>(
+        `SELECT count(*)::int AS waiting FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+      );
+      if ((rows[0]?.waiting ?? 0) >= count) {
+        return;
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`Fewer than ${count} sessions waited for the lock within 10 s`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   }
 
   it('records a redelivered scan once when both copies are handled at the same time', async () => {
@@ -38,7 +54,7 @@ describe.skipIf(!POSTGRES_TEST_URL)('ScansService on a real Postgres', () => {
     const { rows } = await db.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM state.outbox',
     );
-    expect(rows[0]!.count).toBe(1);
+    expect(rows[0]?.count).toBe(1);
   });
 
   it('keeps the newest report as the last scan when an older one waits behind it', async () => {
@@ -46,19 +62,28 @@ describe.skipIf(!POSTGRES_TEST_URL)('ScansService on a real Postgres', () => {
     const newer = scanEvent({ receivedAt: '2026-11-02T10:02:00.000Z' });
     const older = scanEvent({ receivedAt: '2026-11-02T10:01:00.000Z' });
 
-    // Hold the endpoint row so both reports queue on it: the newer first, then the older.
-    let release!: () => void;
+    // Hold the endpoint row so both reports queue on it: the newer first, then the older. Each
+    // step waits until Postgres shows the report blocked on the lock, so the order is certain.
+    let openGate = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (openGate = resolve));
+    let rowLocked = (): void => undefined;
+    const held = new Promise<void>((resolve) => (rowLocked = resolve));
     const locked = db.transaction(async (tx) => {
       await tx.query('SELECT 1 FROM state.endpoints WHERE uuid = $1 FOR UPDATE', [ENDPOINT]);
-      await new Promise<void>((resolve) => (release = resolve));
+      rowLocked();
+      await gate;
     });
-    await pause(50);
-    const recordNewer = scans.recordScan(newer);
-    await pause(100);
-    const recordOlder = scans.recordScan(older);
-    await pause(100);
-    release();
-    await Promise.all([locked, recordNewer, recordOlder]);
+    try {
+      await Promise.race([held, locked]); // fails at once if the lock was never taken
+      const recordNewer = scans.recordScan(newer);
+      await waitForLockWaiters(1);
+      const recordOlder = scans.recordScan(older);
+      await waitForLockWaiters(2);
+      openGate();
+      await Promise.all([locked, recordNewer, recordOlder]);
+    } finally {
+      openGate(); // never leave the row locked, even when a step above failed
+    }
 
     expect(await endpointRow()).toEqual({
       last_scan_id: newer.scanId,

@@ -405,7 +405,7 @@ describe('two tcp-commander instances on one database', () => {
   });
 
   afterEach(async () => {
-    device.socket.destroy();
+    device?.socket.destroy(); // undefined when beforeEach failed; do not hide that error
     await Promise.all([holder.onModuleDestroy(), other.onModuleDestroy()]);
     await db.close();
   });

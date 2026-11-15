@@ -1,4 +1,5 @@
 import { BadRequestException, type PipeTransform } from '@nestjs/common';
+import { issueMessages } from '@window/contracts';
 import type { z } from 'zod';
 
 /**
@@ -11,9 +12,7 @@ export class ZodValidationPipe<T extends z.ZodType> implements PipeTransform<unk
   transform(value: unknown): z.output<T> {
     const result = this.schema.safeParse(value);
     if (!result.success) {
-      throw new BadRequestException(
-        result.error.issues.map((issue) => [...issue.path, issue.message].join(' ')),
-      );
+      throw new BadRequestException(issueMessages(result.error));
     }
     return result.data;
   }

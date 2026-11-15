@@ -113,7 +113,7 @@ describe('MaliciousHashesService', () => {
       instances.forEach((instance) => instance.onModuleDestroy());
     });
 
-    it('an added hash is matched by the other instance as soon as the add returns', async () => {
+    it('an added hash is matched by the other instance once the broadcast is delivered', async () => {
       const [first, second] = instances as [MaliciousHashesService, MaliciousHashesService];
       expect(second.filterMalicious([NEW_HASH])).toEqual([]);
 

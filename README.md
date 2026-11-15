@@ -111,7 +111,8 @@ npm run simulate
 
 Every setting is an environment variable with a default that suits local development. Each
 service checks its settings with a zod schema at startup and refuses to start on an invalid value
-(a port or duration that is not a positive whole number, an empty URL), naming the variable.
+(a port outside 1–65535, so `PORT=0` for a random port is refused; a duration that is not a
+positive whole number; an empty value), naming the variable.
 
 | Service       | Variable                    | Default | Meaning                                                    |
 | ------------- | --------------------------- | ------- | ---------------------------------------------------------- |

@@ -3,7 +3,8 @@
  * Chaos test: keeps endpoint traffic flowing while it kills, restarts and freezes the stack's
  * containers at random, then checks that every guarantee in docs/architecture.md held:
  *
- * - C1 no lost scan: every report the API accepted (202) is stored by state-manager.
+ * - C1 no lost scan: every report the API accepted (202) is stored by state-manager, and every
+ *      report was eventually accepted.
  * - C2 every stored scan is analysed (analyzed_at set) and its EICAR hash became a threat.
  * - C3 every threat was terminated: the endpoints answered every terminate, and every answer is
  *      recorded (status eliminated); no command is left open in tcp-commander.
@@ -16,7 +17,8 @@
  * are de-duplicated by commandId; TCP reconnects after any close.
  *
  * Run it only against a throwaway stack: it kills Postgres and RabbitMQ too. It drives the stack
- * through `docker compose`, so COMPOSE_PROJECT_NAME / COMPOSE_FILE select the stack.
+ * through `docker compose`, so COMPOSE_PROJECT_NAME / COMPOSE_FILE select the stack. On Ctrl-C or
+ * an error it puts the stack back (unpauses containers, reopens Postgres) before exiting.
  *
  *   docker compose up -d --build
  *   npm run chaos                          # DURATION_S=120 by default
@@ -27,11 +29,12 @@
  * MIN_DOWN_S / MAX_DOWN_S (2 / 12, per kill or pause), SETTLE_S (180, time allowed to converge),
  * TARGETS (all six), ACTIONS (kill,restart,pause,refuse; refuse closes Postgres to connections), SEED.
  *
- * Exit code 1 when a check fails. No dependencies; Node 22+ and the docker CLI.
+ * Exit code 1 when a check fails, 130 when interrupted. No dependencies; Node 22+ and the docker CLI.
  */
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { connect } from 'node:net';
+import { promisify } from 'node:util';
 
 const env = process.env;
 const API_URL = env.API_URL ?? 'http://localhost:3000/api';
@@ -50,29 +53,43 @@ const TARGETS = (
 ).split(',');
 
 const EICAR = '44d88612fea8a8f36de82e1278abb02f'; // seeded in hash-analyzer's list
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const log = (message) => console.log(`${new Date().toISOString().slice(11, 23)} ${message}`);
 
+/** Set on Ctrl-C or a crash: faults stop at once and the stack is put back. */
+let aborted = false;
+
+/** Like `sleep`, but returns early once the run is aborted. */
+async function wait(ms) {
+  const end = Date.now() + ms;
+  while (!aborted && Date.now() < end) await sleep(Math.min(250, end - Date.now()));
+}
+
 /** mulberry32: the fault sequence is reproducible with the same SEED. */
-let state = SEED;
+let rngState = SEED;
 function random() {
-  state = (state + 0x6d2b79f5) | 0;
-  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  rngState = (rngState + 0x6d2b79f5) | 0;
+  let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 const pick = (items) => items[Math.floor(random() * items.length)];
 const between = (min, max) => min + random() * (max - min);
 
-function compose(...args) {
-  return execFileSync('docker', ['compose', ...args], {
+const run = promisify(execFile);
+
+/** Runs `docker compose …` without blocking the event loop, so traffic keeps flowing meanwhile. */
+async function compose(...args) {
+  const { stdout } = await run('docker', ['compose', ...args], {
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+    timeout: 180_000, // longer than `up --wait`; a hung docker call must not hang the run
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return stdout.trim();
 }
 
-function sql(statement) {
-  return compose(
+async function psql(database, statement) {
+  const output = await compose(
     'exec',
     '-T',
     'postgres',
@@ -80,26 +97,34 @@ function sql(statement) {
     '-U',
     'window',
     '-d',
-    'window',
+    database,
     '-tAc',
     statement,
-  )
-    .split('\n')
-    .filter(Boolean);
+  );
+  return output.split('\n').filter(Boolean);
 }
+
+const sql = (statement) => psql('window', statement);
+/** As the superuser on the `postgres` database, so it works while `window` is closed. */
+const admin = (statement) => psql('postgres', statement);
 
 // ---------------------------------------------------------------------------------------------
 // Traffic: endpoints that follow the protocol
 // ---------------------------------------------------------------------------------------------
 
 const stats = { reports: 0, retries: 0, scanRequests: 0, duplicateCommands: 0, reconnects: 0 };
+/** Problems in the simulated endpoints themselves; each one fails the run. */
+const trafficErrors = [];
 let trafficOn = true;
+/** After this time a report stops retrying and counts as never accepted. */
+let giveUpAt = Infinity;
 
 class Endpoint {
   constructor() {
     this.uuid = randomUUID();
     /** scanId → whether it carried EICAR; only reports the API accepted. */
     this.accepted = new Map();
+    this.neverAccepted = 0;
     this.answered = new Set(); // commandIds already handled
     this.unacked = new Map(); // terminate answers waiting for an ack, by commandId
     this.buffer = '';
@@ -121,7 +146,13 @@ class Endpoint {
     socket.on('data', (chunk) => {
       const lines = (this.buffer + chunk.toString()).split('\n');
       this.buffer = lines.pop() ?? '';
-      for (const line of lines.filter(Boolean)) this.onFrame(JSON.parse(line));
+      for (const line of lines.filter(Boolean)) {
+        try {
+          this.onFrame(JSON.parse(line));
+        } catch (error) {
+          trafficErrors.push(`${this.uuid}: bad frame ${line.slice(0, 80)}: ${error.message}`);
+        }
+      }
     });
     socket.on('error', () => undefined);
     socket.on('close', () => {
@@ -161,7 +192,9 @@ class Endpoint {
           break;
         }
         this.answered.add(frame.commandId);
-        void this.report(frame.commandId);
+        this.report(frame.commandId).catch((error) =>
+          trafficErrors.push(`${this.uuid}: answering scan ${frame.commandId}: ${error.message}`),
+        );
         break;
       case 'ack':
         this.unacked.delete(frame.ref);
@@ -182,13 +215,16 @@ class Endpoint {
   }
 
   async reportLoop() {
-    while (trafficOn) {
+    while (trafficOn && !aborted) {
       await this.report();
       await sleep(700 + Math.random() * 600);
     }
   }
 
-  /** Sends one report (or a scan command's answer), retrying with the same scanId until 202. */
+  /**
+   * Sends one report (or a scan command's answer), retrying with the same scanId until 202 or
+   * until `giveUpAt`, when it counts as never accepted (a C1 failure).
+   */
   async report(commandId) {
     const malicious = Math.random() < 0.3;
     const body = {
@@ -199,12 +235,14 @@ class Endpoint {
       nextExpectedAt: this.nextExpectedAt(),
     };
     for (let delay = 200; ; delay = Math.min(delay * 2, 3_000)) {
-      try {
-        const response = await post('/scan-results', body);
-        if (response.status === 202) break;
-        if (response.status < 500) throw new Error(`report refused: ${response.status}`);
-      } catch (error) {
-        if (String(error.message).startsWith('report refused')) throw error;
+      if (aborted || Date.now() > giveUpAt) {
+        this.neverAccepted += 1;
+        return;
+      }
+      const response = await post('/scan-results', body).catch(() => undefined);
+      if (response?.status === 202) break;
+      if (response && response.status < 500) {
+        throw new Error(`report refused with ${response.status}: ${await response.text()}`);
       }
       stats.retries += 1;
       await sleep(delay);
@@ -230,10 +268,10 @@ async function post(path, body) {
 
 /** Asks for on-demand scans now and then, retrying until tcp-commander stored the command. */
 async function scanRequests(endpoints) {
-  while (trafficOn) {
+  while (trafficOn && !aborted) {
     await sleep(3_000);
     const uuid = endpoints[Math.floor(Math.random() * endpoints.length)].uuid;
-    for (let attempt = 0; attempt < 20 && trafficOn; attempt += 1) {
+    for (let attempt = 0; attempt < 20 && trafficOn && !aborted; attempt += 1) {
       const response = await post(`/endpoints/${uuid}/scan`).catch(() => undefined);
       if (response?.status === 202) {
         stats.scanRequests += 1;
@@ -249,83 +287,108 @@ async function scanRequests(endpoints) {
 // ---------------------------------------------------------------------------------------------
 
 const faults = [];
+/** The fault being applied, so healing waits for it instead of racing it. */
+let currentFault = Promise.resolve();
 
 async function chaos() {
   const until = Date.now() + DURATION_S * 1000;
-  while (Date.now() < until) {
-    await sleep(Math.min(between(0.5, 1.5) * FAULT_EVERY_S * 1000, until - Date.now()));
-    if (Date.now() >= until) break;
+  while (!aborted && Date.now() < until) {
+    await wait(Math.min(between(0.5, 1.5) * FAULT_EVERY_S * 1000, until - Date.now()));
+    if (aborted || Date.now() >= until) break;
     const target = pick(TARGETS);
     const picked = pick(ACTIONS);
     const action = picked === 'refuse' && target !== 'postgres' ? 'kill' : picked;
     const downMs = Math.round(between(MIN_DOWN_S, MAX_DOWN_S) * 1000);
     faults.push(`${action} ${target}`);
     log(`FAULT ${action} ${target}${action === 'restart' ? '' : ` for ${downMs} ms`}`);
-    try {
-      if (action === 'refuse') {
-        // Postgres up but refusing connections fails every query at once; a stopped container
-        // makes connects hang instead, which uses up no retries.
-        admin('ALTER DATABASE "window" ALLOW_CONNECTIONS false');
-        const end = Date.now() + downMs;
-        while (Date.now() < end) {
-          admin("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'window'");
-          await sleep(2_000);
-        }
-        admin('ALTER DATABASE "window" ALLOW_CONNECTIONS true');
-      } else if (action === 'kill') {
-        compose('kill', '-s', 'SIGKILL', target);
-        await sleep(downMs);
-        compose('start', target);
-      } else if (action === 'restart') {
-        compose('restart', '-t', '10', target);
-      } else {
-        compose('pause', target);
-        await sleep(downMs);
-        compose('unpause', target);
-      }
-    } catch (error) {
-      log(`fault command failed: ${error.message}`);
-    }
+    currentFault = applyFault(action, target, downMs).catch((error) =>
+      log(`fault command failed: ${error.message}`),
+    );
+    await currentFault;
   }
 }
 
-/** Runs SQL as the superuser on the `postgres` database, so it works while `window` is closed. */
-function admin(statement) {
-  compose('exec', '-T', 'postgres', 'psql', '-U', 'window', '-d', 'postgres', '-tAc', statement);
+async function applyFault(action, target, downMs) {
+  if (action === 'refuse') {
+    // Postgres up but refusing connections fails every query at once; a stopped container makes
+    // connects wait for the pool's connect timeout instead.
+    await admin('ALTER DATABASE "window" ALLOW_CONNECTIONS false');
+    try {
+      const end = Date.now() + downMs;
+      while (!aborted && Date.now() < end) {
+        await admin(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'window'",
+        );
+        await wait(2_000);
+      }
+    } finally {
+      await admin('ALTER DATABASE "window" ALLOW_CONNECTIONS true');
+    }
+  } else if (action === 'kill') {
+    await compose('kill', '-s', 'SIGKILL', target);
+    await wait(downMs);
+    await compose('start', target);
+  } else if (action === 'restart') {
+    await compose('restart', '-t', '10', target);
+  } else {
+    await compose('pause', target);
+    try {
+      await wait(downMs);
+    } finally {
+      await compose('unpause', target);
+    }
+  }
 }
 
 /** Puts every container back up, whatever the last fault left behind. */
-function heal() {
+async function heal() {
+  await currentFault;
   if (TARGETS.includes('postgres')) {
-    try {
-      admin('ALTER DATABASE "window" ALLOW_CONNECTIONS true');
-    } catch {
-      // Postgres is still starting; a refusal is never left behind by a kill, only by an abort.
-    }
+    await admin('ALTER DATABASE "window" ALLOW_CONNECTIONS true').catch(() => {
+      // Postgres is still starting after a kill; a kill never leaves the database closed.
+    });
   }
   for (const target of TARGETS) {
-    try {
-      compose('unpause', target);
-    } catch {
+    await compose('unpause', target).catch(() => {
       // Not paused.
-    }
+    });
   }
   try {
-    compose('up', '-d', '--wait', ...TARGETS);
+    await compose('up', '-d', '--wait', ...TARGETS);
   } catch (error) {
     // A service still connecting can fail its health check; the checks below wait for it anyway.
-    log(
-      `not every container is healthy yet: ${error.stderr?.toString().trim().split('\n').at(-1)}`,
-    );
+    log(`not every container is healthy yet: ${String(error.stderr).trim().split('\n').at(-1)}`);
   }
 }
+
+let healing;
+/** Heals once, however many paths (end of faults, Ctrl-C, a crash) ask for it. */
+const healOnce = () => (healing ??= heal());
+
+async function abort(reason, exitCode) {
+  if (aborted) return;
+  aborted = true;
+  log(`Aborting (${reason}); putting the stack back first`);
+  try {
+    await healOnce();
+  } catch (error) {
+    log(`could not put the stack back: ${error.message}`);
+  }
+  process.exit(exitCode);
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => void abort(signal, 130));
+}
+process.on('unhandledRejection', (error) => void abort(`unhandled: ${error?.stack ?? error}`, 1));
+process.on('uncaughtException', (error) => void abort(`crash: ${error.stack ?? error}`, 1));
 
 // ---------------------------------------------------------------------------------------------
 // Checks
 // ---------------------------------------------------------------------------------------------
 
 async function queueDepths() {
-  const rows = compose(
+  const output = await compose(
     'exec',
     '-T',
     'rabbitmq',
@@ -334,23 +397,27 @@ async function queueDepths() {
     'list_queues',
     'name',
     'messages',
-  )
+  );
+  return output
     .split('\n')
     .map((line) => line.trim().split(/\s+/))
-    .filter(([name]) => name?.startsWith('window.') && !name.startsWith('window.broadcast'));
-  return rows.map(([name, messages]) => ({ name, messages: Number(messages) }));
+    .filter(([name]) => name?.startsWith('window.') && !name.startsWith('window.broadcast'))
+    .map(([name, messages]) => ({ name, messages: Number(messages) }));
 }
 
 /** Returns the failed checks; empty once the system has converged. */
 async function check(endpoints) {
-  const failed = [];
+  const failed = [...trafficErrors.map((error) => `traffic: ${error}`)];
   const uuids = `'{${endpoints.map((e) => e.uuid).join(',')}}'::uuid[]`;
 
+  const neverAccepted = endpoints.reduce((sum, e) => sum + e.neverAccepted, 0);
+  if (neverAccepted) failed.push(`C1 ${neverAccepted} reports were never accepted (no 202)`);
+  const rows = await sql(
+    `SELECT id, analyzed_at IS NOT NULL, coalesce(malicious_count, -1) FROM state.scans
+      WHERE endpoint_uuid = ANY(${uuids})`,
+  );
   const scans = new Map(
-    sql(
-      `SELECT id, analyzed_at IS NOT NULL, coalesce(malicious_count, -1) FROM state.scans
-        WHERE endpoint_uuid = ANY(${uuids})`,
-    ).map((row) => {
+    rows.map((row) => {
       const [id, analyzed, malicious] = row.split('|');
       return [id, { analyzed: analyzed === 't', malicious: Number(malicious) }];
     }),
@@ -366,16 +433,16 @@ async function check(endpoints) {
   );
   if (wrong.length) failed.push(`C2 ${wrong.length} scans with a wrong threat count`);
 
-  const [pendingThreats] = sql(
+  const [pendingThreats] = await sql(
     `SELECT count(*) FROM state.threats WHERE endpoint_uuid = ANY(${uuids}) AND status <> 'eliminated'`,
   );
   if (Number(pendingThreats)) failed.push(`C3 ${pendingThreats} threats not eliminated`);
-  const [openCommands] = sql(
+  const [openCommands] = await sql(
     `SELECT count(*) FROM commander.commands WHERE endpoint_uuid = ANY(${uuids}) AND completed_at IS NULL`,
   );
   if (Number(openCommands)) failed.push(`C3 ${openCommands} commands still open`);
 
-  const [outbox] = sql(
+  const [outbox] = await sql(
     `SELECT (SELECT count(*) FROM state.outbox WHERE published_at IS NULL)
           + (SELECT count(*) FROM commander.outbox WHERE published_at IS NULL)`,
   );
@@ -390,7 +457,7 @@ async function check(endpoints) {
     failed.push(`C5 endpoint list unavailable (${response?.status ?? 'unreachable'})`);
   } else {
     const items = new Map((await response.json()).items.map((item) => [item.uuid, item]));
-    const [staleLastScan] = sql(
+    const [staleLastScan] = await sql(
       `SELECT count(*) FROM state.endpoints e
         WHERE uuid = ANY(${uuids}) AND last_scan_id IS DISTINCT FROM (
           SELECT id FROM state.scans s WHERE s.endpoint_uuid = e.uuid
@@ -416,7 +483,7 @@ async function parked() {
   for (const { name, messages } of await queueDepths()) {
     if (!name.endsWith('.parking') || messages === 0) continue;
     // Peeks through the management API from inside the container; requeue keeps the messages.
-    const peek = compose(
+    const peek = await compose(
       'exec',
       '-T',
       'rabbitmq',
@@ -444,15 +511,20 @@ const endpoints = Array.from({ length: ENDPOINTS }, () => new Endpoint());
 endpoints.forEach((endpoint) => endpoint.start());
 const requests = scanRequests(endpoints);
 
-await chaos();
-log('Faults stopped; bringing every container back up');
-heal();
+try {
+  await chaos();
+} finally {
+  log('Faults stopped; bringing every container back up');
+  await healOnce();
+}
+
+const deadline = Date.now() + SETTLE_S * 1000;
+giveUpAt = deadline;
 trafficOn = false;
 await Promise.all([requests, ...endpoints.map((endpoint) => endpoint.loop)]);
 log(`Traffic stopped: ${JSON.stringify(stats)}`);
 
 let failed = [];
-const deadline = Date.now() + SETTLE_S * 1000;
 for (;;) {
   failed = await check(endpoints).catch((error) => [`check failed: ${error.message}`]);
   if (failed.length === 0 || Date.now() > deadline) break;

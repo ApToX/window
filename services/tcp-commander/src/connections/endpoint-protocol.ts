@@ -39,7 +39,7 @@ export class FrameDecoder {
 }
 
 // Unlike the REST body, a frame's unknown fields are ignored (z.object, not z.strictObject).
-const endpointFrameSchema: z.ZodType<EndpointFrame> = z.discriminatedUnion(
+const endpointFrameSchema = z.discriminatedUnion(
   'type',
   [
     z.object({
@@ -66,7 +66,7 @@ const endpointFrameSchema: z.ZodType<EndpointFrame> = z.discriminatedUnion(
     }),
   ],
   { error: 'Unknown frame type' },
-);
+) satisfies z.ZodType<EndpointFrame, unknown>;
 
 /**
  * Parses and validates one line sent by an endpoint device.
@@ -84,7 +84,7 @@ export function parseEndpointFrame(line: string): EndpointFrame {
   if (!result.success) {
     const [issue] = result.error.issues;
     // An unknown or missing `type` is reported at path `type`; its message already says so.
-    const field = issue.code === 'invalid_union' ? '' : issue.path.join('.');
+    const field = issue.code === 'invalid_union' ? '' : issue.path.map(String).join('.');
     throw new ProtocolError(field ? `${field} ${issue.message}` : issue.message);
   }
   return result.data;

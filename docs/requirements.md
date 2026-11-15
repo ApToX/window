@@ -109,7 +109,8 @@ Answers to the questions asked so far, and how each is implemented.
 2. **Endpoint first seen over TCP.** It is registered on its first TCP `hello`
    (`endpoint.connected`).
 3. **Next expected time.** Set by the endpoint and reported to Window, which tracks it. It must
-   carry a timezone offset (`Z` or `±hh:mm`).
+   carry a timezone offset (`Z` or `±hh:mm`) and name a real calendar day: `2026-02-30` is refused,
+   where `Date.parse` alone would read it as 2 March.
 4. **Contact.** Any valid, identified communication: a scan report (REST or TCP), a TCP `hello` or
    `terminate_result`, and presence while connected.
 5. **Malicious list updates.** Over REST (`/api/malicious-hashes`).

@@ -72,7 +72,7 @@ test.describe('endpoint state', () => {
     await reportScan(request, { endpointUuid: randomUUID() });
     await endpoints.goto();
 
-    const sorted = (dir: string) =>
+    const sorted = (dir: 'asc' | 'desc') =>
       page.waitForResponse((response) => {
         const url = new URL(response.url());
         return (
@@ -83,7 +83,8 @@ test.describe('endpoint state', () => {
         );
       });
 
-    // The header state alone would pass with client-side sorting; the request proves the server sorts.
+    // The header state alone would pass with client-side sorting; the request shows the UI asks the
+    // server to sort (the server's own sorting is covered by state-manager's integration tests).
     const ascending = sorted('asc');
     await page.getByRole('button', { name: 'Threats', exact: true }).click();
     await ascending;
