@@ -29,19 +29,23 @@ export async function migrate(
        )`,
     );
 
-    const { rows } = await tx.query<{ id: string }>(`SELECT id FROM ${schema}.schema_migrations`);
-    const applied = new Set(rows.map((row) => row.id));
-    const ran: string[] = [];
+    const appliedResult = await tx.query<{ id: string }>(
+      `SELECT id FROM ${schema}.schema_migrations`,
+    );
+    const alreadyAppliedIds = new Set<string>();
+    for (const row of appliedResult.rows) {
+      alreadyAppliedIds.add(row.id);
+    }
 
+    const appliedNowIds: string[] = [];
     for (const migration of migrations) {
-      if (applied.has(migration.id)) {
+      if (alreadyAppliedIds.has(migration.id)) {
         continue;
       }
       await tx.query(migration.sql);
       await tx.query(`INSERT INTO ${schema}.schema_migrations (id) VALUES ($1)`, [migration.id]);
-      ran.push(migration.id);
+      appliedNowIds.push(migration.id);
     }
-
-    return ran;
+    return appliedNowIds;
   });
 }

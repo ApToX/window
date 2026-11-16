@@ -83,9 +83,9 @@ export class MessageBus {
       reconnectTimeInSeconds: 2,
     });
     connection.on('connect', () => this.logger.log('Connected to RabbitMQ'));
-    connection.on('disconnect', ({ err }) =>
-      this.logger.warn(`Disconnected from RabbitMQ: ${err?.message ?? 'unknown reason'}`),
-    );
+    connection.on('disconnect', ({ err }) => {
+      this.logger.warn(`Disconnected from RabbitMQ: ${err?.message ?? 'unknown reason'}`);
+    });
     this.connection = connection;
 
     this.publisher = connection.createChannel({
@@ -95,9 +95,15 @@ export class MessageBus {
     });
     await this.publisher.waitForConnect();
 
-    if (this.handlers.size > 0 || this.broadcastHandlers.size > 0) {
-      await this.startConsuming(connection);
+    const hasHandlers = this.handlers.size > 0 || this.broadcastHandlers.size > 0;
+    if (!hasHandlers) {
+      return;
     }
+
+    const consumer = connection.createChannel({ confirm: false });
+    this.consumer = consumer;
+    await this.consumeWorkQueue(consumer);
+    await this.consumeBroadcasts(consumer);
   }
 
   /** Publishes and resolves once the broker confirmed the message; rejects on timeout. */
@@ -119,20 +125,20 @@ export class MessageBus {
       throw new Error('MessageBus.start() has not been called');
     }
 
-    const broadcast = (BROADCAST_KEYS as readonly string[]).includes(routingKey);
-    await this.publisher.publish(
-      broadcast ? EXCHANGE.Broadcast : EXCHANGE.Events,
-      routingKey,
-      Buffer.from(JSON.stringify(payload)),
-      {
-        // Broadcasts are hints; losing one only delays a periodic cache refresh.
-        persistent: !broadcast,
-        contentType: 'application/json',
-        type: routingKey,
-        messageId: options.messageId ?? randomUUID(),
-        timestamp: Math.floor(Date.now() / 1000),
-      },
-    );
+    const isBroadcast = (BROADCAST_KEYS as readonly string[]).includes(routingKey);
+    let exchange: string = EXCHANGE.Events;
+    if (isBroadcast) {
+      exchange = EXCHANGE.Broadcast;
+    }
+
+    await this.publisher.publish(exchange, routingKey, Buffer.from(JSON.stringify(payload)), {
+      // Broadcasts are hints; losing one only delays a periodic cache refresh.
+      persistent: !isBroadcast,
+      contentType: 'application/json',
+      type: routingKey,
+      messageId: options.messageId ?? randomUUID(),
+      timestamp: Math.floor(Date.now() / 1000),
+    });
   }
 
   /** True while the connection to RabbitMQ is up; for readiness checks. */
@@ -151,43 +157,57 @@ export class MessageBus {
     await this.close();
   }
 
-  private async startConsuming(connection: AmqpConnectionManager): Promise<void> {
-    const consumer = connection.createChannel({ confirm: false });
-    this.consumer = consumer;
+  /** Competing consumption of this service's queue, with retries and parking. */
+  private async consumeWorkQueue(consumer: ChannelWrapper): Promise<void> {
+    const queue = this.options.queue;
+    if (!queue || this.handlers.size === 0) {
+      return;
+    }
 
-    const delivery: DeliveryChannel = {
+    const dispatcher = new Dispatcher(
+      this.deliveryChannel(consumer),
+      this.handlers,
+      this.options.maxRetries ?? 10,
+      this.logger,
+      this.options.isDependencyOutage,
+    );
+    await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
+      prefetch: this.prefetch(),
+    });
+  }
+
+  /** One exclusive queue per instance, so every instance sees every broadcast. */
+  private async consumeBroadcasts(consumer: ChannelWrapper): Promise<void> {
+    if (this.broadcastHandlers.size === 0) {
+      return;
+    }
+
+    const queue = this.broadcastQueueName();
+    await consumer.addSetup(async (channel: ConfirmChannel) => {
+      await channel.assertQueue(queue, { exclusive: true, autoDelete: true, durable: false });
+      for (const routingKey of this.broadcastHandlers.keys()) {
+        await channel.bindQueue(queue, EXCHANGE.Broadcast, routingKey);
+      }
+    });
+
+    // Broadcast handlers are never retried (0 retries): a failed hint is dropped and logged.
+    const dispatcher = new Dispatcher(
+      this.deliveryChannel(consumer),
+      this.broadcastHandlers,
+      0,
+      this.logger,
+    );
+    await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
+      prefetch: this.prefetch(),
+    });
+  }
+
+  private deliveryChannel(consumer: ChannelWrapper): DeliveryChannel {
+    return {
       ack: (message) => consumer.ack(message),
       nack: (message, allUpTo, requeue) => consumer.nack(message, allUpTo, requeue),
       retry: (message, attempt) => this.sendToRetry(message, attempt),
     };
-    const prefetch = this.options.prefetch ?? 20;
-
-    if (this.options.queue && this.handlers.size > 0) {
-      const dispatcher = new Dispatcher(
-        delivery,
-        this.handlers,
-        this.options.maxRetries ?? 10,
-        this.logger,
-        this.options.isDependencyOutage,
-      );
-      await consumer.consume(this.options.queue, (message) => void dispatcher.dispatch(message), {
-        prefetch,
-      });
-    }
-
-    if (this.broadcastHandlers.size > 0) {
-      // One exclusive queue per instance, so every instance sees every broadcast.
-      const queue = `${EXCHANGE.Broadcast}.${this.options.queue ?? 'publisher'}.${hostname()}.${randomUUID().slice(0, 8)}`;
-      await consumer.addSetup(async (channel: ConfirmChannel) => {
-        await channel.assertQueue(queue, { exclusive: true, autoDelete: true, durable: false });
-        for (const routingKey of this.broadcastHandlers.keys()) {
-          await channel.bindQueue(queue, EXCHANGE.Broadcast, routingKey);
-        }
-      });
-      // Broadcast handlers are never retried: a failed hint is dropped and logged.
-      const dispatcher = new Dispatcher(delivery, this.broadcastHandlers, 0, this.logger);
-      await consumer.consume(queue, (message) => void dispatcher.dispatch(message), { prefetch });
-    }
   }
 
   private async sendToRetry(message: ConsumeMessage, attempt: number): Promise<void> {
@@ -195,7 +215,7 @@ export class MessageBus {
       throw new Error('Retry requires a started bus with a work queue');
     }
 
-    const { properties } = message;
+    const properties = message.properties;
     await this.publisher.sendToQueue(retryQueue(this.options.queue), message.content, {
       persistent: true,
       contentType: properties.contentType,
@@ -204,5 +224,15 @@ export class MessageBus {
       timestamp: properties.timestamp,
       headers: { ...properties.headers, [RETRY_COUNT_HEADER]: attempt },
     });
+  }
+
+  private prefetch(): number {
+    return this.options.prefetch ?? 20;
+  }
+
+  private broadcastQueueName(): string {
+    const owner = this.options.queue ?? 'publisher';
+    const instanceSuffix = randomUUID().slice(0, 8);
+    return `${EXCHANGE.Broadcast}.${owner}.${hostname()}.${instanceSuffix}`;
   }
 }

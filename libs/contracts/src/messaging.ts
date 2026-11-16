@@ -9,7 +9,7 @@ import type {
   ScanReceivedEvent,
   ScanRequestedEvent,
   ThreatsDetectedEvent,
-} from './scan.js';
+} from './events.js';
 
 /** RabbitMQ exchanges. */
 export const EXCHANGE = {

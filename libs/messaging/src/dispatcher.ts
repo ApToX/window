@@ -87,34 +87,53 @@ export class Dispatcher {
       this.channel.ack(message);
       return 'acked';
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-
-      if (error instanceof NonRetryableError) {
-        return this.park(message, `${label}: ${reason}`);
-      }
-      // The message is fine and the dependency will return: parking it would drop accepted work
-      // after any outage longer than the retry budget.
-      const outage = this.isDependencyOutage(error);
-      if (!outage && attempt >= this.maxRetries) {
-        return this.park(message, `${label}: gave up after ${attempt} retries: ${reason}`);
-      }
-
-      try {
-        await this.channel.retry(message, outage ? attempt : attempt + 1);
-        this.channel.ack(message);
-        this.logger.warn(
-          outage
-            ? `${label}: dependency unavailable, retrying without counting an attempt: ${reason}`
-            : `${label}: attempt ${attempt + 1} failed, retrying: ${reason}`,
-        );
-        return 'retried';
-      } catch (retryError) {
-        // The broker is unreachable; leave the original where it is.
-        this.logger.error(`${label}: could not schedule a retry`, String(retryError));
-        this.channel.nack(message, false, true);
-        return 'requeued';
-      }
+      return this.settleFailedDelivery(message, label, attempt, error);
     }
+  }
+
+  /** Parks, retries, or (when even the retry cannot be scheduled) requeues a failed delivery. */
+  private async settleFailedDelivery(
+    message: ConsumeMessage,
+    label: string,
+    attempt: number,
+    error: unknown,
+  ): Promise<Outcome> {
+    const reason = errorMessageOf(error);
+
+    if (error instanceof NonRetryableError) {
+      return this.park(message, `${label}: ${reason}`);
+    }
+
+    // The message is fine and the dependency will return: parking it would drop accepted work
+    // after any outage longer than the retry budget. So an outage neither parks nor counts.
+    const isOutage = this.isDependencyOutage(error);
+    if (!isOutage && attempt >= this.maxRetries) {
+      return this.park(message, `${label}: gave up after ${attempt} retries: ${reason}`);
+    }
+
+    let nextAttempt = attempt + 1;
+    if (isOutage) {
+      nextAttempt = attempt;
+    }
+
+    try {
+      await this.channel.retry(message, nextAttempt);
+      this.channel.ack(message);
+    } catch (retryError) {
+      // The broker is unreachable; leave the original where it is.
+      this.logger.error(`${label}: could not schedule a retry`, String(retryError));
+      this.channel.nack(message, false, true);
+      return 'requeued';
+    }
+
+    if (isOutage) {
+      this.logger.warn(
+        `${label}: dependency unavailable, retrying without counting an attempt: ${reason}`,
+      );
+    } else {
+      this.logger.warn(`${label}: attempt ${attempt + 1} failed, retrying: ${reason}`);
+    }
+    return 'retried';
   }
 
   /** Rejecting without requeue dead-letters the message into the service's parking queue. */
@@ -123,4 +142,11 @@ export class Dispatcher {
     this.channel.nack(message, false, false);
     return 'parked';
   }
+}
+
+function errorMessageOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
 }
