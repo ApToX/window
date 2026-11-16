@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect } from '@playwright/test';
 import type {
   EliminationStatus,
@@ -7,23 +7,7 @@ import type {
   ScanResult,
   Threat,
 } from '@window/contracts';
-
-/** In hash-analyzer's seed list, so a report containing it has one threat. */
-export const EICAR_MD5 = '44d88612fea8a8f36de82e1278abb02f';
-
-export function randomHash(): string {
-  return randomBytes(32).toString('hex');
-}
-
-/** An ISO time `seconds` from now; negative for the past. */
-export function inSeconds(seconds: number): string {
-  return new Date(Date.now() + seconds * 1000).toISOString();
-}
-
-/** An ISO time `minutes` from now; negative for the past. */
-export function inMinutes(minutes: number): string {
-  return inSeconds(minutes * 60);
-}
+import { inMinutes } from './time';
 
 /** Reports a scan over REST the way an endpoint device does. Returns the scan id. */
 export async function reportScan(

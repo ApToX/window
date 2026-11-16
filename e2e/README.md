@@ -1,12 +1,43 @@
 # e2e
 
 Playwright tests that drive the Window UI in Chromium against a running stack, with test
-endpoints that report over REST and TCP (`support/endpoint-device.ts`). Each test creates fresh
+endpoints that report over REST and TCP (`helpers/endpoint-device.ts`). Each test creates fresh
 endpoint UUIDs, so runs can share a stack.
+
+## Project structure
+
+Organized after [E2E Tests Project Structure Organizing](https://medium.com/jagaad/e2e-tests-project-structure-organizing-c1b688e852a5):
+every kind of information has one folder, and specs only combine pages, helpers and data.
+
+```text
+e2e/
+├── specs/                      one feature per file: what is tested, in user terms
+├── pages/                      one page object per page: locators (built from selectors) and user actions
+├── helpers/                    code shared by specs: API client, TCP endpoint device, time, random data
+├── object-repository/          constants, never logic
+│   ├── application-content/    text the tests expect the app to show (per page, plus TCP error messages)
+│   ├── selectors/              how each page's elements are found: accessible names, per page
+│   └── test-data/              inputs the tests use: seeded hashes, URLs
+├── perf/                       client performance runs (own config)
+├── global-setup.ts
+└── playwright.config.ts
+```
+
+- **`specs/` is the article's `fixtures/`.** In TestCafe a fixture is a suite; in Playwright
+  "fixtures" are `test.extend` setup objects, so the suites folder is named `specs/` to avoid the
+  clash.
+- **Selectors are accessible names, not CSS.** Page objects pair them with an ARIA role
+  (`getByRole('button', { name: SELECTORS.REFRESH_BUTTON })`), so tests find elements as a user or a
+  screen reader does. Names that depend on the row (`Scan <uuid>`, `Show 1 threat`) are small
+  functions in the selectors file.
+- **Page objects expose locators and actions** (`requestScan`, `openThreats`, `add`) plus an
+  `isDisplayed` check; other assertions stay in the specs, where they say what the test proves.
+- File names are kebab-case with a role suffix: `endpoints-page.ts`,
+  `endpoints-page-selectors.ts`, `endpoints-page-content.ts`. Constants are `UPPER_SNAKE` objects.
 
 ## End-to-end tests
 
-`tests/*.spec.ts` cover threat detection and elimination, endpoint state, on-demand scans, the
+`specs/*.spec.ts` cover threat detection and elimination, endpoint state, on-demand scans, the
 malicious list, and the TCP channel's edge cases (`tcp-protocol.spec.ts`: bad and oversized frames,
 frames split across writes, hanging up right after a report, resend on reconnect, replaced
 connections). Run them against the Docker stack with the simulator **off**, so the test endpoints

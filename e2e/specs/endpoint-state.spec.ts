@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, type Response, test } from '@playwright/test';
-import type { SortDirection } from '@window/contracts';
-import { inMinutes, inSeconds, reportScan } from '../support/api';
-import { EndpointDevice } from '../support/endpoint-device';
-import { EndpointsPage } from '../support/pages';
+import { CommunicationType, type SortDirection } from '@window/contracts';
+import { reportScan } from '../helpers/api-client';
+import { EndpointDevice } from '../helpers/endpoint-device';
+import { inMinutes, inSeconds } from '../helpers/time';
+import { ENDPOINTS_PAGE_CONTENT as CONTENT } from '../object-repository/application-content/endpoints-page-content';
+import { EndpointsPage } from '../pages/endpoints-page';
 
 test.describe('endpoint state', () => {
   test('an endpoint first seen over TCP is registered, active while connected, unstable after', async ({
@@ -16,16 +18,16 @@ test.describe('endpoint state', () => {
 
     await endpoints.goto();
     await endpoints.eventually(() =>
-      expect(endpoints.stateOf(device.uuid)).toContainText('Active'),
+      expect(endpoints.stateOf(device.uuid)).toContainText(CONTENT.STATE_ACTIVE),
     );
     await expect(endpoints.connectedIcon(device.uuid)).toBeVisible();
-    await expect(endpoints.nextExpectedOf(device.uuid)).toHaveText('—');
-    await expect(endpoints.row(device.uuid)).toContainText('TCP');
+    await expect(endpoints.nextExpectedOf(device.uuid)).toHaveText(CONTENT.NO_NEXT_EXPECTED_TIME);
+    await expect(endpoints.row(device.uuid)).toContainText(CommunicationType.Tcp);
 
     await device.disconnect();
 
     await endpoints.eventually(() =>
-      expect(endpoints.stateOf(device.uuid)).toContainText('Unstable'),
+      expect(endpoints.stateOf(device.uuid)).toContainText(CONTENT.STATE_UNSTABLE),
     );
     await expect(endpoints.connectedIcon(device.uuid)).toBeHidden();
   });
@@ -40,7 +42,7 @@ test.describe('endpoint state', () => {
 
     await endpoints.goto();
     await endpoints.eventually(() =>
-      expect(endpoints.stateOf(device.uuid)).toContainText('Active'),
+      expect(endpoints.stateOf(device.uuid)).toContainText(CONTENT.STATE_ACTIVE),
     );
     await expect(endpoints.connectedIcon(device.uuid)).toBeVisible();
 
@@ -52,14 +54,18 @@ test.describe('endpoint state', () => {
     request,
   }) => {
     const endpoints = new EndpointsPage(page);
-    const uuid = randomUUID();
-    await reportScan(request, { endpointUuid: uuid, nextExpectedAt: inSeconds(4) });
+    const endpointUuid = randomUUID();
+    await reportScan(request, { endpointUuid, nextExpectedAt: inSeconds(4) });
 
     await endpoints.goto();
-    await endpoints.eventually(() => expect(endpoints.stateOf(uuid)).toContainText('Active'));
-    await expect(endpoints.row(uuid)).toContainText('REST');
+    await endpoints.eventually(() =>
+      expect(endpoints.stateOf(endpointUuid)).toContainText(CONTENT.STATE_ACTIVE),
+    );
+    await expect(endpoints.row(endpointUuid)).toContainText(CommunicationType.Rest);
 
-    await endpoints.eventually(() => expect(endpoints.stateOf(uuid)).toContainText('Unstable'));
+    await endpoints.eventually(() =>
+      expect(endpoints.stateOf(endpointUuid)).toContainText(CONTENT.STATE_UNSTABLE),
+    );
   });
 
   test('the table sorts on the server when a column header is clicked', async ({
@@ -69,20 +75,18 @@ test.describe('endpoint state', () => {
     const endpoints = new EndpointsPage(page);
     await reportScan(request, { endpointUuid: randomUUID() });
     await endpoints.goto();
-    const threatsHeader = page.getByRole('columnheader', { name: 'Threats' });
-    const threatsSortButton = page.getByRole('button', { name: 'Threats', exact: true });
 
     // The header state alone would pass with client-side sorting; the request shows the UI asks the
     // server to sort (the server's own sorting is covered by state-manager's integration tests).
     const ascendingRequest = waitForThreatsSortRequest(page, 'asc');
-    await threatsSortButton.click();
+    await endpoints.sortByThreats();
     await ascendingRequest;
-    await expect(threatsHeader).toHaveAttribute('aria-sort', 'ascending');
+    await expect(endpoints.threatsColumnHeader).toHaveAttribute('aria-sort', 'ascending');
 
     const descendingRequest = waitForThreatsSortRequest(page, 'desc');
-    await threatsSortButton.click();
+    await endpoints.sortByThreats();
     await descendingRequest;
-    await expect(threatsHeader).toHaveAttribute('aria-sort', 'descending');
+    await expect(endpoints.threatsColumnHeader).toHaveAttribute('aria-sort', 'descending');
   });
 });
 

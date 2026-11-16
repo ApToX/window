@@ -1,7 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { EICAR_MD5, randomHash, reportScan } from '../support/api';
-import { EndpointDevice } from '../support/endpoint-device';
-import { EndpointsPage } from '../support/pages';
+import { CommunicationType } from '@window/contracts';
+import { reportScan } from '../helpers/api-client';
+import { EndpointDevice } from '../helpers/endpoint-device';
+import { randomHash } from '../helpers/random';
+import { ENDPOINTS_PAGE_CONTENT as CONTENT } from '../object-repository/application-content/endpoints-page-content';
+import { SEEDED_MALICIOUS_HASHES } from '../object-repository/test-data/hashes';
+import { EndpointsPage } from '../pages/endpoints-page';
+
+const { EICAR_MD5 } = SEEDED_MALICIOUS_HASHES;
 
 test.describe('threat detection and elimination', () => {
   let device: EndpointDevice;
@@ -31,11 +37,10 @@ test.describe('threat detection and elimination', () => {
 
     await endpoints.goto();
     await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 1)).toBeVisible());
-    await expect(endpoints.row(device.uuid)).toContainText('REST');
+    await expect(endpoints.row(device.uuid)).toContainText(CommunicationType.Rest);
 
-    const dialog = await endpoints.openThreats(device.uuid);
-    const eicarRow = dialog.getByRole('row').filter({ hasText: EICAR_MD5 });
-    await expect(eicarRow).toContainText('Pending');
+    await endpoints.openThreats(device.uuid);
+    await expect(endpoints.threatRow(EICAR_MD5)).toContainText(CONTENT.THREAT_PENDING);
 
     device.send({
       type: 'terminate_result',
@@ -46,10 +51,14 @@ test.describe('threat detection and elimination', () => {
     await expect(device.next('ack')).resolves.toEqual({ type: 'ack', ref: terminate.commandId });
 
     // The dialog keeps polling while open.
-    await expect(eicarRow).toContainText('Eliminated', { timeout: 20_000 });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(endpoints.threatRow(EICAR_MD5)).toContainText(CONTENT.THREAT_ELIMINATED, {
+      timeout: 20_000,
+    });
+    await endpoints.closeThreats();
     // The answer arrived over TCP, so that is the last communication now.
-    await endpoints.eventually(() => expect(endpoints.row(device.uuid)).toContainText('TCP'));
+    await endpoints.eventually(() =>
+      expect(endpoints.row(device.uuid)).toContainText(CommunicationType.Tcp),
+    );
   });
 
   test('a clean report resets the threat count to 0', async ({ page, request }) => {
@@ -63,9 +72,9 @@ test.describe('threat detection and elimination', () => {
     await reportScan(request, { endpointUuid: device.uuid, hashes: [randomHash()] });
 
     await endpoints.eventually(() =>
-      expect(endpoints.threatsButton(device.uuid, 0)).toHaveText('0'),
+      expect(endpoints.threatsButton(device.uuid, 0)).toHaveText(CONTENT.ZERO_THREATS),
     );
-    const dialog = await endpoints.openThreats(device.uuid);
-    await expect(dialog).toContainText('No malicious files in the last scan.');
+    await endpoints.openThreats(device.uuid);
+    await expect(endpoints.threatsDialog).toContainText(CONTENT.NO_THREATS_IN_LAST_SCAN);
   });
 });

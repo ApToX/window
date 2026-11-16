@@ -1,7 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { EICAR_MD5, reportScan, requestScan } from '../support/api';
-import { EndpointDevice } from '../support/endpoint-device';
-import { EndpointsPage } from '../support/pages';
+import { reportScan, requestScan } from '../helpers/api-client';
+import { EndpointDevice } from '../helpers/endpoint-device';
+import { ENDPOINTS_PAGE_CONTENT as CONTENT } from '../object-repository/application-content/endpoints-page-content';
+import { SEEDED_MALICIOUS_HASHES } from '../object-repository/test-data/hashes';
+import { EndpointsPage } from '../pages/endpoints-page';
+
+const { EICAR_MD5 } = SEEDED_MALICIOUS_HASHES;
 
 test.describe('on-demand scans', () => {
   test('a scan requested in the UI reaches the endpoint over TCP and is answered over REST', async ({
@@ -16,7 +20,7 @@ test.describe('on-demand scans', () => {
 
     await endpoints.requestScan(device.uuid);
 
-    await expect(page.getByText(/^Scan sent to/)).toBeVisible();
+    await expect(page.getByText(CONTENT.SCAN_SENT_NOTICE)).toBeVisible();
     const scan = await device.next('scan');
 
     // The answer goes over REST and names the command it answers.
@@ -50,7 +54,7 @@ test.describe('on-demand scans', () => {
     await endpoints.eventually(() => expect(endpoints.row(device.uuid)).toBeVisible());
 
     await endpoints.requestScan(device.uuid);
-    await expect(page.getByText(/^Scan queued for/)).toBeVisible();
+    await expect(page.getByText(CONTENT.SCAN_QUEUED_NOTICE)).toBeVisible();
     await expect(endpoints.scanButton(device.uuid)).toBeDisabled();
     expect((await requestScan(request, device.uuid)).alreadyPending).toBe(true);
 
@@ -60,7 +64,7 @@ test.describe('on-demand scans', () => {
       const otherUsersEndpoints = new EndpointsPage(otherUsersPage);
       await otherUsersEndpoints.goto();
       await otherUsersEndpoints.eventually(() =>
-        expect(otherUsersEndpoints.row(device.uuid)).toContainText('Scan queued'),
+        expect(otherUsersEndpoints.row(device.uuid)).toContainText(CONTENT.SCAN_QUEUED_STATUS),
       );
       await expect(otherUsersEndpoints.scanButton(device.uuid)).toBeDisabled();
     } finally {

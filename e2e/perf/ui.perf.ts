@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { randomHash, removeMaliciousHash, reportScan } from '../support/api';
-import { EndpointsPage, MaliciousHashesPage } from '../support/pages';
+import { removeMaliciousHash, reportScan } from '../helpers/api-client';
+import { randomHash } from '../helpers/random';
+import { EndpointsPage } from '../pages/endpoints-page';
+import { MaliciousHashesPage } from '../pages/malicious-hashes-page';
 import { type PhaseReport, PerfProbe } from './probe';
 
 /** Long enough for three of the UI's 10 s refreshes. */

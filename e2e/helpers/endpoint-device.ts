@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import type { WindowFrame } from '@window/contracts';
-
-const TCP_HOST = process.env.E2E_TCP_HOST ?? 'localhost';
-const TCP_PORT = Number(process.env.E2E_TCP_PORT ?? 4000);
+import { TCP_SERVER } from '../object-repository/test-data/urls';
 
 type FrameOf<T extends WindowFrame['type']> = Extract<WindowFrame, { type: T }>;
 
@@ -37,7 +35,7 @@ export class EndpointDevice {
 
   /** Opens the TCP connection without saying hello. */
   async open(): Promise<void> {
-    const socket = connect(TCP_PORT, TCP_HOST);
+    const socket = connect(TCP_SERVER.PORT, TCP_SERVER.HOST);
     this.socket = socket;
     socket.setNoDelay(true);
     this.closedPromise = new Promise((resolve) => socket.once('close', () => resolve()));

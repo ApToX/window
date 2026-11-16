@@ -1,7 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { randomHash, removeMaliciousHash, reportScan } from '../support/api';
-import { EndpointDevice } from '../support/endpoint-device';
-import { EndpointsPage, MaliciousHashesPage } from '../support/pages';
+import { removeMaliciousHash, reportScan } from '../helpers/api-client';
+import { EndpointDevice } from '../helpers/endpoint-device';
+import { randomHash } from '../helpers/random';
+import { MALICIOUS_HASHES_PAGE_CONTENT as CONTENT } from '../object-repository/application-content/malicious-hashes-page-content';
+import { HASH_DESCRIPTIONS } from '../object-repository/test-data/hashes';
+import { EndpointsPage } from '../pages/endpoints-page';
+import { MaliciousHashesPage } from '../pages/malicious-hashes-page';
 
 test.describe('malicious hash list', () => {
   const hash = randomHash();
@@ -20,14 +24,14 @@ test.describe('malicious hash list', () => {
     await device.connect();
 
     await hashes.goto();
-    await hashes.add(hash, 'E2E dropper');
-    await expect(page.getByText(/^Hash added/)).toBeVisible();
-    await expect(hashes.row(hash)).toContainText('E2E dropper');
+    await hashes.add(hash, HASH_DESCRIPTIONS.E2E_DROPPER);
+    await expect(page.getByText(CONTENT.HASH_ADDED_NOTICE)).toBeVisible();
+    await expect(hashes.row(hash)).toContainText(HASH_DESCRIPTIONS.E2E_DROPPER);
 
     await reportScan(request, { endpointUuid: device.uuid, hashes: [hash] });
     expect(await device.next('terminate')).toMatchObject({ hashes: [hash] });
 
-    await page.getByRole('tab', { name: 'Endpoints' }).click();
+    await endpoints.openTab();
     await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 1)).toBeVisible());
 
     await hashes.goto();
@@ -35,7 +39,7 @@ test.describe('malicious hash list', () => {
     await expect(hashes.row(hash)).toBeHidden();
 
     await reportScan(request, { endpointUuid: device.uuid, hashes: [hash] });
-    await page.getByRole('tab', { name: 'Endpoints' }).click();
+    await endpoints.openTab();
     await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 0)).toBeVisible());
     await device.disconnect();
   });
@@ -44,13 +48,9 @@ test.describe('malicious hash list', () => {
     const hashes = new MaliciousHashesPage(page);
     await hashes.goto();
 
-    await page.getByRole('button', { name: 'Add hash' }).click();
-    const dialog = page.getByRole('dialog');
-    const hashField = dialog.getByRole('textbox', { name: /^Hash/ });
-    await hashField.fill('not-a-hash');
-    await dialog.getByRole('button', { name: 'Add hash' }).click();
+    await hashes.submitHash('not-a-hash');
 
-    await expect(hashField).toHaveAttribute('aria-invalid', 'true');
-    await expect(dialog).toBeVisible();
+    await expect(hashes.hashField).toHaveAttribute('aria-invalid', 'true');
+    await expect(hashes.dialog).toBeVisible();
   });
 });
