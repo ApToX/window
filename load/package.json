@@ -1,0 +1,20 @@
+{
+  "name": "@window/load",
+  "version": "1.0.0",
+  "description": "Load tests: k6 drives the REST API of the running Docker stack and measures throughput, latency and end-to-end pipeline time.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "docker compose --profile load run --rm --no-deps -e PROFILE=smoke k6 run --summary-export results/mixed-smoke.json tests/mixed.ts",
+    "ingestion": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/ingestion.json tests/ingestion.ts",
+    "dashboard": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/dashboard.json tests/dashboard.ts",
+    "hash-list": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/hash-list.json tests/hash-list.ts",
+    "mixed": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/mixed.json tests/mixed.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/k6": "^2.3.1",
+    "@window/contracts": "*",
+    "typescript": "^6.0.3"
+  }
+}

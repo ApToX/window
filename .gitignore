@@ -33,6 +33,10 @@ e2e/playwright-report/
 e2e/perf-report/
 e2e/perf-results/
 
+# k6 run summaries
+load/results/*
+!load/results/.gitkeep
+
 # claude scratch screenshots
 .claude/screenshots/
 

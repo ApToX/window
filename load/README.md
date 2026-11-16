@@ -1,0 +1,140 @@
+# load
+
+[k6](https://grafana.com/docs/k6/) load tests of Window's REST API. They run in the
+`grafana/k6:2.4.0` image from the `load` Compose profile, inside the Compose network, so no k6
+install is needed. They target a stack that is already running.
+
+## Run
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+npm run test:load:smoke
+```
+
+```bash
+PROFILE=load npm run test:load
+```
+
+Use a throwaway stack with the simulator **off**. Every report creates or updates an endpoint and
+stores a scan, malicious reports leave `terminate` commands waiting for endpoints that never
+connect, and none of it is cleaned up. Malicious hashes the tests add are marked `load-test` and
+removed in the same iteration. Don't run a load test alongside `npm run test:perf`, which measures
+the browser's CPU.
+
+| Command (from the root)           | Script (`load/tests/`) | Load                                                          |
+| --------------------------------- | ---------------------- | ------------------------------------------------------------- |
+| `npm run test:load`               | `mixed.ts`             | All scenarios at once, with the selected `PROFILE`            |
+| `npm run test:load:smoke`         | `mixed.ts`             | All scenarios at once, always the `smoke` profile             |
+| `npm run ingestion -w @window/load` | `ingestion.ts`       | Scan reports plus pipeline probes                             |
+| `npm run dashboard -w @window/load` | `dashboard.ts`       | Dashboard readers, after one seeding report per endpoint      |
+| `npm run hash-list -w @window/load` | `hash-list.ts`       | Malicious list changes                                        |
+
+The run prints k6's summary and writes it as JSON to `load/results/<script>.json` (ignored by git).
+A run exits non-zero when any budget below is broken.
+
+## Profiles
+
+`PROFILE` picks how hard a run pushes (default `smoke`). The values are in
+[`config/profiles.ts`](config/profiles.ts).
+
+| Profile  | Scan reports                                  | Dashboard readers   | List changes | Fleet  | Length  |
+| -------- | --------------------------------------------- | ------------------- | ------------ | ------ | ------- |
+| `smoke`  | 5/s                                           | 2                   | 1 per 5 s    | 20     | 30 s    |
+| `load`   | 50/s                                          | 20                  | 1 per 5 s    | 1,000  | 5 min   |
+| `stress` | ramps 10 → 100 → 300 → 600/s, then down to 0  | ramps to 50         | 1/s          | 5,000  | 9 min   |
+| `soak`   | 20/s                                          | 10                  | 1 per 30 s   | 1,000  | 1 h     |
+
+Every profile also runs one or two pipeline probes for the whole run.
+
+## Scenarios
+
+| Scenario (`scenarios/`)  | What one iteration does                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `scan-ingestion.ts`      | A random endpoint of the fleet reports a scan of 1–10 files; 5% of reports contain EICAR, so the whole chain runs for them |
+| `pipeline-latency.ts`    | A new endpoint reports EICAR, then the probe polls its threats every 250 ms until one shows up (`scan_to_threat_ms`)        |
+| `dashboard-reads.ts`     | The default endpoint list, another sort, another page, then the threats of an endpoint that has some, 2–5 s apart          |
+| `hash-list-changes.ts`   | Adds a random hash to the malicious list and removes it again                                                              |
+
+Reports arrive at a fixed rate (k6's arrival-rate executors) whatever the response times, as a real
+fleet does. api-gateway answers `202` as soon as RabbitMQ holds a report, so the report latency alone
+cannot show the services falling behind: `scan_to_threat_ms` does. It covers the report, state-manager
+storing it, hash-analyzer's verdicts, state-manager storing the threat, and the threat readable over
+the API.
+
+## Budgets
+
+In [`config/thresholds.ts`](config/thresholds.ts). Each test checks the budgets of the scenarios it
+runs.
+
+| Metric                                                      | Budget          |
+| ----------------------------------------------------------- | --------------- |
+| Failed requests (`http_req_failed`)                         | under 1%        |
+| Checks (status codes and bodies)                            | over 99%        |
+| `POST /api/scan-results`, p95                               | under 500 ms    |
+| `GET /api/endpoints`, p95                                   | under 800 ms    |
+| `GET /api/endpoints/:uuid/threats`, p95                     | under 500 ms    |
+| `POST` and `DELETE /api/malicious-hashes`, p95              | under 2 s       |
+| `scan_to_threat_ms`, p95                                    | under 5 s       |
+| `pipeline_timeouts` (threat not visible within 30 s)        | 0               |
+
+Requests are tagged by route (`name`), so the summary and the budgets group them by route rather
+than by URL.
+
+## Current results
+
+Measured on Docker Desktop, one instance of each service:
+
+- **`smoke` passes.** p95: reports 43 ms, endpoint list 163 ms, list changes 180 ms, report to
+  threat 339 ms.
+- **`load` (50 reports/s) fails `pipeline_timeouts`** by design of the current code; every request
+  budget passes with room to spare (report p95 50 ms, list p95 33 ms, 0 of 21,196 requests failed).
+  state-manager's outbox relay publishes one row at a time and waits for RabbitMQ's confirm before
+  the next. It kept up for about two minutes (about 3,500 rows a minute), then fell to 1,500–2,100
+  rows a minute while about 3,100 were written. Verdicts waited up to about 100 s, and 6 probes did
+  not see their threat within 30 s. Nothing was lost: the backlog drained within about 20 s of the
+  load stopping, with no retried or parked message. Publishing a batch and then awaiting its confirms
+  together would lift this ceiling.
+
+The probe that found this is `scan_to_threat_ms`: api-gateway's own latency stayed flat throughout,
+because a report is accepted as soon as RabbitMQ holds it.
+
+## Layout
+
+```text
+load/
+├── config/
+│   ├── profiles.ts         smoke, load, stress and soak: rates, users, fleet size, length
+│   ├── thresholds.ts       budgets, grouped by scenario
+│   └── targets.ts          api-gateway's URL (BASE_URL)
+├── helpers/
+│   ├── api-client.ts       typed calls to api-gateway, each tagged with its route
+│   └── test-data.ts        endpoint fleet, scan reports, random hashes, think time
+├── scenarios/              one function per user journey (the scenario's exec)
+├── tests/                  runnable k6 scripts: options (scenarios + budgets), setup, exports
+└── results/                run summaries (ignored)
+```
+
+k6 runs the `.ts` files itself (no build step), so imports inside `load/` keep their `.ts`
+extension. Request and response shapes come from `@window/contracts` with `import type`, which k6
+drops before it runs a file. `npm run typecheck -w @window/load` checks them against the contracts and
+`@types/k6`.
+
+## Settings
+
+| Variable   | Default                  | Purpose                                                        |
+| ---------- | ------------------------ | -------------------------------------------------------------- |
+| `PROFILE`  | `smoke`                  | How hard the run pushes                                        |
+| `BASE_URL` | `http://api-gateway:3000` in Compose, `http://localhost:3000` otherwise | api-gateway, without `/api`        |
+
+With k6 installed on the host, the scripts also run directly: `k6 run load/tests/mixed.ts`.
+
+## Not covered
+
+- **The TCP channel.** k6 has no raw TCP client (only HTTP, WebSockets and gRPC), so connection load
+  (`hello`, presence, `terminate` delivery) stays with the endpoint simulator and the chaos test. A
+  custom k6 build with a TCP extension (xk6) could add it.
+- **Several instances.** The tests drive whatever the stack runs; scale it first, for example
+  `docker compose up -d --scale hash-analyzer=3`.
