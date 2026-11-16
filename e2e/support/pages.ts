@@ -10,6 +10,11 @@ export class EndpointsPage {
     await expect(this.page.getByRole('heading', { name: 'Endpoints' })).toBeVisible();
   }
 
+  /** Clicks Refresh and re-checks `assertion` until it passes, instead of waiting for polling. */
+  eventually(assertion: () => Promise<void>, timeout?: number): Promise<void> {
+    return eventually(this.page, assertion, timeout);
+  }
+
   row(uuid: string): Locator {
     return this.page
       .getByRole('table', { name: 'Endpoints' })
@@ -17,17 +22,28 @@ export class EndpointsPage {
       .filter({ has: this.page.getByText(uuid, { exact: true }) });
   }
 
-  eventually(assertion: () => Promise<void>, timeout?: number): Promise<void> {
-    return eventually(this.page, assertion, timeout);
-  }
-
   /** The state cell; its text starts with the state, followed by the connection icon's title. */
   stateOf(uuid: string): Locator {
     return this.row(uuid).getByRole('cell').nth(1);
   }
 
+  nextExpectedOf(uuid: string): Locator {
+    return this.row(uuid).getByRole('cell').nth(3);
+  }
+
   connectedIcon(uuid: string): Locator {
     return this.row(uuid).getByRole('img', { name: 'Connected over TCP' });
+  }
+
+  /** The threat count button, named after the count it shows ("Show 1 threat"). */
+  threatsButton(uuid: string, threatsCount: number): Locator {
+    let name = `Show ${threatsCount} threats`;
+    if (threatsCount === 0) {
+      name = 'Show threats';
+    } else if (threatsCount === 1) {
+      name = 'Show 1 threat';
+    }
+    return this.row(uuid).getByRole('button', { name });
   }
 
   async openThreats(uuid: string): Promise<Locator> {
@@ -58,6 +74,15 @@ export class MaliciousHashesPage {
     await expect(this.page.getByRole('heading', { name: 'Malicious hashes' })).toBeVisible();
   }
 
+  /** Clicks Refresh and re-checks `assertion` until it passes, instead of waiting for polling. */
+  eventually(assertion: () => Promise<void>, timeout?: number): Promise<void> {
+    return eventually(this.page, assertion, timeout);
+  }
+
+  row(hash: string): Locator {
+    return this.page.getByRole('row').filter({ hasText: hash });
+  }
+
   async add(hash: string, description: string): Promise<void> {
     await this.page.getByRole('button', { name: 'Add hash' }).click();
     const dialog = this.page.getByRole('dialog');
@@ -71,17 +96,8 @@ export class MaliciousHashesPage {
     await this.page.getByRole('button', { name: `Remove ${hash}` }).click();
     await this.page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   }
-
-  row(hash: string): Locator {
-    return this.page.getByRole('row').filter({ hasText: hash });
-  }
-
-  eventually(assertion: () => Promise<void>, timeout?: number): Promise<void> {
-    return eventually(this.page, assertion, timeout);
-  }
 }
 
-/** Re-runs `assertion` after clicking Refresh until it passes, instead of waiting for polling. */
 async function eventually(
   page: Page,
   assertion: () => Promise<void>,

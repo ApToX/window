@@ -14,12 +14,15 @@ type FrameOf<T extends WindowFrame['type']> = Extract<WindowFrame, { type: T }>;
 export class EndpointDevice {
   readonly uuid: string;
   private socket?: Socket;
-  private buffer = '';
-  private readonly frames: WindowFrame[] = [];
+  /** Bytes after the last newline: the start of a frame whose end has not arrived yet. */
+  private partialLine = '';
+  /** Frames received and not yet taken by `next`, oldest first. */
+  private readonly receivedFrames: WindowFrame[] = [];
   /** Lines from Window that are not JSON; `next` fails on them instead of the worker crashing. */
-  private readonly garbled: string[] = [];
-  private readonly waiters = new Set<() => void>();
-  private whenClosed?: Promise<void>;
+  private readonly nonJsonLines: string[] = [];
+  /** Wakes every pending `next` call when new data arrives. */
+  private readonly frameWaiters = new Set<() => void>();
+  private closedPromise?: Promise<void>;
 
   constructor(uuid: string = randomUUID()) {
     this.uuid = uuid;
@@ -37,30 +40,21 @@ export class EndpointDevice {
     const socket = connect(TCP_PORT, TCP_HOST);
     this.socket = socket;
     socket.setNoDelay(true);
-    this.whenClosed = new Promise((resolve) => socket.once('close', () => resolve()));
+    this.closedPromise = new Promise((resolve) => socket.once('close', () => resolve()));
+
     await new Promise<void>((resolve, reject) => {
       socket.once('connect', resolve);
       socket.once('error', reject);
     });
+
     // A reset by Window ends in `close` too; without a listener it would crash the test worker.
     socket.on('error', () => undefined);
-    socket.on('data', (chunk) => {
-      const lines = (this.buffer + chunk.toString()).split('\n');
-      this.buffer = lines.pop() ?? '';
-      for (const line of lines.filter(Boolean)) {
-        try {
-          this.frames.push(JSON.parse(line) as WindowFrame);
-        } catch {
-          this.garbled.push(line);
-        }
-      }
-      this.waiters.forEach((wake) => wake());
-    });
+    socket.on('data', (chunk) => this.receive(chunk));
   }
 
   /** Resolves once the connection is closed, by either side. */
   closed(): Promise<void> {
-    return this.whenClosed ?? Promise.resolve();
+    return this.closedPromise ?? Promise.resolve();
   }
 
   /** Writes raw bytes, for frames split or shaped in ways `send` cannot. */
@@ -68,6 +62,7 @@ export class EndpointDevice {
     return new Promise((resolve) => this.socket?.write(data, () => resolve()));
   }
 
+  /** Sends one frame. Typed loosely on purpose: tests also send frames Window must refuse. */
   send(frame: object): void {
     this.socket?.write(`${JSON.stringify(frame)}\n`);
   }
@@ -75,34 +70,28 @@ export class EndpointDevice {
   /** Waits for the next frame of a type, skipping others (such as acks). */
   async next<T extends WindowFrame['type']>(type: T, timeoutMs = 20_000): Promise<FrameOf<T>> {
     const deadline = Date.now() + timeoutMs;
+
     for (;;) {
-      if (this.garbled.length > 0) {
-        throw new Error(`Window sent a line that is not JSON: ${this.garbled[0]}`);
+      if (this.nonJsonLines.length > 0) {
+        throw new Error(`Window sent a line that is not JSON: ${this.nonJsonLines[0]}`);
       }
-      const index = this.frames.findIndex((frame) => frame.type === type);
-      if (index >= 0) {
-        return this.frames.splice(index, 1)[0] as FrameOf<T>;
+
+      const frame = this.takeFrame(type);
+      if (frame) {
+        return frame;
       }
-      const left = deadline - Date.now();
-      if (left <= 0) {
+
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
         throw new Error(`No ${type} frame for ${this.uuid} within ${timeoutMs} ms`);
       }
-      // One waiter per call, so concurrent `next` calls (e.g. for scan and terminate) all wake.
-      await new Promise<void>((resolve) => {
-        const wake = () => {
-          clearTimeout(timer);
-          this.waiters.delete(wake);
-          resolve();
-        };
-        const timer = setTimeout(wake, left);
-        this.waiters.add(wake);
-      });
+      await this.waitForData(remainingMs);
     }
   }
 
   /** Frames of a type received so far and not consumed by `next`. */
   received<T extends WindowFrame['type']>(type: T): FrameOf<T>[] {
-    return this.frames.filter((frame): frame is FrameOf<T> => frame.type === type);
+    return this.receivedFrames.filter((frame): frame is FrameOf<T> => frame.type === type);
   }
 
   async disconnect(): Promise<void> {
@@ -118,6 +107,53 @@ export class EndpointDevice {
         resolve();
       });
       socket.end();
+    });
+  }
+
+  /** TCP has no message boundaries: one chunk can hold part of a frame or several frames. */
+  private receive(chunk: Buffer | string): void {
+    const lines = (this.partialLine + chunk.toString()).split('\n');
+    this.partialLine = lines.pop() ?? '';
+
+    for (const line of lines) {
+      if (line === '') {
+        continue;
+      }
+      try {
+        this.receivedFrames.push(JSON.parse(line) as WindowFrame);
+      } catch {
+        this.nonJsonLines.push(line);
+      }
+    }
+
+    for (const wake of this.frameWaiters) {
+      wake();
+    }
+  }
+
+  /** Removes and returns the oldest received frame of a type, if there is one. */
+  private takeFrame<T extends WindowFrame['type']>(type: T): FrameOf<T> | undefined {
+    const index = this.receivedFrames.findIndex((frame) => frame.type === type);
+    if (index < 0) {
+      return undefined;
+    }
+    const [frame] = this.receivedFrames.splice(index, 1);
+    return frame as FrameOf<T>;
+  }
+
+  /**
+   * Resolves on the next data or after `timeoutMs`. One waiter per call, so concurrent `next`
+   * calls (e.g. one for `scan` and one for `terminate`) all wake.
+   */
+  private waitForData(timeoutMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = (): void => {
+        clearTimeout(timer);
+        this.frameWaiters.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, timeoutMs);
+      this.frameWaiters.add(wake);
     });
   }
 }

@@ -25,11 +25,7 @@ test.describe('on-demand scans', () => {
       commandId: scan.commandId,
       hashes: [EICAR_MD5],
     });
-    await endpoints.eventually(() =>
-      expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
-      ).toBeVisible(),
-    );
+    await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 1)).toBeVisible());
     // The answer closes the pending scan, so it can be requested again.
     await endpoints.eventually(() => expect(endpoints.scanButton(device.uuid)).toBeEnabled());
 
@@ -59,21 +55,23 @@ test.describe('on-demand scans', () => {
     expect((await requestScan(request, device.uuid)).alreadyPending).toBe(true);
 
     // Another user sees the waiting scan and cannot request a second one.
-    const otherPage = await browser.newPage();
+    const otherUsersPage = await browser.newPage();
     try {
-      const other = new EndpointsPage(otherPage);
-      await other.goto();
-      await other.eventually(() => expect(other.row(device.uuid)).toContainText('Scan queued'));
-      await expect(other.scanButton(device.uuid)).toBeDisabled();
+      const otherUsersEndpoints = new EndpointsPage(otherUsersPage);
+      await otherUsersEndpoints.goto();
+      await otherUsersEndpoints.eventually(() =>
+        expect(otherUsersEndpoints.row(device.uuid)).toContainText('Scan queued'),
+      );
+      await expect(otherUsersEndpoints.scanButton(device.uuid)).toBeDisabled();
     } finally {
-      await otherPage.close();
+      await otherUsersPage.close();
     }
 
     await device.connect();
 
     const scan = await device.next('scan');
     expect(scan.commandId).toEqual(expect.any(String));
-    // Only one scan was queued.
+    // Proving that no second scan arrives needs a short wait: absence has no event to wait for.
     await page.waitForTimeout(1_000);
     expect(device.received('scan')).toEqual([]);
     await device.disconnect();

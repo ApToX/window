@@ -80,8 +80,13 @@ async function seedEndpointWithThreats(request: APIRequestContext, count: number
   return { uuid, hashes };
 }
 
+/** Runs `run` on 25 items at a time, so seeding stays fast without flooding the API. */
 async function inBatches<T>(items: T[], run: (item: T) => Promise<unknown>): Promise<void> {
-  for (let i = 0; i < items.length; i += 25) await Promise.all(items.slice(i, i + 25).map(run));
+  const batchSize = 25;
+  for (let start = 0; start < items.length; start += batchSize) {
+    const batch = items.slice(start, start + batchSize);
+    await Promise.all(batch.map(run));
+  }
 }
 
 test.describe('client performance', () => {

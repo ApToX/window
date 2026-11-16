@@ -30,15 +30,12 @@ test.describe('threat detection and elimination', () => {
     expect(terminate).toMatchObject({ scanId, hashes: [EICAR_MD5] });
 
     await endpoints.goto();
-    await endpoints.eventually(() =>
-      expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
-      ).toBeVisible(),
-    );
+    await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 1)).toBeVisible());
     await expect(endpoints.row(device.uuid)).toContainText('REST');
 
     const dialog = await endpoints.openThreats(device.uuid);
-    await expect(dialog.getByRole('row').filter({ hasText: EICAR_MD5 })).toContainText('Pending');
+    const eicarRow = dialog.getByRole('row').filter({ hasText: EICAR_MD5 });
+    await expect(eicarRow).toContainText('Pending');
 
     device.send({
       type: 'terminate_result',
@@ -49,10 +46,7 @@ test.describe('threat detection and elimination', () => {
     await expect(device.next('ack')).resolves.toEqual({ type: 'ack', ref: terminate.commandId });
 
     // The dialog keeps polling while open.
-    await expect(dialog.getByRole('row').filter({ hasText: EICAR_MD5 })).toContainText(
-      'Eliminated',
-      { timeout: 20_000 },
-    );
+    await expect(eicarRow).toContainText('Eliminated', { timeout: 20_000 });
     await dialog.getByRole('button', { name: 'Close' }).click();
     // The answer arrived over TCP, so that is the last communication now.
     await endpoints.eventually(() => expect(endpoints.row(device.uuid)).toContainText('TCP'));
@@ -64,18 +58,12 @@ test.describe('threat detection and elimination', () => {
     await device.next('terminate');
 
     await endpoints.goto();
-    await endpoints.eventually(() =>
-      expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
-      ).toBeVisible(),
-    );
+    await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 1)).toBeVisible());
 
     await reportScan(request, { endpointUuid: device.uuid, hashes: [randomHash()] });
 
     await endpoints.eventually(() =>
-      expect(endpoints.row(device.uuid).getByRole('button', { name: 'Show threats' })).toHaveText(
-        '0',
-      ),
+      expect(endpoints.threatsButton(device.uuid, 0)).toHaveText('0'),
     );
     const dialog = await endpoints.openThreats(device.uuid);
     await expect(dialog).toContainText('No malicious files in the last scan.');

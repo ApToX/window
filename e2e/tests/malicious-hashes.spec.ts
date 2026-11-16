@@ -28,11 +28,7 @@ test.describe('malicious hash list', () => {
     expect(await device.next('terminate')).toMatchObject({ hashes: [hash] });
 
     await page.getByRole('tab', { name: 'Endpoints' }).click();
-    await endpoints.eventually(() =>
-      expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show 1 threat' }),
-      ).toBeVisible(),
-    );
+    await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 1)).toBeVisible());
 
     await hashes.goto();
     await hashes.remove(hash);
@@ -40,11 +36,7 @@ test.describe('malicious hash list', () => {
 
     await reportScan(request, { endpointUuid: device.uuid, hashes: [hash] });
     await page.getByRole('tab', { name: 'Endpoints' }).click();
-    await endpoints.eventually(() =>
-      expect(
-        endpoints.row(device.uuid).getByRole('button', { name: 'Show threats' }),
-      ).toBeVisible(),
-    );
+    await endpoints.eventually(() => expect(endpoints.threatsButton(device.uuid, 0)).toBeVisible());
     await device.disconnect();
   });
 
@@ -54,11 +46,11 @@ test.describe('malicious hash list', () => {
 
     await page.getByRole('button', { name: 'Add hash' }).click();
     const dialog = page.getByRole('dialog');
-    const field = dialog.getByRole('textbox', { name: /^Hash/ });
-    await field.fill('not-a-hash');
+    const hashField = dialog.getByRole('textbox', { name: /^Hash/ });
+    await hashField.fill('not-a-hash');
     await dialog.getByRole('button', { name: 'Add hash' }).click();
 
-    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await expect(hashField).toHaveAttribute('aria-invalid', 'true');
     await expect(dialog).toBeVisible();
   });
 });
