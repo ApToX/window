@@ -17,6 +17,7 @@ export const ENDPOINTS_PAGE_SELECTORS = {
   ANY_THREATS_BUTTON: /threat/,
   THREATS_DIALOG: /Detected threats/,
   THREATS_DIALOG_CLOSE_BUTTON: 'Close',
+  THREATS_TABLE: 'Detected threats',
   SCAN_BUTTON: (endpointUuid: string): string => `Scan ${endpointUuid}`,
   /** The threat count button is named after the count it shows. */
   THREATS_BUTTON: (threatsCount: number): string => {

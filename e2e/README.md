@@ -18,7 +18,7 @@ e2e/
 │   ├── application-content/    text the tests expect the app to show (per page, plus TCP error messages)
 │   ├── selectors/              how each page's elements are found: accessible names, per page
 │   └── test-data/              inputs the tests use: seeded hashes, URLs
-├── perf/                       client performance runs (own config)
+├── perf/                       client performance runs (own config; layout below)
 ├── global-setup.ts
 └── playwright.config.ts
 ```
@@ -69,7 +69,7 @@ output directory (`npx playwright test --output <dir>`).
 
 ## Client performance
 
-[`perf/ui.perf.ts`](perf/ui.perf.ts) (own config `playwright.perf.config.ts`, one worker) measures
+[`perf/specs/`](perf/specs) (own config `playwright.perf.config.ts`, one worker) measures
 what the UI costs the browser, against the same running stack (simulator off), with the production
 build served on :8080. It is not part of `npm test` or `test:e2e`, and should not run alongside
 other browser or load work, because it measures CPU.
@@ -78,16 +78,36 @@ other browser or load work, because it measures CPU.
 npm run test:perf
 ```
 
+```text
+perf/
+├── config/
+│   ├── thresholds.ts          budgets, with the reason for each, and expectWithinBudget
+│   └── profiles.ts            device, CPU throttling, polling duration, threats to seed
+├── metrics/
+│   ├── web-vitals.ts          in-page PerformanceObserver collector: long tasks, frames, LCP, CLS
+│   ├── resource-monitor.ts    DevTools protocol: CPU time, heap, DOM nodes, network
+│   └── perf-probe.ts          measure(), report building, and the `probe` test fixture
+└── specs/                     grouped by journey type
+    ├── cold-load/             uncached first load of the app
+    └── interaction/           polling a 100-row list, the threats dialog
+```
+
+Pages, helpers and test data are shared with the end-to-end tests (`pages/`, `helpers/`,
+`object-repository/`); perf-only setup (seeding threats, rewriting rows on refresh) is in
+`helpers/perf-setup.ts`. Specs take a `probe` fixture, which attaches before the first navigation
+and prints and attaches the phases when the test ends.
+
 Each phase (loading the app, 30 s of refreshes on a 100-row list, opening and paging the threats
 dialog of an endpoint with `PERF_THREATS` threats, default 1,000) reports main-thread CPU (busy
 time, script, style, layout), long tasks, frame times (fps, p95 and worst frame), JS heap after a
 garbage collection, DOM nodes and listeners, and network (requests, failures, bytes, slowest
 request); the page load also reports TTFB, FCP, LCP and CLS. While polling, every refresh changes
 every row (rewritten in the network layer), which is the worst case. Results print as a table and
-are attached as `perf.json` to the HTML report in `perf-report/`. Budgets in the spec are soft
-assertions: a run reports every phase and fails if any budget was exceeded.
+are attached as `perf.json` to the HTML report in `perf-report/`. Budgets (`config/thresholds.ts`)
+are soft assertions: a run reports every phase and fails if any budget was exceeded.
 
 `PERF_CPU_THROTTLE=4` emulates a CPU four times slower. The run adds `PERF_THREATS` hashes marked
 `perf-test` to the malicious list and removes them at the end; the seeded endpoint stays. Chromium
-only (it reads the DevTools protocol). `PerfProbe` ([`perf/probe.ts`](perf/probe.ts)) can measure
-any other flow: attach it to a page before navigating, then wrap steps in `measure`.
+only (it reads the DevTools protocol). To measure another flow, add a spec that imports `test` from
+[`perf/metrics/perf-probe.ts`](perf/metrics/perf-probe.ts) and wraps each step in
+`probe.measure`.

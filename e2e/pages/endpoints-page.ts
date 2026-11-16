@@ -1,6 +1,8 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { refreshUntilPasses } from '../helpers/eventually';
+import { showRowsPerPage } from '../helpers/pagination';
 import { ENDPOINTS_PAGE_SELECTORS as SELECTORS } from '../object-repository/selectors/endpoints-page-selectors';
+import { PAGINATION_SELECTORS } from '../object-repository/selectors/pagination-selectors';
 
 /** The Endpoints tab and its threats dialog. Rows are found by UUID; new reporters sort first. */
 export class EndpointsPage {
@@ -12,6 +14,9 @@ export class EndpointsPage {
   readonly threatsColumnHeader: Locator;
   readonly threatsDialog: Locator;
   readonly threatsDialogCloseButton: Locator;
+  /** Body rows of the threats dialog's table, one per threat on the current page. */
+  readonly threatsTableRows: Locator;
+  readonly threatsNextPageButton: Locator;
 
   constructor(readonly page: Page) {
     this.tab = page.getByRole('tab', { name: SELECTORS.TAB });
@@ -28,6 +33,12 @@ export class EndpointsPage {
     this.threatsDialog = page.getByRole('dialog', { name: SELECTORS.THREATS_DIALOG });
     this.threatsDialogCloseButton = this.threatsDialog.getByRole('button', {
       name: SELECTORS.THREATS_DIALOG_CLOSE_BUTTON,
+    });
+    this.threatsTableRows = page
+      .getByRole('table', { name: SELECTORS.THREATS_TABLE })
+      .locator('tbody tr');
+    this.threatsNextPageButton = this.threatsDialog.getByRole('button', {
+      name: PAGINATION_SELECTORS.NEXT_PAGE_BUTTON,
     });
   }
 
@@ -92,6 +103,10 @@ export class EndpointsPage {
     await this.scanButton(endpointUuid).click();
   }
 
+  async showRowsPerPage(rows: number): Promise<void> {
+    await showRowsPerPage(this.page, rows);
+  }
+
   async sortByThreats(): Promise<void> {
     await this.threatsSortButton.click();
   }
@@ -105,5 +120,14 @@ export class EndpointsPage {
 
   async closeThreats(): Promise<void> {
     await this.threatsDialogCloseButton.click();
+  }
+
+  async showNextThreatsPage(): Promise<void> {
+    await this.threatsNextPageButton.click();
+  }
+
+  /** Hovers the first threat's detection time, which opens its exact-time tooltip. */
+  async hoverFirstThreatTime(): Promise<void> {
+    await this.threatsTableRows.first().locator('time').first().hover();
   }
 }

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { refreshUntilPasses } from '../helpers/eventually';
+import { showRowsPerPage } from '../helpers/pagination';
 import { MALICIOUS_HASHES_PAGE_SELECTORS as SELECTORS } from '../object-repository/selectors/malicious-hashes-page-selectors';
 
 /** The Malicious hashes tab, with its add and remove dialogs. */
@@ -51,6 +52,10 @@ export class MaliciousHashesPage {
 
   row(hash: string): Locator {
     return this.page.getByRole('row').filter({ hasText: hash });
+  }
+
+  async showRowsPerPage(rows: number): Promise<void> {
+    await showRowsPerPage(this.page, rows);
   }
 
   /** Fills and submits the add form; the dialog stays open if the form refuses the hash. */

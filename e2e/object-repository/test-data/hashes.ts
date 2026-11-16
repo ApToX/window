@@ -6,4 +6,6 @@ export const SEEDED_MALICIOUS_HASHES = {
 /** Descriptions the tests give the hashes they add to the malicious list. */
 export const HASH_DESCRIPTIONS = {
   E2E_DROPPER: 'E2E dropper',
+  /** Marks the hashes a perf run seeds, so leftovers from an aborted run are easy to find. */
+  PERF_TEST: 'perf-test',
 };

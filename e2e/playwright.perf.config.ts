@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { PERF_PROFILE } from './perf/config/profiles';
 import base from './playwright.config';
 
 /**
@@ -7,7 +8,7 @@ import base from './playwright.config';
  */
 export default defineConfig({
   ...base,
-  testDir: './perf',
+  testDir: './perf/specs',
   testMatch: '**/*.perf.ts',
   fullyParallel: false,
   workers: 1,
@@ -18,4 +19,5 @@ export default defineConfig({
   // Full Chromium in new headless mode: the default headless shell reports no paint timings
   // (FCP, LCP) and draws no animation frames.
   use: { ...base.use, channel: 'chromium', trace: 'off' },
+  projects: [{ name: 'chromium', use: { ...PERF_PROFILE.DEVICE } }],
 });
