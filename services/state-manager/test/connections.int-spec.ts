@@ -39,7 +39,7 @@ describe('ConnectionsService', () => {
   }
 
   function connected(connectionId: string, connectedAt: string, nextExpectedAt?: string) {
-    return connections.connected({
+    return connections.recordConnection({
       endpointUuid: ENDPOINT,
       connectionId,
       connectedAt,
@@ -83,7 +83,7 @@ describe('ConnectionsService', () => {
 
   it('applies a report processed after a later presence check', async () => {
     await connected(FIRST, '2026-11-02T10:00:00.000Z');
-    await connections.present({
+    await connections.extendConnectionLeases({
       at: '2026-11-02T10:00:30.000Z',
       connectedUntil: '2026-11-02T10:02:00.000Z',
       connections: [{ endpointUuid: ENDPOINT, connectionId: FIRST }],
@@ -110,7 +110,7 @@ describe('ConnectionsService', () => {
 
   it('takes the next expected time of a hello processed after a later presence check', async () => {
     await connected(FIRST, '2026-11-02T10:00:00.000Z');
-    await connections.present({
+    await connections.extendConnectionLeases({
       at: '2026-11-02T10:00:30.000Z',
       connectedUntil: '2026-11-02T10:02:00.000Z',
       connections: [{ endpointUuid: ENDPOINT, connectionId: FIRST }],
@@ -129,7 +129,7 @@ describe('ConnectionsService', () => {
     await connected(FIRST, '2026-11-02T10:00:00.000Z');
     await connected(SECOND, '2026-11-02T10:00:05.000Z');
 
-    await connections.disconnected({
+    await connections.recordDisconnection({
       endpointUuid: ENDPOINT,
       connectionId: FIRST,
       disconnectedAt: '2026-11-02T10:00:06.000Z',
@@ -148,7 +148,7 @@ describe('ConnectionsService', () => {
   it('closes the connection and keeps the disconnect time as last contact', async () => {
     await connected(FIRST, '2026-11-02T10:00:00.000Z');
 
-    await connections.disconnected({
+    await connections.recordDisconnection({
       endpointUuid: ENDPOINT,
       connectionId: FIRST,
       disconnectedAt: '2026-11-02T10:20:00.000Z',
@@ -163,13 +163,13 @@ describe('ConnectionsService', () => {
 
   it('neither revives a closed connection with a late presence nor a redelivered connect', async () => {
     await connected(FIRST, '2026-11-02T10:00:00.000Z');
-    await connections.disconnected({
+    await connections.recordDisconnection({
       endpointUuid: ENDPOINT,
       connectionId: FIRST,
       disconnectedAt: '2026-11-02T10:00:20.000Z',
     });
 
-    await connections.present({
+    await connections.extendConnectionLeases({
       at: '2026-11-02T10:00:10.000Z',
       connectedUntil: '2026-11-02T10:01:40.000Z',
       connections: [{ endpointUuid: ENDPOINT, connectionId: FIRST }],
@@ -182,7 +182,7 @@ describe('ConnectionsService', () => {
   it('extends the lease of an open connection and counts it as contact', async () => {
     await connected(FIRST, '2026-11-02T10:00:00.000Z');
 
-    await connections.present({
+    await connections.extendConnectionLeases({
       at: '2026-11-02T10:00:30.000Z',
       connectedUntil: '2026-11-02T10:02:00.000Z',
       connections: [

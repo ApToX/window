@@ -24,7 +24,7 @@ export class ConnectionsService {
   constructor(@Inject(DATABASE) private readonly db: Database) {}
 
   /** Registers the endpoint if it is new; `hello` counts as contact. */
-  async connected(event: EndpointConnectedEvent): Promise<void> {
+  async recordConnection(event: EndpointConnectedEvent): Promise<void> {
     await this.db.query(
       `INSERT INTO state.endpoints AS e
          (uuid, last_seen_at, last_contact_at, next_expected_at, last_communication_type,
@@ -53,7 +53,7 @@ export class ConnectionsService {
   }
 
   /** The endpoint was in contact until the connection closed. */
-  async disconnected(event: EndpointDisconnectedEvent): Promise<void> {
+  async recordDisconnection(event: EndpointDisconnectedEvent): Promise<void> {
     await this.db.query(
       `UPDATE state.endpoints
           SET connection_id = NULL,
@@ -65,22 +65,25 @@ export class ConnectionsService {
   }
 
   /** Extends the lease of connections that are still open; a connected endpoint is "seen". */
-  async present(event: ConnectionsPresentEvent): Promise<void> {
+  async extendConnectionLeases(event: ConnectionsPresentEvent): Promise<void> {
     if (event.connections.length === 0) {
       return;
     }
+
+    const endpointUuids: string[] = [];
+    const connectionIds: string[] = [];
+    for (const connection of event.connections) {
+      endpointUuids.push(connection.endpointUuid);
+      connectionIds.push(connection.connectionId);
+    }
+
     await this.db.query(
       `UPDATE state.endpoints AS e
           SET connected_until = GREATEST(e.connected_until, $2),
               last_seen_at = GREATEST(e.last_seen_at, $1)
          FROM unnest($3::uuid[], $4::uuid[]) AS c (uuid, connection_id)
         WHERE e.uuid = c.uuid AND e.connection_id = c.connection_id`,
-      [
-        event.at,
-        event.connectedUntil,
-        event.connections.map((connection) => connection.endpointUuid),
-        event.connections.map((connection) => connection.connectionId),
-      ],
+      [event.at, event.connectedUntil, endpointUuids, connectionIds],
     );
   }
 }

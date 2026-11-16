@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   CommunicationType,
   type EliminationStatus,
@@ -25,7 +25,12 @@ const SORT_COLUMNS: Record<EndpointSortField, string> = {
   lastCommunicationType: 'last_communication_type',
 };
 
-const STATE_BY_RANK = [EndpointState.Active, EndpointState.Unstable, EndpointState.Inactive];
+/** Indexed by the `state_rank` the endpoint list query computes (0, 1, 2). */
+const ENDPOINT_STATE_BY_RANK = [
+  EndpointState.Active,
+  EndpointState.Unstable,
+  EndpointState.Inactive,
+];
 
 interface EndpointRow {
   uuid: string;
@@ -45,6 +50,10 @@ interface ThreatRow {
   updated_at: Date;
 }
 
+interface CountRow {
+  total: number;
+}
+
 /**
  * Read side backing the UI.
  *
@@ -61,11 +70,12 @@ export class EndpointsService {
     @Inject(stateManagerConfig.KEY) private readonly config: StateManagerConfig,
   ) {}
 
-  async list(query: EndpointQuery, now = new Date()): Promise<Page<EndpointSummary>> {
-    const column = SORT_COLUMNS[query.sortBy];
-    const direction = query.sortDir === 'asc' ? 'ASC' : 'DESC';
+  async listEndpoints(query: EndpointQuery, now = new Date()): Promise<Page<EndpointSummary>> {
+    const sortColumn = SORT_COLUMNS[query.sortBy];
+    const sortDirection = query.sortDir === 'asc' ? 'ASC' : 'DESC';
+    const offset = (query.page - 1) * query.pageSize;
 
-    const [{ rows }, count] = await Promise.all([
+    const [endpointsResult, countResult] = await Promise.all([
       this.db.query<EndpointRow>(
         `SELECT * FROM (
            SELECT e.uuid::text AS uuid,
@@ -85,43 +95,28 @@ export class EndpointsService {
              FROM state.endpoints e
              LEFT JOIN state.scans s ON s.id = e.last_scan_id
          ) endpoints
-         ORDER BY ${column} ${direction} NULLS LAST, uuid ASC
+         ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, uuid ASC
          LIMIT $3 OFFSET $4`,
-        [
-          now.toISOString(),
-          this.config.inactiveAfterMs,
-          query.pageSize,
-          (query.page - 1) * query.pageSize,
-        ],
+        [now.toISOString(), this.config.inactiveAfterMs, query.pageSize, offset],
       ),
-      this.db.query<{ total: number }>('SELECT count(*)::int AS total FROM state.endpoints'),
+      this.db.query<CountRow>('SELECT count(*)::int AS total FROM state.endpoints'),
     ]);
 
     return {
-      items: rows.map((row) => ({
-        uuid: row.uuid,
-        state: STATE_BY_RANK[row.state_rank],
-        lastSeenAt: new Date(row.last_seen_at).toISOString(),
-        nextExpectedAt: row.next_expected_at && new Date(row.next_expected_at).toISOString(),
-        connected: row.connected,
-        threatsCount: row.threats_count,
-        lastCommunicationType: row.last_communication_type,
-        scanRequestedAt: row.scan_requested_at && new Date(row.scan_requested_at).toISOString(),
-      })),
-      total: count.rows[0]?.total ?? 0,
+      items: endpointsResult.rows.map((row) => this.toEndpointSummary(row)),
+      total: countResult.rows[0]?.total ?? 0,
       page: query.page,
       pageSize: query.pageSize,
     };
   }
 
-  /**
-   * One page of the threats found by the endpoint's last scan, with their elimination status.
-   * Returns undefined for an unknown endpoint.
-   */
-  async lastScanThreats(endpointUuid: string, query: PageQuery): Promise<Page<Threat> | undefined> {
-    const [count, { rows }] = await Promise.all([
+  /** One page of the threats found by the endpoint's last scan, with their elimination status. */
+  async listLastScanThreats(endpointUuid: string, query: PageQuery): Promise<Page<Threat>> {
+    const offset = (query.page - 1) * query.pageSize;
+
+    const [countResult, threatsResult] = await Promise.all([
       // Grouped so an unknown endpoint gives no row rather than a count of 0.
-      this.db.query<{ total: number }>(
+      this.db.query<CountRow>(
         `SELECT count(t.hash)::int AS total
            FROM state.endpoints e
            LEFT JOIN state.threats t ON t.scan_id = e.last_scan_id
@@ -138,24 +133,49 @@ export class EndpointsService {
           WHERE e.uuid = $1
           ORDER BY t.hash
           LIMIT $2 OFFSET $3`,
-        [endpointUuid, query.pageSize, (query.page - 1) * query.pageSize],
+        [endpointUuid, query.pageSize, offset],
       ),
     ]);
-    const [endpoint] = count.rows;
-    if (!endpoint) {
-      return undefined;
+
+    const endpointThreatCount = countResult.rows[0];
+    if (!endpointThreatCount) {
+      throw new NotFoundException(`Endpoint ${endpointUuid} is not known`);
     }
 
     return {
-      items: rows.map((row) => ({
-        hash: row.hash,
-        status: row.status,
-        detectedAt: new Date(row.detected_at).toISOString(),
-        updatedAt: new Date(row.updated_at).toISOString(),
-      })),
-      total: endpoint.total,
+      items: threatsResult.rows.map((row) => this.toThreat(row)),
+      total: endpointThreatCount.total,
       page: query.page,
       pageSize: query.pageSize,
     };
+  }
+
+  private toEndpointSummary(row: EndpointRow): EndpointSummary {
+    return {
+      uuid: row.uuid,
+      state: ENDPOINT_STATE_BY_RANK[row.state_rank],
+      lastSeenAt: new Date(row.last_seen_at).toISOString(),
+      nextExpectedAt: this.toIsoStringOrNull(row.next_expected_at),
+      connected: row.connected,
+      threatsCount: row.threats_count,
+      lastCommunicationType: row.last_communication_type,
+      scanRequestedAt: this.toIsoStringOrNull(row.scan_requested_at),
+    };
+  }
+
+  private toThreat(row: ThreatRow): Threat {
+    return {
+      hash: row.hash,
+      status: row.status,
+      detectedAt: new Date(row.detected_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString(),
+    };
+  }
+
+  private toIsoStringOrNull(date: Date | null): string | null {
+    if (date === null) {
+      return null;
+    }
+    return new Date(date).toISOString();
   }
 }

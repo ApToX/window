@@ -14,13 +14,13 @@ export class ConnectionEventsConsumer implements OnModuleInit {
 
   onModuleInit(): void {
     this.bus.on(ROUTING_KEY.EndpointConnected, (event) =>
-      parkOnPermanentDbError(() => this.connections.connected(event)),
+      parkOnPermanentDbError(() => this.connections.recordConnection(event)),
     );
     this.bus.on(ROUTING_KEY.EndpointDisconnected, (event) =>
-      parkOnPermanentDbError(() => this.connections.disconnected(event)),
+      parkOnPermanentDbError(() => this.connections.recordDisconnection(event)),
     );
     this.bus.on(ROUTING_KEY.ConnectionsPresent, (event) =>
-      parkOnPermanentDbError(() => this.connections.present(event)),
+      parkOnPermanentDbError(() => this.connections.extendConnectionLeases(event)),
     );
   }
 }

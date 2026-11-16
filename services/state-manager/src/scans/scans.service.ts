@@ -14,7 +14,7 @@ import {
   type ScanRequestedEvent,
   type ThreatsDetectedEvent,
 } from '@window/contracts';
-import { type Database, enqueue } from '@window/database';
+import { type Database, enqueue, type Queryable } from '@window/database';
 import { NonRetryableError } from '@window/messaging';
 import { DATABASE } from '../database/database.constants.js';
 import { SCHEMA } from '../database/migrations.js';
@@ -33,77 +33,28 @@ export class ScansService {
   /** Records a scan and its endpoint's contact. Returns false when the scan was already recorded. */
   async recordScan(event: ScanReceivedEvent): Promise<boolean> {
     const hashes = normalizeHashes(event.hashes);
+    // Nothing executed, so there is nothing to analyse: the scan is stored as already analysed.
+    const isEmptyScan = hashes.length === 0;
 
     return this.db.transaction(async (tx) => {
-      // Creates the endpoint on its first report, over REST or TCP. A report that arrives late
-      // moves nothing backwards: contact fields follow the newest data-carrying message, and the
-      // last scan the newest report, whatever presence checks came in between. Every comparison
-      // reads the endpoint row (e), which ON CONFLICT re-reads at its latest version after waiting
-      // on a concurrent report; a subquery here would use the older snapshot and could miss it.
-      await tx.query(
-        `INSERT INTO state.endpoints AS e
-           (uuid, last_seen_at, last_contact_at, next_expected_at, last_communication_type,
-            last_scan_id, last_scan_received_at)
-         VALUES ($1, $2, $2, $3, $4, $5, $2)
-         ON CONFLICT (uuid) DO UPDATE SET
-           last_seen_at = GREATEST(e.last_seen_at, EXCLUDED.last_seen_at),
-           last_contact_at = GREATEST(e.last_contact_at, EXCLUDED.last_contact_at),
-           next_expected_at = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
-             THEN EXCLUDED.next_expected_at ELSE e.next_expected_at END,
-           last_communication_type = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
-             THEN EXCLUDED.last_communication_type ELSE e.last_communication_type END,
-           last_scan_id = CASE WHEN e.last_scan_received_at > EXCLUDED.last_scan_received_at
-             THEN e.last_scan_id ELSE EXCLUDED.last_scan_id END,
-           last_scan_received_at = GREATEST(e.last_scan_received_at, EXCLUDED.last_scan_received_at)`,
-        [
-          event.endpointUuid,
-          event.receivedAt,
-          event.nextExpectedAt,
-          event.communicationType,
-          event.scanId,
-        ],
-      );
+      await this.upsertEndpointFromReport(tx, event);
 
       if (event.commandId) {
-        // The report answers the endpoint's open scan command.
-        await tx.query(
-          `UPDATE state.endpoints SET scan_command_id = NULL, scan_requested_at = NULL
-            WHERE uuid = $1 AND scan_command_id = $2`,
-          [event.endpointUuid, event.commandId],
-        );
+        await this.closeAnsweredScanCommand(tx, event.endpointUuid, event.commandId);
       }
 
-      const clean = hashes.length === 0;
-      const inserted = await tx.query(
-        `INSERT INTO state.scans (id, endpoint_uuid, communication_type, received_at,
-                                  next_expected_at, hashes, analyzed_at, malicious_count,
-                                  command_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          event.scanId,
-          event.endpointUuid,
-          event.communicationType,
-          event.receivedAt,
-          event.nextExpectedAt,
-          hashes,
-          // Nothing executed, so there is nothing to analyse.
-          clean ? event.receivedAt : null,
-          clean ? 0 : null,
-          event.commandId ?? null,
-        ],
-      );
-      if (inserted.rowCount === 0) {
+      const isNewScan = await this.insertScan(tx, event, hashes, isEmptyScan);
+      if (!isNewScan) {
         return false;
       }
 
-      if (!clean) {
-        const persisted: ScanPersistedEvent = {
+      if (!isEmptyScan) {
+        const scanPersisted: ScanPersistedEvent = {
           scanId: event.scanId,
           endpointUuid: event.endpointUuid,
           hashes,
         };
-        await enqueue(tx, SCHEMA, ROUTING_KEY.ScanPersisted, persisted);
+        await enqueue(tx, SCHEMA, ROUTING_KEY.ScanPersisted, scanPersisted);
       }
       return true;
     });
@@ -123,25 +74,25 @@ export class ScansService {
     );
   }
 
-  /** Stores the verdicts of a scan and, when threats were found, asks for their termination. */
+  /**
+   * Stores the verdicts of a scan and, when threats were found, asks for their termination.
+   * Returns false when the verdicts were already recorded.
+   */
   async recordVerdicts(event: ScanAnalyzedEvent): Promise<boolean> {
-    const malicious = normalizeHashes(event.maliciousHashes);
+    const maliciousHashes = normalizeHashes(event.maliciousHashes);
 
     return this.db.transaction(async (tx) => {
-      const updated = await tx.query(
+      const markAnalyzedResult = await tx.query(
         `UPDATE state.scans SET analyzed_at = now(), malicious_count = $2
           WHERE id = $1 AND analyzed_at IS NULL`,
-        [event.scanId, malicious.length],
+        [event.scanId, maliciousHashes.length],
       );
-      if (updated.rowCount === 0) {
-        const exists = await tx.query('SELECT 1 FROM state.scans WHERE id = $1', [event.scanId]);
-        if (exists.rowCount === 0) {
-          throw new NonRetryableError(`Verdicts for unknown scan ${event.scanId}`);
-        }
+      if (markAnalyzedResult.rowCount === 0) {
+        await this.throwIfScanIsUnknown(tx, event.scanId);
         return false;
       }
 
-      if (malicious.length === 0) {
+      if (maliciousHashes.length === 0) {
         return true;
       }
 
@@ -149,16 +100,16 @@ export class ScansService {
         `INSERT INTO state.threats (scan_id, hash, endpoint_uuid, status, detected_at, updated_at)
          SELECT $1, hash, $2, $3, now(), now() FROM unnest($4::text[]) AS hash
          ON CONFLICT DO NOTHING`,
-        [event.scanId, event.endpointUuid, EliminationStatus.Pending, malicious],
+        [event.scanId, event.endpointUuid, EliminationStatus.Pending, maliciousHashes],
       );
 
-      const detected: ThreatsDetectedEvent = {
+      const threatsDetected: ThreatsDetectedEvent = {
         commandId: randomUUID(),
         scanId: event.scanId,
         endpointUuid: event.endpointUuid,
-        hashes: malicious,
+        hashes: maliciousHashes,
       };
-      await enqueue(tx, SCHEMA, ROUTING_KEY.ThreatsDetected, detected);
+      await enqueue(tx, SCHEMA, ROUTING_KEY.ThreatsDetected, threatsDetected);
       return true;
     });
   }
@@ -168,7 +119,8 @@ export class ScansService {
    * Replaying it changes nothing.
    */
   async recordElimination(event: EliminationReportedEvent): Promise<void> {
-    const results = event.results.filter((result) =>
+    // A `pending` result is not an answer yet, so it must not overwrite the stored status.
+    const finalResults = event.results.filter((result) =>
       FINAL_ELIMINATION_STATUSES.includes(result.status as FinalEliminationStatus),
     );
 
@@ -186,18 +138,102 @@ export class ScansService {
         [event.endpointUuid, event.receivedAt, CommunicationType.Tcp, event.nextExpectedAt ?? null],
       );
 
-      if (results.length > 0) {
-        await tx.query(
-          `UPDATE state.threats AS t SET status = r.status, updated_at = now()
-             FROM unnest($2::text[], $3::text[]) AS r (hash, status)
-            WHERE t.scan_id = $1 AND t.hash = lower(r.hash) AND t.status <> r.status`,
-          [
-            event.scanId,
-            results.map((result) => result.hash),
-            results.map((result) => result.status),
-          ],
-        );
+      if (finalResults.length === 0) {
+        return;
       }
+
+      await tx.query(
+        `UPDATE state.threats AS t SET status = r.status, updated_at = now()
+           FROM unnest($2::text[], $3::text[]) AS r (hash, status)
+          WHERE t.scan_id = $1 AND t.hash = lower(r.hash) AND t.status <> r.status`,
+        [
+          event.scanId,
+          finalResults.map((result) => result.hash),
+          finalResults.map((result) => result.status),
+        ],
+      );
     });
+  }
+
+  /**
+   * Creates the endpoint on its first report, over REST or TCP. A report that arrives late moves
+   * nothing backwards: contact fields follow the newest data-carrying message, and the last scan
+   * the newest report, whatever presence checks came in between. Every comparison reads the
+   * endpoint row (e), which ON CONFLICT re-reads at its latest version after waiting on a
+   * concurrent report; a subquery here would use the older snapshot and could miss it.
+   */
+  private async upsertEndpointFromReport(tx: Queryable, event: ScanReceivedEvent): Promise<void> {
+    await tx.query(
+      `INSERT INTO state.endpoints AS e
+         (uuid, last_seen_at, last_contact_at, next_expected_at, last_communication_type,
+          last_scan_id, last_scan_received_at)
+       VALUES ($1, $2, $2, $3, $4, $5, $2)
+       ON CONFLICT (uuid) DO UPDATE SET
+         last_seen_at = GREATEST(e.last_seen_at, EXCLUDED.last_seen_at),
+         last_contact_at = GREATEST(e.last_contact_at, EXCLUDED.last_contact_at),
+         next_expected_at = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
+           THEN EXCLUDED.next_expected_at ELSE e.next_expected_at END,
+         last_communication_type = CASE WHEN e.last_contact_at <= EXCLUDED.last_contact_at
+           THEN EXCLUDED.last_communication_type ELSE e.last_communication_type END,
+         last_scan_id = CASE WHEN e.last_scan_received_at > EXCLUDED.last_scan_received_at
+           THEN e.last_scan_id ELSE EXCLUDED.last_scan_id END,
+         last_scan_received_at = GREATEST(e.last_scan_received_at, EXCLUDED.last_scan_received_at)`,
+      [
+        event.endpointUuid,
+        event.receivedAt,
+        event.nextExpectedAt,
+        event.communicationType,
+        event.scanId,
+      ],
+    );
+  }
+
+  /** The report answers the endpoint's open scan command, so the UI stops showing it as waiting. */
+  private async closeAnsweredScanCommand(
+    tx: Queryable,
+    endpointUuid: string,
+    commandId: string,
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE state.endpoints SET scan_command_id = NULL, scan_requested_at = NULL
+        WHERE uuid = $1 AND scan_command_id = $2`,
+      [endpointUuid, commandId],
+    );
+  }
+
+  /** Returns false when a scan with this id is already stored (a redelivered report). */
+  private async insertScan(
+    tx: Queryable,
+    event: ScanReceivedEvent,
+    hashes: string[],
+    isEmptyScan: boolean,
+  ): Promise<boolean> {
+    const insertResult = await tx.query(
+      `INSERT INTO state.scans (id, endpoint_uuid, communication_type, received_at,
+                                next_expected_at, hashes, analyzed_at, malicious_count,
+                                command_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        event.scanId,
+        event.endpointUuid,
+        event.communicationType,
+        event.receivedAt,
+        event.nextExpectedAt,
+        hashes,
+        isEmptyScan ? event.receivedAt : null,
+        isEmptyScan ? 0 : null,
+        event.commandId ?? null,
+      ],
+    );
+    return insertResult.rowCount !== 0;
+  }
+
+  /** Verdicts for a scan that was never stored can never apply, so they are parked, not retried. */
+  private async throwIfScanIsUnknown(tx: Queryable, scanId: string): Promise<void> {
+    const scanResult = await tx.query('SELECT 1 FROM state.scans WHERE id = $1', [scanId]);
+    if (scanResult.rowCount === 0) {
+      throw new NonRetryableError(`Verdicts for unknown scan ${scanId}`);
+    }
   }
 }

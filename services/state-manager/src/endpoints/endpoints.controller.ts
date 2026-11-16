@@ -1,4 +1,4 @@
-import { Controller, Get, NotFoundException, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import type { EndpointQuery, EndpointSummary, Page, PageQuery, Threat } from '@window/contracts';
 import { ZodValidationPipe } from '../validation/zod-validation.pipe.js';
 import { EndpointsService } from './endpoints.service.js';
@@ -10,21 +10,17 @@ export class EndpointsController {
   constructor(private readonly endpoints: EndpointsService) {}
 
   @Get()
-  list(
+  listEndpoints(
     @Query(new ZodValidationPipe(listEndpointsQuerySchema)) query: EndpointQuery,
   ): Promise<Page<EndpointSummary>> {
-    return this.endpoints.list(query);
+    return this.endpoints.listEndpoints(query);
   }
 
   @Get(':uuid/threats')
-  async threats(
-    @Param('uuid', ParseUUIDPipe) uuid: string,
+  listLastScanThreats(
+    @Param('uuid', ParseUUIDPipe) endpointUuid: string,
     @Query(new ZodValidationPipe(pageQuerySchema)) query: PageQuery,
   ): Promise<Page<Threat>> {
-    const threats = await this.endpoints.lastScanThreats(uuid, query);
-    if (!threats) {
-      throw new NotFoundException(`Endpoint ${uuid} is not known`);
-    }
-    return threats;
+    return this.endpoints.listLastScanThreats(endpointUuid, query);
   }
 }
