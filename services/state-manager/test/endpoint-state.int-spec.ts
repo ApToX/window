@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { EndpointState } from '@window/contracts';
 import type { Database } from '@window/database';
 import { ConnectionsService } from '../src/connections/connections.service.js';
@@ -28,7 +29,7 @@ describe('EndpointsService', () => {
   });
 
   async function stateOf(uuid: string, now = NOW) {
-    const page = await endpoints.list(base, now);
+    const page = await endpoints.listEndpoints(base, now);
     return page.items.find((item) => item.uuid === uuid);
   }
 
@@ -69,7 +70,7 @@ describe('EndpointsService', () => {
   it('derives active, unstable and inactive from the contact timestamps', async () => {
     await seedThreeStates();
 
-    const page = await endpoints.list(base, NOW);
+    const page = await endpoints.listEndpoints(base, NOW);
 
     expect(page.items.map((item) => [item.uuid, item.state])).toEqual([
       [ACTIVE, EndpointState.Active],
@@ -82,7 +83,7 @@ describe('EndpointsService', () => {
     await seedThreeStates();
     const strict = new EndpointsService(db, { ...config, inactiveAfterMs: 30 * 60 * 1000 });
 
-    const page = await strict.list(base, NOW);
+    const page = await strict.listEndpoints(base, NOW);
 
     expect(page.items.find((item) => item.uuid === UNSTABLE)?.state).toBe(EndpointState.Inactive);
   });
@@ -90,7 +91,7 @@ describe('EndpointsService', () => {
   it('sorts and paginates on the server and reports the total', async () => {
     await seedThreeStates();
 
-    const page = await endpoints.list(
+    const page = await endpoints.listEndpoints(
       { page: 2, pageSize: 2, sortBy: 'lastSeenAt', sortDir: 'desc' },
       NOW,
     );
@@ -103,7 +104,7 @@ describe('EndpointsService', () => {
     const first = scanEvent({ receivedAt: '2026-11-02T10:00:00Z' });
     await scans.recordScan(first);
 
-    const [analysing] = (await endpoints.list(base, NOW)).items;
+    const [analysing] = (await endpoints.listEndpoints(base, NOW)).items;
     expect(analysing.threatsCount).toBeNull();
 
     await scans.recordVerdicts({
@@ -112,18 +113,18 @@ describe('EndpointsService', () => {
       maliciousHashes: [MALWARE],
     });
 
-    const [withThreat] = (await endpoints.list(base, NOW)).items;
+    const [withThreat] = (await endpoints.listEndpoints(base, NOW)).items;
     expect(withThreat.threatsCount).toBe(1);
-    expect(await endpoints.lastScanThreats(ENDPOINT, FIRST_PAGE)).toMatchObject({
+    expect(await endpoints.listLastScanThreats(ENDPOINT, FIRST_PAGE)).toMatchObject({
       items: [{ hash: MALWARE, status: 'pending' }],
       total: 1,
     });
 
     await scans.recordScan(scanEvent({ receivedAt: '2026-11-02T11:00:00Z', hashes: [] }));
 
-    const [clean] = (await endpoints.list(base, NOW)).items;
+    const [clean] = (await endpoints.listEndpoints(base, NOW)).items;
     expect(clean.threatsCount).toBe(0);
-    expect(await endpoints.lastScanThreats(ENDPOINT, FIRST_PAGE)).toEqual({
+    expect(await endpoints.listLastScanThreats(ENDPOINT, FIRST_PAGE)).toEqual({
       items: [],
       total: 0,
       page: 1,
@@ -133,7 +134,7 @@ describe('EndpointsService', () => {
 
   it('keeps a connected endpoint active even past its next expected time', async () => {
     await seedThreeStates();
-    await connections.connected({
+    await connections.recordConnection({
       endpointUuid: INACTIVE,
       connectionId: CONNECTION,
       connectedAt: '2026-11-02T11:59:00Z',
@@ -149,7 +150,7 @@ describe('EndpointsService', () => {
   });
 
   it('turns unstable once the connection lease runs out', async () => {
-    await connections.connected({
+    await connections.recordConnection({
       endpointUuid: ACTIVE,
       connectionId: CONNECTION,
       connectedAt: '2026-11-02T11:00:00Z',
@@ -165,7 +166,7 @@ describe('EndpointsService', () => {
 
   it('treats an endpoint that never gave a next expected time as overdue once disconnected', async () => {
     const connection = { endpointUuid: ACTIVE, connectionId: CONNECTION };
-    await connections.connected({
+    await connections.recordConnection({
       ...connection,
       connectedAt: '2026-11-02T11:58:00Z',
       connectedUntil: '2026-11-02T12:30:00Z',
@@ -175,7 +176,10 @@ describe('EndpointsService', () => {
       nextExpectedAt: null,
     });
 
-    await connections.disconnected({ ...connection, disconnectedAt: '2026-11-02T11:59:00Z' });
+    await connections.recordDisconnection({
+      ...connection,
+      disconnectedAt: '2026-11-02T11:59:00Z',
+    });
 
     expect(await stateOf(ACTIVE)).toMatchObject({
       state: EndpointState.Unstable,
@@ -190,7 +194,7 @@ describe('EndpointsService', () => {
 
   it('sorts endpoints without a next expected time last in both directions', async () => {
     await seedThreeStates();
-    await connections.connected({
+    await connections.recordConnection({
       endpointUuid: ENDPOINT,
       connectionId: CONNECTION,
       connectedAt: '2026-11-02T11:59:00Z',
@@ -198,7 +202,10 @@ describe('EndpointsService', () => {
     });
 
     for (const sortDir of ['asc', 'desc'] as const) {
-      const page = await endpoints.list({ ...base, sortBy: 'nextExpectedAt', sortDir }, NOW);
+      const page = await endpoints.listEndpoints(
+        { ...base, sortBy: 'nextExpectedAt', sortDir },
+        NOW,
+      );
       expect(page.items.at(-1)?.uuid).toBe(ENDPOINT);
     }
   });
@@ -214,18 +221,20 @@ describe('EndpointsService', () => {
     });
 
     const pages = await Promise.all(
-      [1, 2].map((page) => endpoints.lastScanThreats(ENDPOINT, { page, pageSize: 2 })),
+      [1, 2].map((page) => endpoints.listLastScanThreats(ENDPOINT, { page, pageSize: 2 })),
     );
 
-    expect(pages.map((page) => page?.items.map((threat) => threat.hash[0]))).toEqual([
+    expect(pages.map((page) => page.items.map((threat) => threat.hash[0]))).toEqual([
       ['a', 'b'],
       ['c'],
     ]);
     expect(pages[1]).toMatchObject({ total: 3, page: 2, pageSize: 2 });
   });
 
-  it('returns undefined for the threats of an unknown endpoint', async () => {
-    await expect(endpoints.lastScanThreats(ACTIVE, FIRST_PAGE)).resolves.toBeUndefined();
+  it('rejects the threats of an unknown endpoint as not found', async () => {
+    await expect(endpoints.listLastScanThreats(ACTIVE, FIRST_PAGE)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 
   describe('state boundaries (inactive after 24 h)', () => {
@@ -247,7 +256,7 @@ describe('EndpointsService', () => {
       ['a lease ending 1 ms from now', at(1), EndpointState.Active, true],
       ['a lease ending exactly now', at(0), EndpointState.Unstable, false],
     ])('with %s it is %s', async (_case, connectedUntil, state, connected) => {
-      await connections.connected({
+      await connections.recordConnection({
         endpointUuid: ACTIVE,
         connectionId: CONNECTION,
         connectedAt: at(-60_000),

@@ -34,14 +34,18 @@ const present: ConnectionsPresentEvent = {
 
 describe('ConnectionEventsConsumer', () => {
   let bus: FakeMessageBus;
-  let connections: { [K in 'connected' | 'disconnected' | 'present']: ReturnType<typeof vi.fn> };
+  let connections: {
+    [K in 'recordConnection' | 'recordDisconnection' | 'extendConnectionLeases']: ReturnType<
+      typeof vi.fn
+    >;
+  };
 
   beforeEach(() => {
     bus = new FakeMessageBus(QUEUE.StateManager);
     connections = {
-      connected: vi.fn().mockResolvedValue(undefined),
-      disconnected: vi.fn().mockResolvedValue(undefined),
-      present: vi.fn().mockResolvedValue(undefined),
+      recordConnection: vi.fn().mockResolvedValue(undefined),
+      recordDisconnection: vi.fn().mockResolvedValue(undefined),
+      extendConnectionLeases: vi.fn().mockResolvedValue(undefined),
     };
     new ConnectionEventsConsumer(
       bus.asBus(),
@@ -51,21 +55,21 @@ describe('ConnectionEventsConsumer', () => {
 
   it('applies endpoint.connected', async () => {
     await bus.deliver(ROUTING_KEY.EndpointConnected, connected);
-    expect(connections.connected).toHaveBeenCalledWith(connected);
+    expect(connections.recordConnection).toHaveBeenCalledWith(connected);
   });
 
   it('applies endpoint.disconnected', async () => {
     await bus.deliver(ROUTING_KEY.EndpointDisconnected, disconnected);
-    expect(connections.disconnected).toHaveBeenCalledWith(disconnected);
+    expect(connections.recordDisconnection).toHaveBeenCalledWith(disconnected);
   });
 
   it('applies connections.present', async () => {
     await bus.deliver(ROUTING_KEY.ConnectionsPresent, present);
-    expect(connections.present).toHaveBeenCalledWith(present);
+    expect(connections.extendConnectionLeases).toHaveBeenCalledWith(present);
   });
 
   it('parks an event the database rejects as invalid instead of retrying it', async () => {
-    connections.connected.mockRejectedValue(
+    connections.recordConnection.mockRejectedValue(
       Object.assign(new Error('value too long for type'), { code: '22001' }),
     );
 
@@ -75,7 +79,7 @@ describe('ConnectionEventsConsumer', () => {
   });
 
   it('lets other failures be retried', async () => {
-    connections.present.mockRejectedValue(new Error('connection terminated'));
+    connections.extendConnectionLeases.mockRejectedValue(new Error('connection terminated'));
 
     const failure = bus.deliver(ROUTING_KEY.ConnectionsPresent, present);
 

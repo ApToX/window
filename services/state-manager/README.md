@@ -57,9 +57,9 @@ Queue `window.state-manager` (quorum), shared by all instances.
 | `scan.received` | `ScansService.recordScan` | Upsert the endpoint, insert the scan, outbox `scan.persisted` (skipped for a clean, empty scan) |
 | `scan.analyzed` | `ScansService.recordVerdicts` | Mark the scan analysed, insert threats as `pending`, outbox `threats.detected` with a new `commandId` |
 | `elimination.reported` | `ScansService.recordElimination` | Set threats to `eliminated` / `failed`; the answer counts as TCP contact |
-| `endpoint.connected` | `ConnectionsService.connected` | Create the endpoint if new, record the connection and its lease |
-| `endpoint.disconnected` | `ConnectionsService.disconnected` | Clear that connection; the disconnect time is the last contact |
-| `connections.present` | `ConnectionsService.present` | Extend the leases of the listed connections |
+| `endpoint.connected` | `ConnectionsService.recordConnection` | Create the endpoint if new, record the connection and its lease |
+| `endpoint.disconnected` | `ConnectionsService.recordDisconnection` | Clear that connection; the disconnect time is the last contact |
+| `connections.present` | `ConnectionsService.extendConnectionLeases` | Extend the leases of the listed connections |
 
 | Publishes (via outbox) | When |
 | --- | --- |
