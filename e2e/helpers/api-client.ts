@@ -1,19 +1,15 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect } from '@playwright/test';
-import type { Page, ScanCommandResult, ScanResult, Threat } from '@window/contracts';
+import type {
+  EliminationStatus,
+  Page,
+  ScanCommandResult,
+  ScanResult,
+  Threat,
+} from '@window/contracts';
+import { inMinutes } from './time';
 
-/** In hash-analyzer's seed list, so a report containing it has one threat. */
-export const EICAR_MD5 = '44d88612fea8a8f36de82e1278abb02f';
-
-export function randomHash(): string {
-  return randomBytes(32).toString('hex');
-}
-
-export function inMinutes(minutes: number): string {
-  return new Date(Date.now() + minutes * 60_000).toISOString();
-}
-
-/** Reports a scan over REST the way an endpoint device does. */
+/** Reports a scan over REST the way an endpoint device does. Returns the scan id. */
 export async function reportScan(
   request: APIRequestContext,
   report: Partial<ScanResult> & Pick<ScanResult, 'endpointUuid'>,
@@ -35,15 +31,17 @@ export async function requestScan(
   return (await response.json()) as ScanCommandResult;
 }
 
-/** Elimination status of each threat in the endpoint's last scan, by hash. */
-export async function threatStatuses(
+/** Elimination status of one threat in the endpoint's last scan; undefined if it is not there. */
+export async function threatStatus(
   request: APIRequestContext,
   endpointUuid: string,
-): Promise<Record<string, string>> {
+  hash: string,
+): Promise<EliminationStatus | undefined> {
   const response = await request.get(`/api/endpoints/${endpointUuid}/threats`);
   expect(response.status()).toBe(200);
-  const { items } = (await response.json()) as Page<Threat>;
-  return Object.fromEntries(items.map((threat) => [threat.hash, threat.status]));
+  const threats = (await response.json()) as Page<Threat>;
+  const threat = threats.items.find((item) => item.hash === hash);
+  return threat?.status;
 }
 
 export async function removeMaliciousHash(request: APIRequestContext, hash: string): Promise<void> {

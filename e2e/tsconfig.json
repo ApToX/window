@@ -11,8 +11,10 @@
     "playwright.config.ts",
     "playwright.perf.config.ts",
     "global-setup.ts",
-    "support/**/*.ts",
-    "tests/**/*.ts",
+    "specs/**/*.ts",
+    "pages/**/*.ts",
+    "helpers/**/*.ts",
+    "object-repository/**/*.ts",
     "perf/**/*.ts"
   ]
 }

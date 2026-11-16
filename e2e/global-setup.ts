@@ -1,12 +1,13 @@
 import type { FullConfig } from '@playwright/test';
 import type { EndpointSummary, Page } from '@window/contracts';
+import { BASE_URL } from './object-repository/test-data/urls';
 
 /** Rows on the Endpoints page; tests look for their endpoint on the first page, newest first. */
 const FIRST_PAGE = 20;
 
 /** Fails fast, with a hint, when the stack is not running. */
 export default async function globalSetup(config: FullConfig): Promise<void> {
-  const baseURL = config.projects[0]?.use.baseURL ?? 'http://localhost:8080';
+  const baseURL = config.projects[0]?.use.baseURL ?? BASE_URL;
   try {
     const response = await fetch(new URL('/api/health/live', baseURL));
     if (!response.ok) {

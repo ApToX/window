@@ -155,7 +155,7 @@ Endpoints also keep a TCP connection (newline-delimited JSON): they send `hello`
 | --------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | **Unit**        | `src/**/*.spec.ts` in each workspace; `apps/web/src/**/*.test.tsx`  | One class or component with fakes: consumers, zod request validation, protocol parsing, scan requests, UI components with a mocked API | `npm run test:unit` |
 | **Integration** | `test/**/*.int-spec.ts` in each service and lib                     | Real SQL against in-process Postgres ([PGlite](https://pglite.dev)), migrations, Nest HTTP apps, real TCP sockets              | `npm run test:int`  |
-| **End-to-end**  | `e2e/tests/*.spec.ts` ([Playwright](https://playwright.dev))        | The UI in Chromium against the whole stack: detection and elimination, endpoint state, on-demand scans, the hash list          | `npm run test:e2e`  |
+| **End-to-end**  | `e2e/specs/*.spec.ts` ([Playwright](https://playwright.dev))        | The UI in Chromium against the whole stack: detection and elimination, endpoint state, on-demand scans, the hash list          | `npm run test:e2e`  |
 
 `npm test` runs unit and integration tests together and needs no Docker. The RabbitMQ retry and
 parking test runs only when a broker is given:
