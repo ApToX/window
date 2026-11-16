@@ -4,6 +4,7 @@ import {
   HealthCheckService,
   HealthIndicatorService,
   type HealthCheckResult,
+  type HealthIndicatorResult,
 } from '@nestjs/terminus';
 import type { Database } from '@window/database';
 import { MessageBus } from '@window/messaging';
@@ -29,20 +30,24 @@ export class HealthController {
   @Get('ready')
   @HealthCheck()
   ready(): Promise<HealthCheckResult> {
-    return this.health.check([
-      async () => {
-        const database = this.indicators.check('database');
-        try {
-          await this.db.query('SELECT 1');
-          return database.up();
-        } catch (error) {
-          return database.down({ message: (error as Error).message });
-        }
-      },
-      () => {
-        const rabbitmq = this.indicators.check('rabbitmq');
-        return this.bus.isConnected() ? rabbitmq.up() : rabbitmq.down();
-      },
-    ]);
+    return this.health.check([() => this.checkDatabase(), () => this.checkRabbitmq()]);
+  }
+
+  private async checkDatabase(): Promise<HealthIndicatorResult> {
+    const database = this.indicators.check('database');
+    try {
+      await this.db.query('SELECT 1');
+      return database.up();
+    } catch (error) {
+      return database.down({ message: (error as Error).message });
+    }
+  }
+
+  private checkRabbitmq(): HealthIndicatorResult {
+    const rabbitmq = this.indicators.check('rabbitmq');
+    if (this.bus.isConnected()) {
+      return rabbitmq.up();
+    }
+    return rabbitmq.down();
   }
 }

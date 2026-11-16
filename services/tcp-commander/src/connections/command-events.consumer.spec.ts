@@ -11,12 +11,15 @@ const HASH = 'a'.repeat(32);
 
 describe('CommandEventsConsumer', () => {
   let bus: FakeMessageBus;
-  let commands: { save: ReturnType<typeof vi.fn>; complete: ReturnType<typeof vi.fn> };
+  let commands: {
+    saveCommand: ReturnType<typeof vi.fn>;
+    completeCommand: ReturnType<typeof vi.fn>;
+  };
   let connections: { deliverPending: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     bus = new FakeMessageBus(QUEUE.TcpCommander);
-    commands = { save: vi.fn(), complete: vi.fn() };
+    commands = { saveCommand: vi.fn(), completeCommand: vi.fn() };
     connections = { deliverPending: vi.fn() };
     new CommandEventsConsumer(
       bus.asBus(),
@@ -42,7 +45,7 @@ describe('CommandEventsConsumer', () => {
       hashes: [HASH],
     });
 
-    expect(commands.save).toHaveBeenCalledWith({
+    expect(commands.saveCommand).toHaveBeenCalledWith({
       id: COMMAND,
       endpointUuid: ENDPOINT,
       type: 'terminate',
@@ -55,12 +58,12 @@ describe('CommandEventsConsumer', () => {
   it('closes the scan command a report answers', async () => {
     await bus.deliver(ROUTING_KEY.ScanReceived, { ...report, commandId: COMMAND });
 
-    expect(commands.complete).toHaveBeenCalledWith(COMMAND, ENDPOINT);
+    expect(commands.completeCommand).toHaveBeenCalledWith(COMMAND, ENDPOINT);
   });
 
   it('ignores reports the endpoint sent on its own schedule', async () => {
     await bus.deliver(ROUTING_KEY.ScanReceived, report);
 
-    expect(commands.complete).not.toHaveBeenCalled();
+    expect(commands.completeCommand).not.toHaveBeenCalled();
   });
 });

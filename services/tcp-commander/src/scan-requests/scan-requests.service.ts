@@ -17,14 +17,15 @@ export class ScanRequestsService {
     private readonly relay: OutboxRelay,
   ) {}
 
-  async request(endpointUuid: string): Promise<ScanCommandResult> {
-    const result = await this.commands.requestScan(endpointUuid);
-    if (result.alreadyPending) {
-      return result;
+  async requestScan(endpointUuid: string): Promise<ScanCommandResult> {
+    const scanCommand = await this.commands.openScanCommand(endpointUuid);
+    if (scanCommand.alreadyPending) {
+      return scanCommand;
     }
+
     // Publishes `scan.requested` now instead of on the relay's next poll.
     this.relay.nudge();
     this.connections.deliverPending(endpointUuid);
-    return result;
+    return scanCommand;
   }
 }

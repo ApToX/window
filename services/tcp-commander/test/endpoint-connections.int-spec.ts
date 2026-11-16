@@ -257,13 +257,13 @@ describe('EndpointConnectionsService', () => {
 
     const { commandId } = await new ScanRequestsService(store, server, {
       nudge: () => undefined,
-    } as unknown as OutboxRelay).request(ENDPOINT);
+    } as unknown as OutboxRelay).requestScan(ENDPOINT);
 
     expect(await device.next()).toEqual({ type: 'scan', commandId });
   });
 
   it('closes a scan command when the endpoint answers it over REST', async () => {
-    const { commandId } = await store.requestScan(ENDPOINT);
+    const { commandId } = await store.openScanCommand(ENDPOINT);
 
     await handlers.get(ROUTING_KEY.ScanReceived)!(
       {
@@ -282,7 +282,7 @@ describe('EndpointConnectionsService', () => {
   });
 
   it('acknowledges a scan result once it is published, and closes its command', async () => {
-    await store.save({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
+    await store.saveCommand({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
     const device = await hello();
     await device.next(); // the scan command
 
@@ -360,7 +360,7 @@ describe('EndpointConnectionsService', () => {
   });
 
   it('resends unanswered commands when the endpoint reconnects', async () => {
-    await store.save({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
+    await store.saveCommand({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
     const first = await hello();
     expect(await first.next()).toEqual({ type: 'scan', commandId: COMMAND });
     first.socket.destroy();
