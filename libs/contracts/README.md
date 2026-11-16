@@ -3,7 +3,7 @@
 Everything the services, the UI and the tests must agree on, defined once: domain and API types,
 event payloads, exchange, queue and routing-key names, the map of which queue receives which event,
 and the TCP frames. Producers and consumers are type-checked against the same definitions, so a
-mismatched event is a compile error (decision D12).
+mismatched event is a compile error ([architecture § 4](../../docs/architecture.md#4-shared-libraries)).
 
 Types, constants and the zod schemas shared by REST and TCP; zod is the only runtime dependency, and
 `sideEffects: false` keeps it out of bundles that import only types and constants. Used by every
@@ -46,7 +46,7 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 
 | Queue | Bound to |
 | --- | --- |
-| `window.state-manager` | `scan.received`, `scan.analyzed`, `elimination.reported`, `endpoint.connected`, `endpoint.disconnected`, `connections.present` |
+| `window.state-manager` | `scan.received`, `scan.requested`, `scan.analyzed`, `elimination.reported`, `endpoint.connected`, `endpoint.disconnected`, `connections.present` |
 | `window.hash-analyzer` | `scan.persisted` |
 | `window.tcp-commander` | `threats.detected`, `scan.received` |
 

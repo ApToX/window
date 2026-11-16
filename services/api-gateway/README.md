@@ -56,7 +56,7 @@ All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`
 | `GET` | `/health/live` | this service | Liveness (terminus); checks no dependency |
 | `GET` | `/health/ready` | this service | Readiness (terminus): `503` while RabbitMQ is unreachable; upstreams are not checked. The Compose health check uses it |
 
-Scan report validation (zod schema in `scan-results/scan-result.schema.ts`): `scanId`,
+Scan report validation (`scanResultSchema` in `libs/contracts`, shared with the TCP `scan_result` frame): `scanId`,
 `endpointUuid` and `commandId` are UUIDs; `hashes` holds at most 10,000 hex strings of 32–128
 characters (MD5 to SHA-512, any case); an empty list is a valid clean scan; `nextExpectedAt` is an
 ISO-8601 date with a `Z` or `±hh:mm` offset; unknown fields are rejected. A `400` lists every
@@ -69,7 +69,7 @@ src/
 ├── main.ts                 bootstrap: config, configureApp, listen
 ├── app.setup.ts            body limit (2 MB), helmet, CORS, /api prefix
 ├── config/                 gatewayConfig (registerAs)
-├── scan-results/           POST /scan-results: zod schema + controller that publishes scan.received
+├── scan-results/           POST /scan-results: controller that validates with scanResultSchema and publishes scan.received
 ├── endpoints/              GET list and threats, POST scan (forwarded)
 ├── malicious-hashes/       list, add, delete (forwarded)
 ├── upstream/               UpstreamClient: fetch to internal services
@@ -105,7 +105,7 @@ body that is not JSON, such as an HTML page from a proxy in between.
 whole topology, so a report published before any consumer has started still reaches a durable
 queue. The bus starts in `onApplicationBootstrap`, before the HTTP server accepts requests.
 
-**On-demand scans are synchronous** (decision D9): the UI learns whether the scan was queued or
+**On-demand scans are synchronous** ([ADR-008](../../docs/adr/0008-synchronous-on-demand-scan-request.md)): the UI learns whether the scan was queued or
 was already waiting. If tcp-commander is down the UI gets an error and can retry; the request is
 never dropped silently.
 
@@ -127,9 +127,9 @@ Messages published: `scan.received` (persistent, with publisher confirm).
 - **UI reads** add one internal HTTP hop. Pagination and sorting happen in the owning service's
   database.
 - **Known limits:** endpoint traffic and UI traffic share this service, so a burst of reports
-  competes with the UI. At large scale they could get separate gateways (decision D11). With a
+  competes with the UI. At large scale they could get separate gateways ([architecture § 3.2](../../docs/architecture.md#32-one-gateway-for-endpoints-and-the-ui)). With a
   very large malicious list, adding or deleting a hash can outlast the 10 s upstream timeout
-  (`502` although the change was committed). See decisions § 7, item 12.
+  (`502` although the change was committed). See [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12.
 - **Security:** there is no authentication and no TLS (an open question). `helmet` sets security
   headers, and CORS allows only `WEB_ORIGIN`.
 
@@ -141,5 +141,5 @@ npm test -w services/api-gateway
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | Request schema validation, controller payload mapping and 503 on an unconfirmed publish, `UpstreamClient` error mapping |
+| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | Report body schema (`scanResultSchema`), controller payload mapping and 503 on an unconfirmed publish, `UpstreamClient` error mapping |
 | Integration (`npm run test:int`) | `test/*.int-spec.ts` | The real Nest HTTP app with `configureApp`: routing, validation, body limit, forwarding, readiness |

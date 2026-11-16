@@ -490,7 +490,7 @@ hash.
 broadcast, or by the timer, and these can come at the same time. If two reads ran at once, the one
 that started first, before a hash was added, could finish last and replace the newer list; the
 instance would then report that hash as clean until the next reload, without any error. So all of
-them go through one single-flight `load()`: at most one read runs and at most one waits behind it.
+them go through one single-flight `reloadCache()`: at most one read runs and at most one waits behind it.
 Every caller is answered by a read that started after it asked, which means the instance that made
 a change always uses it before the API responds. Requests that arrive during a read share the one
 queued read, so a burst of changes costs two reads per instance, and only one copy of the rows is in

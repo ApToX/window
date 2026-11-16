@@ -1,8 +1,9 @@
 # web
 
 The Window UI: a React single-page app (MUI, TanStack Query, built with Vite) that talks only to
-api-gateway's `/api`. It shows a sortable, paginated endpoint table with state, last seen, next
-expected time, threats count and last communication type. Clicking a threats count opens the
+api-gateway's `/api`. It opens on a home page that explains the flow (report, analyse, eliminate, monitor)
+and links to the two tabs. The Endpoints tab shows a sortable, paginated endpoint table with state,
+last seen, next expected time, threats count and last communication type. Clicking a threats count opens the
 detected hashes with their elimination status. The UI also requests on-demand scans and manages
 the known-malicious hash list.
 
@@ -32,6 +33,7 @@ src/
 ├── main.tsx
 ├── app/                        App shell (header, tabs), AppProviders, MUI theme, light/dark toggle
 ├── features/
+│   ├── home/                   HomePage (landing page)
 │   ├── endpoints/              api.ts, hooks.ts (useEndpoints, useThreats, useRequestScan),
 │   │                           EndpointsPage, components/ (EndpointsTable, ThreatsDialog, state and
 │   │                           elimination chips)
@@ -39,8 +41,9 @@ src/
 │                               useRemoveMaliciousHash), MaliciousHashesPage, components/ (table,
 │                               AddHashDialog)
 ├── shared/
-│   ├── api/                    http.ts (request, ApiError), query-client.ts (REFRESH_INTERVAL_MS)
-│   ├── components/             ConfirmDialog, CopyButton, PageHeader, QueryError, RelativeTime
+│   ├── api/                    http.ts (request, ApiError), query-client.ts (createQueryClient, REFRESH_INTERVAL_MS)
+│   ├── components/             ConfirmDialog, CopyButton, LazyTooltip, PageHeader, QueryError,
+│   │                           RefreshButton, RelativeTime
 │   ├── notifications/          NotificationsProvider + useNotify (snackbars)
 │   └── format.ts, styles.ts    date and relative-time formatting, monospace style
 └── test/                       render helper with providers

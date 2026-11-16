@@ -66,7 +66,7 @@ const db = await createInProcessDatabase(); // same Database interface, in proce
 
 ## Design
 
-**One schema per service** (D5). Each service passes its own schema (`state`, `intel`,
+**One schema per service** ([ADR-004](../../docs/adr/0004-one-postgres-schema-per-service.md)). Each service passes its own schema (`state`, `intel`,
 `commander`) and never touches another. Moving to one database per service later is a change of
 `DATABASE_URL` only. Schema names cannot be SQL parameters, so `assertIdentifier` allows only
 `[a-z_][a-z0-9_]*`.
@@ -114,11 +114,13 @@ confirm, before acknowledging, because they have no data write that must be atom
   sequential within a batch) and the 100-row batch size.
 - **The partial index on `published_at IS NULL`** keeps the claim query cheap however many published
   rows are waiting to be purged.
-- **Known inefficiency** (decisions § 7, item 11): state-manager nudges after writes that enqueue
+- **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): state-manager nudges after writes that enqueue
   nothing, which costs empty passes under heavy, mostly clean traffic.
 
 ## Tests
 
 | Level | Files | Covers |
 | --- | --- | --- |
+| Unit | `src/errors.spec.ts` | `isPermanentDbError`, `isDbUnavailable` |
 | Integration | `test/outbox.int-spec.ts` | Migrations applied once; nothing published from a rolled-back transaction; committed messages published in order, once; partial failure keeps what failed and marks what succeeded |
+| Integration, real Postgres (only with `POSTGRES_SERVER_URL`) | `test/outbox-concurrency.int-spec.ts`, `test/connection-loss.int-spec.ts` | Several relays publish each row once; the pool survives a Postgres restart and classifies an unreachable server as unavailable |

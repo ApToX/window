@@ -55,6 +55,7 @@ Queue `window.state-manager` (quorum), shared by all instances.
 | Consumes | Handler | Effect |
 | --- | --- | --- |
 | `scan.received` | `ScansService.recordScan` | Upsert the endpoint, insert the scan, outbox `scan.persisted` (skipped for a clean, empty scan) |
+| `scan.requested` | `ScansService.recordScanRequest` | Mark the endpoint as waiting for the requested scan (`scan_command_id`, `scan_requested_at`); ignored if already answered or superseded |
 | `scan.analyzed` | `ScansService.recordVerdicts` | Mark the scan analysed, insert threats as `pending`, outbox `threats.detected` with a new `commandId` |
 | `elimination.reported` | `ScansService.recordElimination` | Set threats to `eliminated` / `failed`; the answer counts as TCP contact |
 | `endpoint.connected` | `ConnectionsService.recordConnection` | Create the endpoint if new, record the connection and its lease |
@@ -83,10 +84,10 @@ test/                           integration tests on PGlite + shared fixtures
 
 ## Design
 
-**Single writer** (D3). No other service touches the `state` schema, so there are no write races
+**Single writer** ([ADR-002](../../docs/adr/0002-state-manager-single-writer.md)). No other service touches the `state` schema, so there are no write races
 between services. Other services learn about endpoints only through events.
 
-**Idempotent handlers** (D4). Delivery is at least once, so every handler can safely run twice:
+**Idempotent handlers** ([ADR-003](../../docs/adr/0003-at-least-once-delivery-with-outbox.md)). Delivery is at least once, so every handler can safely run twice:
 
 - `scans.id = scanId` with `ON CONFLICT DO NOTHING`. A redelivered report changes nothing and
   enqueues nothing.
@@ -115,7 +116,7 @@ that endpoint's next report.
 consumers nudge it right after a commit. It claims rows with `FOR UPDATE SKIP LOCKED`, so several
 instances can relay side by side. Published rows are purged after 24 h.
 
-**State is computed when read** (D6). No state column and no scheduler. In SQL:
+**State is computed when read** ([ADR-005](../../docs/adr/0005-endpoint-state-computed-at-read-time.md)). No state column and no scheduler. In SQL:
 
 | Rank | State | Rule |
 | --- | --- | --- |
@@ -138,7 +139,8 @@ queue (5 s delay, 10 attempts).
 
 ## Data
 
-Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`, `001-init`).
+Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`, `001-init`,
+`002-last-scan-received-at`).
 
 | Table | Key | Columns | Indexes |
 | --- | --- | --- | --- |
@@ -164,7 +166,7 @@ open question.
   read replicas, a materialised state column kept by a sweeper, and time partitions for `scans` and
   `threats` (architecture § 10).
 - **Postgres is the ceiling.** One primary carries every write and the read API.
-- **Known inefficiency** (decisions § 7, item 11): clean reports and clean verdicts write no outbox
+- **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): clean reports and clean verdicts write no outbox
   rows but still nudge the relay. This costs empty passes under heavy, mostly clean traffic.
 
 ## Tests
