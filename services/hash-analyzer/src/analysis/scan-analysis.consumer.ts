@@ -1,28 +1,33 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
-import { ROUTING_KEY } from '@window/contracts';
+import { ROUTING_KEY, type ScanPersistedEvent } from '@window/contracts';
 import { MessageBus } from '@window/messaging';
 import { MaliciousHashesService } from '../malicious-hashes/malicious-hashes.service.js';
 
+/**
+ * Gives verdicts for persisted scans. Stateless: a redelivered scan yields the same verdicts,
+ * which state-manager de-duplicates.
+ */
 @Injectable()
 export class ScanAnalysisConsumer implements OnModuleInit {
   constructor(
     private readonly bus: MessageBus,
-    private readonly hashes: MaliciousHashesService,
+    private readonly maliciousHashes: MaliciousHashesService,
   ) {}
 
   onModuleInit(): void {
-    // Stateless: a redelivered scan yields the same verdicts, which state-manager de-duplicates.
-    // The scan is acknowledged only after the verdicts are confirmed by the broker.
-    this.bus.on(ROUTING_KEY.ScanPersisted, async (scan) => {
-      await this.bus.publish(
-        ROUTING_KEY.ScanAnalyzed,
-        {
-          scanId: scan.scanId,
-          endpointUuid: scan.endpointUuid,
-          maliciousHashes: this.hashes.filterMalicious(scan.hashes),
-        },
-        { messageId: `analyzed:${scan.scanId}` },
-      );
-    });
+    this.bus.on(ROUTING_KEY.ScanPersisted, (scan) => this.onScanPersisted(scan));
+  }
+
+  /** The scan is acknowledged only after the broker confirms the verdicts. */
+  private async onScanPersisted(scan: ScanPersistedEvent): Promise<void> {
+    await this.bus.publish(
+      ROUTING_KEY.ScanAnalyzed,
+      {
+        scanId: scan.scanId,
+        endpointUuid: scan.endpointUuid,
+        maliciousHashes: this.maliciousHashes.filterMalicious(scan.hashes),
+      },
+      { messageId: `analyzed:${scan.scanId}` },
+    );
   }
 }
