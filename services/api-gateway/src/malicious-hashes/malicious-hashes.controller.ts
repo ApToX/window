@@ -23,7 +23,7 @@ export class MaliciousHashesController {
   ) {}
 
   @Get()
-  list(@Query() query: Record<string, string>): Promise<Page<MaliciousHash>> {
+  listMaliciousHashes(@Query() query: Record<string, string>): Promise<Page<MaliciousHash>> {
     return this.upstream.request(
       this.config.hashAnalyzerUrl,
       withQuery('/malicious-hashes', query),
@@ -31,16 +31,16 @@ export class MaliciousHashesController {
   }
 
   @Post()
-  add(@Body() body: Record<string, unknown>): Promise<MaliciousHash> {
+  addMaliciousHash(@Body() newHash: Record<string, unknown>): Promise<MaliciousHash> {
     return this.upstream.request(this.config.hashAnalyzerUrl, '/malicious-hashes', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify(newHash),
     });
   }
 
   @Delete(':hash')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async remove(@Param('hash') hash: string): Promise<void> {
+  async removeMaliciousHash(@Param('hash') hash: string): Promise<void> {
     await this.upstream.request(
       this.config.hashAnalyzerUrl,
       `/malicious-hashes/${encodeURIComponent(hash)}`,

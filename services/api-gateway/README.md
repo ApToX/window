@@ -73,7 +73,7 @@ src/
 ├── endpoints/              GET list and threats, POST scan (forwarded)
 ├── malicious-hashes/       list, add, delete (forwarded)
 ├── upstream/               UpstreamClient: fetch to internal services
-├── messaging/              publish-only MessageBus + EventPublisher (confirm, else 503)
+├── messaging/              publish-only MessageBus
 ├── validation/             ZodValidationPipe: parses a body or query, else 400
 └── health/                 liveness and readiness
 ```
@@ -84,7 +84,7 @@ setup as production.
 ## Design
 
 **A report is accepted only once it is safe.** `ScanResultsController` publishes
-`scan.received` through `EventPublisher` and answers `202` only after RabbitMQ confirms the
+`scan.received` on the MessageBus and answers `202` only after RabbitMQ confirms the
 message is on disk. A missing confirm (timeout or broker down) becomes `503`, and the endpoint
 sends the same report again. Nothing is held in memory between the request and the broker.
 
@@ -141,5 +141,5 @@ npm test -w services/api-gateway
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | Request schema validation, controller payload mapping, `EventPublisher` 503 on failure, `UpstreamClient` error mapping |
+| Unit (`npm run test:unit`) | `src/**/*.spec.ts` | Request schema validation, controller payload mapping and 503 on an unconfirmed publish, `UpstreamClient` error mapping |
 | Integration (`npm run test:int`) | `test/*.int-spec.ts` | The real Nest HTTP app with `configureApp`: routing, validation, body limit, forwarding, readiness |

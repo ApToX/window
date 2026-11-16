@@ -9,7 +9,6 @@ import { configureApp } from '../src/app.setup.js';
 import { gatewayConfig, type GatewayConfig } from '../src/config/gateway.config.js';
 import { EndpointsController } from '../src/endpoints/endpoints.controller.js';
 import { MaliciousHashesController } from '../src/malicious-hashes/malicious-hashes.controller.js';
-import { EventPublisher } from '../src/messaging/event-publisher.service.js';
 import { ScanResultsController } from '../src/scan-results/scan-results.controller.js';
 import { UpstreamClient } from '../src/upstream/upstream.client.js';
 
@@ -61,7 +60,6 @@ describe('api-gateway', () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [ScanResultsController, EndpointsController, MaliciousHashesController],
       providers: [
-        EventPublisher,
         UpstreamClient,
         { provide: gatewayConfig.KEY, useValue: config },
         { provide: MessageBus, useValue: { publish } },

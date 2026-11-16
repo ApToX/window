@@ -25,18 +25,18 @@ export class EndpointsController {
   ) {}
 
   @Get()
-  list(@Query() query: Record<string, string>): Promise<Page<EndpointSummary>> {
+  listEndpoints(@Query() query: Record<string, string>): Promise<Page<EndpointSummary>> {
     return this.upstream.request(this.config.stateManagerUrl, withQuery('/endpoints', query));
   }
 
   @Get(':uuid/threats')
-  threats(
-    @Param('uuid', ParseUUIDPipe) uuid: string,
+  listLastScanThreats(
+    @Param('uuid', ParseUUIDPipe) endpointUuid: string,
     @Query() query: Record<string, string>,
   ): Promise<Page<Threat>> {
     return this.upstream.request(
       this.config.stateManagerUrl,
-      withQuery(`/endpoints/${uuid}/threats`, query),
+      withQuery(`/endpoints/${endpointUuid}/threats`, query),
     );
   }
 
@@ -46,10 +46,10 @@ export class EndpointsController {
    */
   @Post(':uuid/scan')
   @HttpCode(HttpStatus.ACCEPTED)
-  scan(@Param('uuid', ParseUUIDPipe) uuid: string): Promise<ScanCommandResult> {
+  requestScan(@Param('uuid', ParseUUIDPipe) endpointUuid: string): Promise<ScanCommandResult> {
     return this.upstream.request(
       this.config.tcpCommanderUrl,
-      `/endpoints/${uuid.toLowerCase()}/scan`,
+      `/endpoints/${endpointUuid.toLowerCase()}/scan`,
       { method: 'POST' },
     );
   }
