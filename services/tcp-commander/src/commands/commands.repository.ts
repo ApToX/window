@@ -21,13 +21,6 @@ interface CommandRow {
   payload: { scanId?: string; hashes?: string[] };
 }
 
-/** The frame that carries a command to its endpoint. */
-export function toFrame(command: Command): WindowFrame {
-  return command.type === 'scan'
-    ? { type: 'scan', commandId: command.id }
-    : { type: 'terminate', commandId: command.id, scanId: command.scanId, hashes: command.hashes };
-}
-
 /**
  * Commands waiting for, or sent to, endpoint devices.
  *
@@ -40,9 +33,12 @@ export class CommandsRepository {
   constructor(@Inject(DATABASE) private readonly db: Database) {}
 
   /** Stores a command once; a redelivered message with the same id changes nothing. */
-  async save(command: Command): Promise<void> {
-    const payload =
-      command.type === 'terminate' ? { scanId: command.scanId, hashes: command.hashes } : {};
+  async saveCommand(command: Command): Promise<void> {
+    let payload: CommandRow['payload'] = {};
+    if (command.type === 'terminate') {
+      payload = { scanId: command.scanId, hashes: command.hashes };
+    }
+
     await this.db.query(
       `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
        VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
@@ -54,48 +50,51 @@ export class CommandsRepository {
    * Queues a scan, unless one is already waiting for the endpoint; returns the open one.
    * A new one is announced as `scan.requested` through the outbox, in the same transaction.
    */
-  async requestScan(endpointUuid: string): Promise<ScanCommandResult> {
-    const created = await this.db.transaction(async (tx) => {
-      const inserted = await tx.query<{ id: string; created_at: Date }>(
+  async openScanCommand(endpointUuid: string): Promise<ScanCommandResult> {
+    const createdCommandId = await this.db.transaction(async (tx) => {
+      const insertResult = await tx.query<{ id: string; created_at: Date }>(
         `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
          VALUES ($1, $2, 'scan', '{}')
          ON CONFLICT (endpoint_uuid) WHERE type = 'scan' AND completed_at IS NULL DO NOTHING
          RETURNING id::text AS id, created_at`,
         [randomUUID(), endpointUuid],
       );
-      const row = inserted.rows[0];
-      if (row) {
-        const requested: ScanRequestedEvent = {
-          commandId: row.id,
-          endpointUuid,
-          requestedAt: new Date(row.created_at).toISOString(),
-        };
-        await enqueue(tx, SCHEMA, ROUTING_KEY.ScanRequested, requested, row.id);
+      const createdCommand = insertResult.rows[0];
+      if (!createdCommand) {
+        return undefined;
       }
-      return row;
+
+      const scanRequested: ScanRequestedEvent = {
+        commandId: createdCommand.id,
+        endpointUuid,
+        requestedAt: new Date(createdCommand.created_at).toISOString(),
+      };
+      await enqueue(tx, SCHEMA, ROUTING_KEY.ScanRequested, scanRequested, createdCommand.id);
+      return createdCommand.id;
     });
-    if (created) {
-      return { commandId: created.id, alreadyPending: false };
+    if (createdCommandId) {
+      return { commandId: createdCommandId, alreadyPending: false };
     }
 
-    const open = await this.db.query<{ id: string }>(
+    const openScanResult = await this.db.query<{ id: string }>(
       `SELECT id::text AS id FROM commander.commands
         WHERE endpoint_uuid = $1 AND type = 'scan' AND completed_at IS NULL`,
       [endpointUuid],
     );
-    if (open.rows.length === 0) {
+    const openScan = openScanResult.rows[0];
+    if (!openScan) {
       // Answered between the two statements; queue a fresh one.
-      return this.requestScan(endpointUuid);
+      return this.openScanCommand(endpointUuid);
     }
-    return { commandId: open.rows[0].id, alreadyPending: true };
+    return { commandId: openScan.id, alreadyPending: true };
   }
 
   /**
    * The endpoint's open commands that are due: never sent, or sent longer ago than
    * `resendAfterMs` (all sent ones when 0, e.g. on reconnect).
    */
-  async due(endpointUuid: string, resendAfterMs: number): Promise<Command[]> {
-    const { rows } = await this.db.query<CommandRow>(
+  async findDueCommands(endpointUuid: string, resendAfterMs: number): Promise<Command[]> {
+    const dueResult = await this.db.query<CommandRow>(
       `SELECT id::text AS id, endpoint_uuid::text AS endpoint_uuid, type, payload
          FROM commander.commands
         WHERE endpoint_uuid = $1
@@ -104,33 +103,48 @@ export class CommandsRepository {
         ORDER BY created_at`,
       [endpointUuid, resendAfterMs],
     );
-
-    return rows.map((row) =>
-      row.type === 'scan'
-        ? { id: row.id, endpointUuid: row.endpoint_uuid, type: 'scan' }
-        : {
-            id: row.id,
-            endpointUuid: row.endpoint_uuid,
-            type: 'terminate',
-            scanId: row.payload.scanId ?? '',
-            hashes: row.payload.hashes ?? [],
-          },
-    );
+    return dueResult.rows.map((row) => this.toCommand(row));
   }
 
-  async markSent(id: string): Promise<void> {
+  async markCommandSent(commandId: string): Promise<void> {
     await this.db.query(
       `UPDATE commander.commands SET sent_at = now(), send_count = send_count + 1 WHERE id = $1`,
-      [id],
+      [commandId],
     );
   }
 
   /** Closes a command once its endpoint answered; only that endpoint can close it. */
-  async complete(id: string, endpointUuid: string): Promise<void> {
+  async completeCommand(commandId: string, endpointUuid: string): Promise<void> {
     await this.db.query(
       `UPDATE commander.commands SET completed_at = now()
         WHERE id = $1 AND endpoint_uuid = $2 AND completed_at IS NULL`,
-      [id, endpointUuid],
+      [commandId, endpointUuid],
     );
   }
+
+  private toCommand(row: CommandRow): Command {
+    if (row.type === 'scan') {
+      return { id: row.id, endpointUuid: row.endpoint_uuid, type: 'scan' };
+    }
+    return {
+      id: row.id,
+      endpointUuid: row.endpoint_uuid,
+      type: 'terminate',
+      scanId: row.payload.scanId ?? '',
+      hashes: row.payload.hashes ?? [],
+    };
+  }
+}
+
+/** The frame that carries a command to its endpoint. */
+export function toCommandFrame(command: Command): WindowFrame {
+  if (command.type === 'scan') {
+    return { type: 'scan', commandId: command.id };
+  }
+  return {
+    type: 'terminate',
+    commandId: command.id,
+    scanId: command.scanId,
+    hashes: command.hashes,
+  };
 }

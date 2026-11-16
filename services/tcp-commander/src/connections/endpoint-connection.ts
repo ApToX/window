@@ -18,7 +18,7 @@ export class EndpointConnection {
   /** Set by `hello`. */
   endpointUuid?: string;
   /** Frames and deliveries of one connection run one after another, in order. */
-  private queue: Promise<void> = Promise.resolve();
+  private taskQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly socket: Socket,
@@ -39,7 +39,7 @@ export class EndpointConnection {
         return;
       }
       for (const line of lines) {
-        this.serial(() => handlers.onLine(this, line));
+        this.runInOrder(() => handlers.onLine(this, line));
       }
     });
     socket.on('error', (error) => logger.warn(`Socket error: ${error.message}`));
@@ -51,10 +51,13 @@ export class EndpointConnection {
     return this.socket.destroyed;
   }
 
-  /** Runs `work` after the connection's earlier tasks, even if the socket closed meanwhile. */
-  serial(work: () => Promise<void>): void {
-    this.queue = this.queue
-      .then(work)
+  /**
+   * Runs `task` after the connection's earlier tasks, even if the socket closed meanwhile.
+   * A failed task is logged and does not stop the ones queued after it.
+   */
+  runInOrder(task: () => Promise<void>): void {
+    this.taskQueue = this.taskQueue
+      .then(task)
       .catch((error: unknown) => this.logger.error('Connection task failed', String(error)));
   }
 
@@ -63,9 +66,9 @@ export class EndpointConnection {
     if (this.socket.destroyed || !this.socket.writable) {
       return Promise.resolve(false);
     }
-    return new Promise((resolve) =>
-      this.socket.write(`${JSON.stringify(frame)}\n`, (error) => resolve(!error)),
-    );
+    return new Promise((resolve) => {
+      this.socket.write(`${JSON.stringify(frame)}\n`, (error) => resolve(!error));
+    });
   }
 
   /** Answers a frame Window will not take with an `error` frame; the connection stays open. */

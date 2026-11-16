@@ -5,11 +5,11 @@ import { ScanRequestsService } from './scan-requests.service.js';
 /** Internal API, called by api-gateway. */
 @Controller('endpoints')
 export class ScanRequestsController {
-  constructor(private readonly scans: ScanRequestsService) {}
+  constructor(private readonly scanRequests: ScanRequestsService) {}
 
   @Post(':uuid/scan')
   @HttpCode(HttpStatus.ACCEPTED)
-  request(@Param('uuid', ParseUUIDPipe) uuid: string): Promise<ScanCommandResult> {
-    return this.scans.request(uuid.toLowerCase());
+  requestScan(@Param('uuid', ParseUUIDPipe) endpointUuid: string): Promise<ScanCommandResult> {
+    return this.scanRequests.requestScan(endpointUuid.toLowerCase());
   }
 }

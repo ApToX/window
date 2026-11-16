@@ -96,7 +96,7 @@ src/
 ├── config/                         tcpCommanderConfig
 ├── database/                       DatabaseModule (migrate, then expose), migrations
 ├── messaging/                      MessageBus on window.tcp-commander
-├── commands/                       CommandsRepository: save, requestScan, due, markSent, complete
+├── commands/                       CommandsRepository: saveCommand, openScanCommand, findDueCommands, markCommandSent, completeCommand
 ├── connections/
 │   ├── endpoint-connections.service.ts   TCP server, hello, reports, delivery, sweep, presence
 │   ├── endpoint-connection.ts            One socket: id, endpoint, framing, task queue, send, reject
@@ -171,7 +171,7 @@ restart by design: endpoints reconnect, and the commands are still in Postgres.
 - **Cross-instance delivery latency.** When the instance that consumes `threats.detected` (or
   handles a scan request) does not hold the endpoint's socket, the owning instance sends the command
   on its next sweep, so up to `COMMAND_SWEEP_INTERVAL_MS` (5 s) later.
-- **Sweep cost.** Each sweep runs one `due` query per connected endpoint on that instance, using
+- **Sweep cost.** Each sweep runs one `findDueCommands` query per connected endpoint on that instance, using
   the partial index on open commands. With N connected endpoints that is N queries every 5 s per
   instance. Fine for thousands of endpoints; at larger scale, batch the sweep into one query, or
   switch to Postgres `LISTEN/NOTIFY` (architecture § 10 lists the options).

@@ -58,8 +58,8 @@ describe('POST /endpoints/:uuid/scan', () => {
     const other = await requestScan(OTHER).expect(202);
     expect(other.body.commandId).not.toBe(first.body.commandId);
 
-    expect(await commands.due(ENDPOINT, 0)).toHaveLength(1);
-    expect(await commands.due(OTHER, 0)).toHaveLength(1);
+    expect(await commands.findDueCommands(ENDPOINT, 0)).toHaveLength(1);
+    expect(await commands.findDueCommands(OTHER, 0)).toHaveLength(1);
 
     // Each new scan, not a repeated request, is announced once.
     const { rows } = await db.query<{ message_id: string; payload: unknown }>(
@@ -84,7 +84,7 @@ describe('POST /endpoints/:uuid/scan', () => {
 
   it('queues a new scan once the previous one was answered', async () => {
     const { body: answered } = await requestScan(ENDPOINT).expect(202);
-    await commands.complete(answered.commandId, ENDPOINT);
+    await commands.completeCommand(answered.commandId, ENDPOINT);
 
     const { body: next } = await requestScan(ENDPOINT).expect(202);
 

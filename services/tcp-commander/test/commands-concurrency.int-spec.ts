@@ -22,7 +22,7 @@ describe.skipIf(!POSTGRES_SERVER_URL)('CommandsRepository on a real Postgres', (
     const commands = new CommandsRepository(db);
 
     const results = await Promise.all(
-      Array.from({ length: 20 }, () => commands.requestScan(ENDPOINT)),
+      Array.from({ length: 20 }, () => commands.openScanCommand(ENDPOINT)),
     );
 
     expect(results.filter((result) => !result.alreadyPending)).toHaveLength(1);
