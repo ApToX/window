@@ -84,7 +84,7 @@ produces the same verdicts, and state-manager applies them once (`analyzed_at IS
 
 **The cache is reloaded from three triggers:** the instance's own change, the `hashes.updated`
 broadcast from any instance, and the 30 s timer. All of them go through one single-flight
-`load()`:
+`reloadCache()`:
 
 - At most one read runs, and at most one waits behind it.
 - Reads never overlap. A read that started before a change can therefore never finish last and put
@@ -127,7 +127,7 @@ demo hashes. The endpoint simulator uses the same five, so its reports produce t
   for 2–11 s, pausing verdicts and HTTP meanwhile. An add or delete then outlasts api-gateway's 10 s
   timeout: the change commits, but the UI gets `502`. Verdicts stay correct, and no message is
   lost.
-- **Next steps** (no decision yet, decisions § 7 item 12): a version number checked before each read
+- **Next steps** (no decision yet, [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12): a version number checked before each read
   (makes the timer nearly free), the version in the broadcast, answering a change without waiting
   for the reload, a bulk import endpoint, an incremental change log. Beyond a few million hashes:
   a Bloom filter in front of an indexed lookup, or sharding by hash prefix.

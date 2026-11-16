@@ -93,7 +93,8 @@ vi.spyOn(bus, 'publish').mockRejectedValue(new Error('publish timeout')); // sim
 | --- | --- |
 | `src/topology.ts` | `declareTopology`: exchanges, and per work queue `Q` the queues `Q`, `Q.retry` and `Q.parking`. Idempotent |
 | `src/dispatcher.ts` | `Dispatcher`: settles one delivery as `acked`, `retried`, `parked` or `requeued`. Pure logic over a `DeliveryChannel` interface, unit-tested without a broker |
-| `src/message-bus.ts` | `MessageBus`: connection, confirm channel for publishing, consumer channel, broadcast queues, retry publishing; `validated` wraps each handler with its payload schema |
+| `src/message-bus.ts` | `MessageBus`: connection, confirm channel for publishing, consumer channel, broadcast queues, retry publishing |
+| `src/registration.ts` | Internal rules shared with `FakeMessageBus`: `assertSubscribed`, `assertBroadcast`, and `validated`, which wraps each handler with its payload schema |
 | `src/testing.ts` | `FakeMessageBus` (export `@window/messaging/testing`) |
 
 ## Design

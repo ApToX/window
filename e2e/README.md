@@ -89,7 +89,7 @@ perf/
 │   └── perf-probe.ts          measure(), report building, and the `probe` test fixture
 └── specs/                     grouped by journey type
     ├── cold-load/             uncached first load of the app
-    └── interaction/           polling a 100-row list, the threats dialog
+    └── interaction/           polling the endpoint list (100 rows) and the malicious-hashes list, the threats dialog
 ```
 
 Pages, helpers and test data are shared with the end-to-end tests (`pages/`, `helpers/`,

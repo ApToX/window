@@ -210,6 +210,7 @@ libs/                    contracts, messaging, database (shared, built to dist/)
 e2e/                     Playwright end-to-end and performance tests
 tools/endpoint-simulator Test client that simulates endpoint devices over REST and TCP
 tools/stress             Load test for the malicious list
+tools/chaos              Fault-injection test: kills and freezes containers under traffic
 docs/                    Architecture, requirements and ADRs
 Dockerfile               One image for any backend service (--build-arg SERVICE=<name>)
 docker-compose.yml       The whole stack, plus the optional simulator profile

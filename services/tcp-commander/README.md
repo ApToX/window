@@ -86,6 +86,7 @@ Queue `window.tcp-commander` (quorum), shared by all instances.
 | `endpoint.disconnected` | On close (best effort; the lease covers a lost one) | `disconnected:<connectionId>` |
 | `connections.present` | Every `PRESENCE_INTERVAL_MS`, listing the connections this instance holds | random |
 | `elimination.reported` | On `terminate_result`, before `ack` | `eliminated:<commandId>` |
+| `scan.requested` | When a new `scan` command is stored (transactional outbox, not a direct publish) | the `commandId` |
 | `scan.received` | On a TCP `scan_result`, before `ack` | `scan:<scanId>` |
 
 ## Architecture
@@ -108,7 +109,7 @@ src/
 
 ## Design
 
-**Commands are stored until answered** (D7). A command row is written before its RabbitMQ message
+**Commands are stored until answered** ([ADR-007](../../docs/adr/0007-commands-persisted-until-answered.md)). A command row is written before its RabbitMQ message
 is acknowledged, and it is closed (`completed_at`) only when that endpoint answers. Only the
 endpoint the command was sent to can close it. Open commands go out:
 
@@ -122,7 +123,7 @@ completed_at IS NULL`) makes repeated requests return the waiting command with
 `alreadyPending: true`. Once that scan is answered, the next request queues a new one. There is no
 expiry.
 
-**Connections are leases** (D8). `endpoint.connected` carries `connectedUntil` (90 s ahead).
+**Connections are leases** ([ADR-006](../../docs/adr/0006-tcp-connections-as-leases.md)). `endpoint.connected` carries `connectedUntil` (90 s ahead).
 `connections.present` extends it every 30 s. When an instance crashes, its endpoints stop being
 shown as connected once the lease runs out. Every event carries the `connectionId`, so stale
 events of an older connection change nothing.
@@ -156,6 +157,7 @@ Schema `commander`, migrated by `src/database/migrations.ts`.
 | Table | Key | Columns | Indexes |
 | --- | --- | --- | --- |
 | `commands` | `id` = `commandId` | `endpoint_uuid`, `type` (`scan`/`terminate`), `payload jsonb` (`{scanId, hashes}` for terminate), `created_at`, `sent_at`, `send_count`, `completed_at` | open commands `(endpoint_uuid, created_at) WHERE completed_at IS NULL`; unique open scan per endpoint |
+| `outbox` | `id` | unpublished `scan.requested` events, published by `OutboxRelay` | unpublished rows |
 | `schema_migrations` | `id` | `applied_at` | |
 
 Completed commands are kept; no purge is implemented.
@@ -180,7 +182,7 @@ restart by design: endpoints reconnect, and the commands are still in Postgres.
 - **Rebalancing:** restarting an instance drops its sockets. Endpoints reconnect, possibly to
   another instance, and get every open command again on `hello`.
 - **Clocks:** `endpoint.connected` events from different instances are ordered by each instance's
-  clock, which is assumed NTP-synced (decisions § 2.2 and § 7, item 10).
+  clock, which is assumed NTP-synced ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 10).
 
 ## Tests
 
@@ -191,4 +193,4 @@ npm test -w services/tcp-commander
 | Level | Files | Covers |
 | --- | --- | --- |
 | Unit | `src/**/*.spec.ts` | Frame decoding and validation, command consumer, scan request delivery rules |
-| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, one open scan per endpoint, the merge migration |
+| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, one open scan per endpoint (also under concurrent requests) |

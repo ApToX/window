@@ -36,4 +36,8 @@ e2e/perf-results/
 # claude scratch screenshots
 .claude/screenshots/
 
+# local agent workspaces: git worktrees and oh-my-claudecode state
+.claude/worktrees/
+.omc/
+
 /Sleek - “Window” Task Description.pdf
