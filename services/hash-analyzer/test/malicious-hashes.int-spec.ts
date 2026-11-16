@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { QUEUE, ROUTING_KEY } from '@window/contracts';
 import { type Database, migrate } from '@window/database';
 import { createInProcessDatabase } from '@window/database/testing';
@@ -23,7 +24,7 @@ describe('MaliciousHashesService', () => {
       { port: 0, databaseUrl: '', rabbitmqUrl: '', refreshIntervalMs: 60_000 },
       { publish } as unknown as MessageBus,
     );
-    await service.load();
+    await service.reloadCache();
   });
 
   afterEach(async () => {
@@ -37,15 +38,15 @@ describe('MaliciousHashesService', () => {
   });
 
   it('starts matching an added hash and tells the other instances', async () => {
-    await service.add(NEW_HASH.toUpperCase(), 'found in the wild');
+    await service.addMaliciousHash(NEW_HASH.toUpperCase(), 'found in the wild');
 
     expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
     expect(publish).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Object));
   });
 
   it('stops matching a hash once it leaves the list', async () => {
-    await expect(service.remove(EICAR_MD5)).resolves.toBe(true);
-    await expect(service.remove(EICAR_MD5)).resolves.toBe(false);
+    await expect(service.removeMaliciousHash(EICAR_MD5)).resolves.toBeUndefined();
+    await expect(service.removeMaliciousHash(EICAR_MD5)).rejects.toBeInstanceOf(NotFoundException);
 
     expect(service.filterMalicious([EICAR_MD5])).toEqual([]);
   });
@@ -54,13 +55,13 @@ describe('MaliciousHashesService', () => {
     await db.query('INSERT INTO intel.malicious_hashes (hash) VALUES ($1)', [NEW_HASH]);
     expect(service.filterMalicious([NEW_HASH])).toEqual([]);
 
-    await service.load();
+    await service.reloadCache();
 
     expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
   });
 
   it('pages the list with a total', async () => {
-    const page = await service.list(1, 2);
+    const page = await service.listMaliciousHashes(1, 2);
 
     expect(page.items).toHaveLength(2);
     expect(page.total).toBe(5);
@@ -84,7 +85,7 @@ describe('MaliciousHashesService', () => {
   it('keeps working when the change broadcast fails', async () => {
     publish.mockRejectedValue(new Error('broker down'));
 
-    await expect(service.add(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
+    await expect(service.addMaliciousHash(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
   });
 
   describe('two instances on one database', () => {
@@ -117,7 +118,7 @@ describe('MaliciousHashesService', () => {
       const [first, second] = instances as [MaliciousHashesService, MaliciousHashesService];
       expect(second.filterMalicious([NEW_HASH])).toEqual([]);
 
-      await first.add(NEW_HASH);
+      await first.addMaliciousHash(NEW_HASH);
 
       expect(second.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
     });
@@ -125,7 +126,7 @@ describe('MaliciousHashesService', () => {
     it('a removed hash stops matching on the other instance', async () => {
       const [first, second] = instances as [MaliciousHashesService, MaliciousHashesService];
 
-      await second.remove(EICAR_MD5);
+      await second.removeMaliciousHash(EICAR_MD5);
 
       expect(first.filterMalicious([EICAR_MD5])).toEqual([]);
     });

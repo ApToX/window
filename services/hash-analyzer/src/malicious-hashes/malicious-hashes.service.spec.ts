@@ -21,7 +21,7 @@ function fakeDatabase() {
   return { db: { query } as unknown as Database, query, reads };
 }
 
-describe('MaliciousHashesService.load', () => {
+describe('MaliciousHashesService.reloadCache', () => {
   let fake: ReturnType<typeof fakeDatabase>;
   let service: MaliciousHashesService;
 
@@ -31,8 +31,8 @@ describe('MaliciousHashesService.load', () => {
   });
 
   it('never lets an older snapshot overwrite a newer one', async () => {
-    const timerRefresh = service.load(); // its read started before the hash was added
-    const afterAdd = service.load(); // called once the add has committed
+    const timerRefresh = service.reloadCache(); // its read started before the hash was added
+    const afterAdd = service.reloadCache(); // called once the add has committed
 
     // Finish the newer read first, if it is already running, and the older one last: the
     // order in which overlapping reads used to leave the list without the added hash.
@@ -46,9 +46,9 @@ describe('MaliciousHashesService.load', () => {
   });
 
   it('resolves a caller only after a read that started after its call', async () => {
-    const first = service.load();
+    const first = service.reloadCache();
     let secondDone = false;
-    const second = service.load().then(() => (secondDone = true));
+    const second = service.reloadCache().then(() => (secondDone = true));
 
     fake.reads[0].resolve([]);
     await first;
@@ -61,8 +61,8 @@ describe('MaliciousHashesService.load', () => {
   });
 
   it('serves a burst of reload requests with one queued read', async () => {
-    const first = service.load();
-    const burst = Array.from({ length: 5 }, () => service.load());
+    const first = service.reloadCache();
+    const burst = Array.from({ length: 5 }, () => service.reloadCache());
 
     fake.reads[0].resolve([]);
     await vi.waitFor(() => expect(fake.reads).toHaveLength(2));
@@ -73,13 +73,13 @@ describe('MaliciousHashesService.load', () => {
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
 
     // Once idle, the next call starts a read of its own straight away.
-    void service.load();
+    void service.reloadCache();
     expect(fake.query).toHaveBeenCalledTimes(3);
   });
 
   it('still runs the queued read when the running one fails', async () => {
-    const first = service.load();
-    const second = service.load();
+    const first = service.reloadCache();
+    const second = service.reloadCache();
 
     fake.reads[0].reject(new Error('connection reset'));
     await expect(first).rejects.toThrow('connection reset');
