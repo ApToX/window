@@ -74,12 +74,14 @@ export class FakeMessageBus implements BusSurface {
 
   /** The payloads published under one routing key, in order. */
   payloads<K extends RoutingKey>(routingKey: K): EventMap[K][] {
-    return (
-      this.published
-        .filter((message) => message.routingKey === routingKey)
+    const payloads: EventMap[K][] = [];
+    for (const message of this.published) {
+      if (message.routingKey === routingKey) {
         // `publish` stored each payload under its own key, typed EventMap[K] there.
-        .map((message) => message.payload as EventMap[K])
-    );
+        payloads.push(message.payload as EventMap[K]);
+      }
+    }
+    return payloads;
   }
 
   /**

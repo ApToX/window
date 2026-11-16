@@ -32,9 +32,9 @@ export async function enqueue(
   payload: unknown,
   messageId: string = randomUUID(),
 ): Promise<void> {
+  assertIdentifier(schema);
   await tx.query(
-    `INSERT INTO ${assertIdentifier(schema)}.outbox (message_id, routing_key, payload)
-     VALUES ($1, $2, $3)`,
+    `INSERT INTO ${schema}.outbox (message_id, routing_key, payload) VALUES ($1, $2, $3)`,
     [messageId, routingKey, JSON.stringify(payload)],
   );
 }
@@ -58,6 +58,9 @@ interface OutboxRow {
   payload: unknown;
 }
 
+/** Published rows are purged at most this many times per retention period. */
+const PURGES_PER_RETENTION_PERIOD = 24;
+
 /**
  * Moves committed outbox rows to RabbitMQ.
  *
@@ -66,13 +69,13 @@ interface OutboxRow {
  * row republishes it, which is why every consumer is idempotent.
  */
 export class OutboxRelay {
-  private timer?: NodeJS.Timeout;
-  private running?: Promise<void>;
-  private rerun = false;
-  private lastPurge = 0;
   private readonly intervalMs: number;
   private readonly batchSize: number;
   private readonly retentionMs: number;
+  private pollTimer?: NodeJS.Timeout;
+  private runningPass?: Promise<void>;
+  private anotherPassRequested = false;
+  private lastPurgeAt = 0;
 
   constructor(
     private readonly db: Database,
@@ -87,40 +90,51 @@ export class OutboxRelay {
   }
 
   start(): void {
-    this.timer ??= setInterval(() => this.nudge(), this.intervalMs);
-  }
-
-  /** Asks for a relay pass now; passes never overlap within one instance. */
-  nudge(): void {
-    if (this.running) {
-      this.rerun = true;
+    if (this.pollTimer) {
       return;
     }
-    this.running = this.drain()
-      .catch((error: unknown) => this.options.logger?.warn(`Outbox relay failed: ${String(error)}`))
-      .finally(() => {
-        this.running = undefined;
-        if (this.rerun) {
-          this.rerun = false;
-          this.nudge();
-        }
-      });
+    this.pollTimer = setInterval(() => this.nudge(), this.intervalMs);
+  }
+
+  async stop(): Promise<void> {
+    clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
+    await this.runningPass;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.stop();
+  }
+
+  /**
+   * Asks for a relay pass now. Passes never overlap within one instance: a nudge during a pass
+   * schedules exactly one more pass after it, so rows committed meanwhile are not left waiting.
+   */
+  nudge(): void {
+    if (this.runningPass) {
+      this.anotherPassRequested = true;
+      return;
+    }
+    this.runningPass = this.runPass();
   }
 
   /** Publishes until the outbox is empty. */
   async drain(): Promise<void> {
-    while ((await this.relayBatch()) === this.batchSize) {
-      // Keep going while full batches come back.
-    }
-    await this.purge();
+    let publishedCount: number;
+    do {
+      publishedCount = await this.relayBatch();
+    } while (publishedCount === this.batchSize);
+
+    await this.purgeOldPublishedRows();
   }
 
   /** Publishes one batch and returns how many rows it published. */
   async relayBatch(): Promise<number> {
-    let failure: unknown;
+    // Thrown only after the transaction commits, so the rows published before it stay marked.
+    let publishFailure: unknown;
 
-    const count = await this.db.transaction(async (tx) => {
-      const { rows } = await tx.query<OutboxRow>(
+    const publishedCount = await this.db.transaction(async (tx) => {
+      const claimedResult = await tx.query<OutboxRow>(
         `SELECT id::text AS id, message_id, routing_key, payload
            FROM ${this.schema}.outbox
           WHERE published_at IS NULL
@@ -130,48 +144,54 @@ export class OutboxRelay {
         [this.batchSize],
       );
 
-      const published: string[] = [];
-      for (const row of rows) {
+      const publishedIds: string[] = [];
+      for (const row of claimedResult.rows) {
         try {
           await this.publish(row.routing_key, row.payload, row.message_id);
         } catch (error) {
-          failure = error;
+          publishFailure = error;
           break;
         }
-        published.push(row.id);
+        publishedIds.push(row.id);
       }
 
-      // Commits what made it even when a later publish failed; the rest is retried next pass.
-      if (published.length > 0) {
+      // The rows after a failed publish stay unpublished and are retried on the next pass.
+      if (publishedIds.length > 0) {
         await tx.query(
           `UPDATE ${this.schema}.outbox SET published_at = now() WHERE id = ANY($1::bigint[])`,
-          [published],
+          [publishedIds],
         );
       }
-      return published.length;
+      return publishedIds.length;
     });
 
-    if (failure) {
-      throw failure;
+    if (publishFailure) {
+      throw publishFailure;
     }
-    return count;
+    return publishedCount;
   }
 
-  async stop(): Promise<void> {
-    clearInterval(this.timer);
-    this.timer = undefined;
-    await this.running;
+  private async runPass(): Promise<void> {
+    try {
+      await this.drain();
+    } catch (error) {
+      this.options.logger?.warn(`Outbox relay failed: ${String(error)}`);
+    } finally {
+      this.runningPass = undefined;
+      if (this.anotherPassRequested) {
+        this.anotherPassRequested = false;
+        this.nudge();
+      }
+    }
   }
 
-  async onModuleDestroy(): Promise<void> {
-    await this.stop();
-  }
-
-  private async purge(): Promise<void> {
-    if (Date.now() - this.lastPurge < this.retentionMs / 24) {
+  private async purgeOldPublishedRows(): Promise<void> {
+    const purgeIntervalMs = this.retentionMs / PURGES_PER_RETENTION_PERIOD;
+    if (Date.now() - this.lastPurgeAt < purgeIntervalMs) {
       return;
     }
-    this.lastPurge = Date.now();
+    this.lastPurgeAt = Date.now();
+
     await this.db.query(
       `DELETE FROM ${this.schema}.outbox
         WHERE published_at < now() - ($1::bigint * interval '1 millisecond')`,

@@ -4,7 +4,16 @@ import { HASH_PATTERN, normalizeHashes, type ScanResult } from './scan.js';
 
 /** One message per problem, prefixed with its field path (`hashes 0 must be …`), as the API returns them. */
 export function issueMessages(error: z.ZodError): string[] {
-  return error.issues.map((issue) => [...issue.path.map(String), issue.message].join(' '));
+  const messages: string[] = [];
+  for (const issue of error.issues) {
+    const fieldPath = issue.path.map(String).join(' ');
+    if (fieldPath === '') {
+      messages.push(issue.message);
+    } else {
+      messages.push(`${fieldPath} ${issue.message}`);
+    }
+  }
+  return messages;
 }
 
 /** Most hashes one scan report may carry, over REST or TCP. */
@@ -24,10 +33,12 @@ export const hashSchema = z
  * survive a round trip. Runs only on a string that matched ISO_DATE_TIME_WITH_OFFSET.
  */
 function isRealDate(value: string): boolean {
-  const day = value.slice(0, 10);
-  return (
-    !Number.isNaN(Date.parse(value)) && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day)
-  );
+  if (Number.isNaN(Date.parse(value))) {
+    return false;
+  }
+  const calendarDay = value.slice(0, 10);
+  const roundTrippedDay = new Date(`${calendarDay}T00:00:00Z`).toISOString().slice(0, 10);
+  return roundTrippedDay === calendarDay;
 }
 
 /** An ISO-8601 date with a `Z` or `±hh:mm` offset, normalised to UTC (`toISOString`). */
