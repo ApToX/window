@@ -1,4 +1,12 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Logger,
+  Post,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   CommunicationType,
   ROUTING_KEY,
@@ -7,27 +15,36 @@ import {
   scanResultSchema,
   toScanReceivedEvent,
 } from '@window/contracts';
-import { EventPublisher } from '../messaging/event-publisher.service.js';
+import { MessageBus } from '@window/messaging';
 import { ZodValidationPipe } from '../validation/zod-validation.pipe.js';
 
 @Controller('scan-results')
 export class ScanResultsController {
-  constructor(private readonly events: EventPublisher) {}
+  private readonly logger = new Logger(ScanResultsController.name);
+
+  constructor(private readonly bus: MessageBus) {}
 
   /**
-   * Receives an endpoint device's scan result. 202 means it is durably queued; on 503 the
-   * endpoint should send the same report (same scanId) again.
+   * Receives an endpoint device's scan result. 202 means RabbitMQ confirmed it is durably queued;
+   * on 503 the endpoint should send the same report (same scanId) again, so a report is never
+   * silently dropped.
    */
   @Post()
   @HttpCode(HttpStatus.ACCEPTED)
-  async receive(
+  async receiveScanResult(
     @Body(new ZodValidationPipe(scanResultSchema)) report: ScanResult,
   ): Promise<{ accepted: true; scanId: string }> {
-    const event = toScanReceivedEvent(report, CommunicationType.Rest);
-    await this.events.publish(ROUTING_KEY.ScanReceived, event, {
-      messageId: scanReceivedMessageId(event.scanId),
-    });
+    const scanReceived = toScanReceivedEvent(report, CommunicationType.Rest);
 
-    return { accepted: true, scanId: event.scanId };
+    try {
+      await this.bus.publish(ROUTING_KEY.ScanReceived, scanReceived, {
+        messageId: scanReceivedMessageId(scanReceived.scanId),
+      });
+    } catch (error) {
+      this.logger.error(`Could not publish ${ROUTING_KEY.ScanReceived}`, String(error));
+      throw new ServiceUnavailableException('Message broker unavailable, retry later');
+    }
+
+    return { accepted: true, scanId: scanReceived.scanId };
   }
 }

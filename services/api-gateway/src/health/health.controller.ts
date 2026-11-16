@@ -4,6 +4,7 @@ import {
   HealthCheckService,
   HealthIndicatorService,
   type HealthCheckResult,
+  type HealthIndicatorResult,
 } from '@nestjs/terminus';
 import { MessageBus } from '@window/messaging';
 
@@ -30,11 +31,14 @@ export class HealthController {
   @Get('ready')
   @HealthCheck()
   ready(): Promise<HealthCheckResult> {
-    return this.health.check([
-      () => {
-        const rabbitmq = this.indicators.check('rabbitmq');
-        return this.bus.isConnected() ? rabbitmq.up() : rabbitmq.down();
-      },
-    ]);
+    return this.health.check([() => this.checkRabbitmq()]);
+  }
+
+  private checkRabbitmq(): HealthIndicatorResult {
+    const rabbitmq = this.indicators.check('rabbitmq');
+    if (this.bus.isConnected()) {
+      return rabbitmq.up();
+    }
+    return rabbitmq.down();
   }
 }
