@@ -1,5 +1,10 @@
 import type { ScanResult } from '@window/contracts';
 
+/** Executed files per report, besides EICAR: 1 to this many. */
+const MAX_EXECUTED_FILES = 10;
+/** How far ahead each report sets its endpoint's next expected time. */
+const NEXT_REPORT_IN_MINUTES = 10;
+
 /** In hash-analyzer's seed list, so a report containing it has one threat. */
 export const EICAR_MD5 = '44d88612fea8a8f36de82e1278abb02f';
 
@@ -29,7 +34,7 @@ export function randomHash(): string {
  * Every report has a new `scanId`, so none is mistaken for a resend.
  */
 export function buildScanReport(endpointUuid: string, malicious: boolean): ScanResult {
-  const executedFileCount = 1 + Math.floor(Math.random() * 10);
+  const executedFileCount = 1 + Math.floor(Math.random() * MAX_EXECUTED_FILES);
   const hashes: string[] = [];
   for (let index = 0; index < executedFileCount; index++) {
     hashes.push(randomHash());
@@ -42,7 +47,7 @@ export function buildScanReport(endpointUuid: string, malicious: boolean): ScanR
     scanId: crypto.randomUUID(),
     endpointUuid,
     hashes,
-    nextExpectedAt: inMinutes(10),
+    nextExpectedAt: inMinutes(NEXT_REPORT_IN_MINUTES),
   };
 }
 

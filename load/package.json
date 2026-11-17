@@ -5,11 +5,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "smoke": "docker compose --profile load run --rm --no-deps -e PROFILE=smoke k6 run --summary-export results/mixed-smoke.json tests/mixed.ts",
-    "ingestion": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/ingestion.json tests/ingestion.ts",
-    "dashboard": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/dashboard.json tests/dashboard.ts",
-    "hash-list": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/hash-list.json tests/hash-list.ts",
-    "mixed": "docker compose --profile load run --rm --no-deps k6 run --summary-export results/mixed.json tests/mixed.ts",
+    "test:load": "docker compose --profile load run --rm --no-deps --entrypoint sh k6 run.sh mixed",
+    "test:load:smoke": "docker compose --profile load run --rm --no-deps -e PROFILE=smoke --entrypoint sh k6 run.sh mixed",
+    "test:load:ingestion": "docker compose --profile load run --rm --no-deps --entrypoint sh k6 run.sh ingestion",
+    "test:load:dashboard": "docker compose --profile load run --rm --no-deps --entrypoint sh k6 run.sh dashboard",
+    "test:load:hash-list": "docker compose --profile load run --rm --no-deps --entrypoint sh k6 run.sh hash-list",
+    "test:load:scan-requests": "docker compose --profile load run --rm --no-deps --entrypoint sh k6 run.sh scan-requests",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {

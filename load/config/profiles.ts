@@ -14,6 +14,8 @@ interface Profile {
   dashboardReads: Scenario;
   /** Changes to the malicious list; each one reloads the list on every hash-analyzer instance. */
   hashListChanges: Scenario;
+  /** On-demand scans asked from the dashboard; each new one goes through tcp-commander's outbox. */
+  scanRequests: Scenario;
 }
 
 const PROFILES: Record<ProfileName, Profile> = {
@@ -31,6 +33,14 @@ const PROFILES: Record<ProfileName, Profile> = {
     pipelineLatency: { executor: 'constant-vus', vus: 1, duration: '30s' },
     dashboardReads: { executor: 'constant-vus', vus: 2, duration: '30s' },
     hashListChanges: {
+      executor: 'constant-arrival-rate',
+      rate: 1,
+      timeUnit: '5s',
+      duration: '30s',
+      preAllocatedVUs: 1,
+      maxVUs: 2,
+    },
+    scanRequests: {
       executor: 'constant-arrival-rate',
       rate: 1,
       timeUnit: '5s',
@@ -59,6 +69,14 @@ const PROFILES: Record<ProfileName, Profile> = {
       duration: '5m',
       preAllocatedVUs: 1,
       maxVUs: 5,
+    },
+    scanRequests: {
+      executor: 'constant-arrival-rate',
+      rate: 1,
+      timeUnit: '1s',
+      duration: '5m',
+      preAllocatedVUs: 2,
+      maxVUs: 10,
     },
   },
   /** Ramps reports up until something gives, to find the ceiling: about 9 minutes. */
@@ -95,6 +113,14 @@ const PROFILES: Record<ProfileName, Profile> = {
       preAllocatedVUs: 2,
       maxVUs: 20,
     },
+    scanRequests: {
+      executor: 'constant-arrival-rate',
+      rate: 5,
+      timeUnit: '1s',
+      duration: '9m',
+      preAllocatedVUs: 5,
+      maxVUs: 50,
+    },
   },
   /** An hour at a moderate rate, to catch leaks and slow growth. */
   soak: {
@@ -117,8 +143,18 @@ const PROFILES: Record<ProfileName, Profile> = {
       preAllocatedVUs: 1,
       maxVUs: 2,
     },
+    scanRequests: {
+      executor: 'constant-arrival-rate',
+      rate: 1,
+      timeUnit: '10s',
+      duration: '1h',
+      preAllocatedVUs: 1,
+      maxVUs: 2,
+    },
   },
 };
+
+export const PROFILE = selectedProfile();
 
 function selectedProfile(): Profile {
   const name = __ENV.PROFILE ?? 'smoke';
@@ -127,5 +163,3 @@ function selectedProfile(): Profile {
   }
   return PROFILES[name as ProfileName];
 }
-
-export const PROFILE = selectedProfile();

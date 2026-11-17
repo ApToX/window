@@ -80,6 +80,25 @@ export function pollThreatsTotal(endpointUuid: string): number | undefined {
   return threats.total;
 }
 
+/** Asks an endpoint to scan. True once tcp-commander stored the command (202). */
+export function requestScan(endpointUuid: string): boolean {
+  const response = http.post(`${API_URL}/endpoints/${endpointUuid}/scan`, null, {
+    tags: { name: 'POST /api/endpoints/:uuid/scan' },
+  });
+  return check(response, { 'scan requested (202)': (r) => r.status === 202 });
+}
+
+export function listMaliciousHashes(query: PageQuery): Page<MaliciousHash> | undefined {
+  const response = http.get(`${API_URL}/malicious-hashes?${toQueryString(query)}`, {
+    tags: { name: 'GET /api/malicious-hashes' },
+  });
+  const ok = check(response, { 'malicious list loaded (200)': (r) => r.status === 200 });
+  if (!ok) {
+    return undefined;
+  }
+  return response.json() as unknown as Page<MaliciousHash>;
+}
+
 /** True when the hash is on the list (201) afterwards. */
 export function addMaliciousHash(hash: string, description: string): boolean {
   const response = http.post(`${API_URL}/malicious-hashes`, JSON.stringify({ hash, description }), {

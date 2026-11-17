@@ -18,7 +18,7 @@ export const INGESTION_THRESHOLDS = {
 export const PIPELINE_THRESHOLDS = {
   // Report -> state-manager -> hash-analyzer -> state-manager -> threat readable over the API.
   scan_to_threat_ms: ['p(95)<5000'],
-  // A report whose threat never showed up within the probe's 30 s wait.
+  // A report whose threat never showed up within the probe's wait.
   pipeline_timeouts: ['count==0'],
 };
 
@@ -28,7 +28,13 @@ export const DASHBOARD_THRESHOLDS = {
   'http_req_duration{name:GET /api/endpoints/:uuid/threats}': ['p(95)<500'],
 };
 
+export const SCAN_REQUEST_THRESHOLDS = {
+  // Answered once tcp-commander stored the command and its outbox row.
+  'http_req_duration{name:POST /api/endpoints/:uuid/scan}': ['p(95)<500'],
+};
+
 export const HASH_LIST_THRESHOLDS = {
+  'http_req_duration{name:GET /api/malicious-hashes}': ['p(95)<800'],
   // An add or delete answers only after this instance reloaded the whole list.
   'http_req_duration{name:POST /api/malicious-hashes}': ['p(95)<2000'],
   'http_req_duration{name:DELETE /api/malicious-hashes/:hash}': ['p(95)<2000'],

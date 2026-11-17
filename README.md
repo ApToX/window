@@ -156,7 +156,7 @@ Endpoints also keep a TCP connection (newline-delimited JSON): they send `hello`
 | **Unit**        | `src/**/*.spec.ts` in each workspace; `apps/web/src/**/*.test.tsx`  | One class or component with fakes: consumers, zod request validation, protocol parsing, scan requests, UI components with a mocked API | `npm run test:unit` |
 | **Integration** | `test/**/*.int-spec.ts` in each service and lib                     | Real SQL against in-process Postgres ([PGlite](https://pglite.dev)), migrations, Nest HTTP apps, real TCP sockets              | `npm run test:int`  |
 | **End-to-end**  | `e2e/specs/*.spec.ts` ([Playwright](https://playwright.dev))        | The UI in Chromium against the whole stack: detection and elimination, endpoint state, on-demand scans, the hash list          | `npm run test:e2e`  |
-| **Load**        | `load/tests/*.ts` ([k6](https://grafana.com/docs/k6/))              | The REST API under a report rate, dashboard users and list changes, with the end-to-end time from report to threat             | `npm run test:load` |
+| **Load**        | `load/tests/*.ts` ([k6](https://grafana.com/docs/k6/))              | The REST API under a report rate, dashboard users, list changes and scan requests, with the end-to-end time from report to threat | `npm run test:load` |
 
 `npm test` runs unit and integration tests together and needs no Docker. The RabbitMQ retry and
 parking test runs only when a broker is given:
@@ -190,7 +190,8 @@ they commit, while verdicts stay correct. With `LIST_SIZE=10000` it passes. The 
 
 **Load tests.** `npm run test:load` runs [k6](https://grafana.com/docs/k6/) from the `grafana/k6`
 image (no local install) against the running stack: the endpoint fleet reporting scans, people
-reading the dashboard and analysts changing the malicious list, all at once, while probes time each
+reading the dashboard and analysts changing the malicious list and asking endpoints to scan, all at
+once, while probes time each
 report until its threat is visible. `PROFILE` picks `smoke` (default, about 30 s), `load`, `stress`
 or `soak`; `npm run test:load:smoke` is the quick check. Budgets fail the run. Run it on a
 throwaway stack with the simulator off: every report leaves endpoints behind. `smoke` and `load`

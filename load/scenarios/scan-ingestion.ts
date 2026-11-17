@@ -4,12 +4,16 @@ import { buildScanReport, type FleetData, pickRandom } from '../helpers/test-dat
 /** Share of reports that contain a known-malicious file, so the whole chain runs for some. */
 const MALICIOUS_REPORT_SHARE = 0.05;
 
-/** One report from every endpoint, so the dashboard has a full list to read; for `setup()`. */
+/**
+ * One report from every endpoint, so the dashboard has a full list to read; for `setup()`. The last
+ * report is always malicious: it is the newest, so the dashboard's first page has threats to open.
+ */
 export function seedFleet(fleet: FleetData): void {
-  for (const endpointUuid of fleet.endpointUuids) {
-    const isMalicious = Math.random() < MALICIOUS_REPORT_SHARE;
+  const lastIndex = fleet.endpointUuids.length - 1;
+  fleet.endpointUuids.forEach((endpointUuid, index) => {
+    const isMalicious = index === lastIndex || isMaliciousReport();
     reportScan(buildScanReport(endpointUuid, isMalicious));
-  }
+  });
 }
 
 /**
@@ -18,6 +22,9 @@ export function seedFleet(fleet: FleetData): void {
  */
 export function scanIngestion(fleet: FleetData): void {
   const endpointUuid = pickRandom(fleet.endpointUuids);
-  const isMalicious = Math.random() < MALICIOUS_REPORT_SHARE;
-  reportScan(buildScanReport(endpointUuid, isMalicious));
+  reportScan(buildScanReport(endpointUuid, isMaliciousReport()));
+}
+
+function isMaliciousReport(): boolean {
+  return Math.random() < MALICIOUS_REPORT_SHARE;
 }
