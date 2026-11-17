@@ -63,16 +63,59 @@ describe('outbox', () => {
     await db.transaction(async (tx) => {
       await enqueue(tx, 'svc', 'first', {});
       await enqueue(tx, 'svc', 'second', {});
+      await enqueue(tx, 'svc', 'third', {});
     });
     const failing = vi
       .fn()
       .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error('broker down'));
+      .mockRejectedValueOnce(new Error('broker down'))
+      .mockResolvedValueOnce(undefined);
 
     await expect(new OutboxRelay(db, 'svc', failing).relayBatch()).rejects.toThrow('broker down');
 
     const retry = vi.fn().mockResolvedValue(undefined);
     await new OutboxRelay(db, 'svc', retry).drain();
     expect(retry.mock.calls.map(([key]) => key)).toEqual(['second']);
+  });
+
+  it('treats a publish that throws synchronously like any failed publish', async () => {
+    await db.transaction(async (tx) => {
+      await enqueue(tx, 'svc', 'first', {});
+      await enqueue(tx, 'svc', 'second', {});
+      await enqueue(tx, 'svc', 'third', {});
+    });
+    const throwing = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => {
+        throw new Error('unserializable payload');
+      })
+      .mockResolvedValueOnce(undefined);
+
+    await expect(new OutboxRelay(db, 'svc', throwing).relayBatch()).rejects.toThrow(
+      'unserializable payload',
+    );
+
+    const retry = vi.fn().mockResolvedValue(undefined);
+    await new OutboxRelay(db, 'svc', retry).drain();
+    expect(retry.mock.calls.map(([key]) => key)).toEqual(['second']);
+  });
+
+  it('sends a whole batch before waiting for any confirm', async () => {
+    await db.transaction(async (tx) => {
+      await enqueue(tx, 'svc', 'first', {});
+      await enqueue(tx, 'svc', 'second', {});
+      await enqueue(tx, 'svc', 'third', {});
+    });
+    const confirms: Array<() => void> = [];
+    const publishAwaitingConfirm = vi.fn(
+      () => new Promise<void>((confirm) => confirms.push(confirm)),
+    );
+
+    const batch = new OutboxRelay(db, 'svc', publishAwaitingConfirm).relayBatch();
+    await vi.waitFor(() => expect(publishAwaitingConfirm).toHaveBeenCalledTimes(3));
+    confirms.forEach((confirm) => confirm());
+
+    await expect(batch).resolves.toBe(3);
   });
 });

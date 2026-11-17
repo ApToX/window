@@ -1,0 +1,20 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023"],
+    "noEmit": true,
+    "incremental": false,
+    // k6 runs the .ts files itself and needs the extension in every import.
+    "allowImportingTsExtensions": true,
+    "types": ["k6"]
+  },
+  "include": [
+    "k6-globals.d.ts",
+    "config/**/*.ts",
+    "helpers/**/*.ts",
+    "scenarios/**/*.ts",
+    "tests/**/*.ts"
+  ]
+}

@@ -67,6 +67,9 @@ const PURGES_PER_RETENTION_PERIOD = 24;
  * Rows are claimed with `FOR UPDATE SKIP LOCKED`, so several instances can relay side by side
  * without publishing the same row concurrently. A crash after publishing but before marking the
  * row republishes it, which is why every consumer is idempotent.
+ *
+ * A batch is published in id order, but a row whose confirm fails is retried after later rows
+ * were already delivered, so consumers must not rely on message order.
  */
 export class OutboxRelay {
   private readonly intervalMs: number;
@@ -130,8 +133,8 @@ export class OutboxRelay {
 
   /** Publishes one batch and returns how many rows it published. */
   async relayBatch(): Promise<number> {
-    // Thrown only after the transaction commits, so the rows published before it stay marked.
-    let publishFailure: unknown;
+    // Thrown only after the transaction commits, so the rows that were confirmed stay marked.
+    let publishFailure: { reason: unknown } | undefined;
 
     const publishedCount = await this.db.transaction(async (tx) => {
       const claimedResult = await tx.query<OutboxRow>(
@@ -144,18 +147,25 @@ export class OutboxRelay {
         [this.batchSize],
       );
 
-      const publishedIds: string[] = [];
-      for (const row of claimedResult.rows) {
-        try {
-          await this.publish(row.routing_key, row.payload, row.message_id);
-        } catch (error) {
-          publishFailure = error;
-          break;
-        }
-        publishedIds.push(row.id);
-      }
+      // Every publish goes out before any confirm is awaited: one broker round trip per batch,
+      // not one per row. The async callback turns a synchronous throw into a rejection, so it
+      // fails only its own row instead of escaping the transaction after earlier rows were sent.
+      const publishResults = await Promise.allSettled(
+        claimedResult.rows.map(async (row) =>
+          this.publish(row.routing_key, row.payload, row.message_id),
+        ),
+      );
 
-      // The rows after a failed publish stay unpublished and are retried on the next pass.
+      const publishedIds: string[] = [];
+      publishResults.forEach((result, index) => {
+        if (result.status === 'fulfilled') {
+          publishedIds.push(claimedResult.rows[index].id);
+        } else if (!publishFailure) {
+          publishFailure = { reason: result.reason };
+        }
+      });
+
+      // Unconfirmed rows stay unpublished and are retried on the next pass.
       if (publishedIds.length > 0) {
         await tx.query(
           `UPDATE ${this.schema}.outbox SET published_at = now() WHERE id = ANY($1::bigint[])`,
@@ -166,7 +176,7 @@ export class OutboxRelay {
     });
 
     if (publishFailure) {
-      throw publishFailure;
+      throw publishFailure.reason;
     }
     return publishedCount;
   }

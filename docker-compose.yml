@@ -123,6 +123,20 @@ services:
       ENDPOINTS: 8
     depends_on: [api-gateway, tcp-commander]
 
+  # Load tests (k6) against the running stack: npm run test:load (see load/README.md)
+  k6:
+    profiles: [load]
+    image: grafana/k6:2.4.0
+    # Writes the run summary to load/results/; the image's own user cannot write a host bind
+    # mount on Linux.
+    user: root
+    working_dir: /load
+    volumes: ['./load:/load']
+    environment:
+      BASE_URL: http://api-gateway:3000
+      PROFILE: ${PROFILE:-smoke}
+    depends_on: [api-gateway]
+
 volumes:
   postgres-data:
   rabbitmq-data:

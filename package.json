@@ -9,7 +9,8 @@
     "apps/*",
     "services/*",
     "libs/*",
-    "e2e"
+    "e2e",
+    "load"
   ],
   "engines": {
     "node": ">=22.22.2",
@@ -29,6 +30,8 @@
     "test:int": "npm run test:int --workspaces --if-present",
     "test:e2e": "npm run test:e2e -w @window/e2e",
     "test:perf": "npm run test:perf -w @window/e2e",
+    "test:load": "npm run test:load -w @window/load",
+    "test:load:smoke": "npm run test:load:smoke -w @window/load",
     "test:cov": "npm run test:cov --workspaces --if-present",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
