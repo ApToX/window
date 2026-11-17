@@ -90,22 +90,33 @@ than by URL.
 
 ## Current results
 
-Measured on Docker Desktop, one instance of each service, before the scan request scenario and the
-malicious list read were added:
+Measured on 2026-11-17 on Docker Desktop, one instance of each service, running `smoke`, `load` and
+`stress` in that order on one fresh stack:
 
-- **`smoke` passes.** p95: reports 43 ms, endpoint list 163 ms, list changes 180 ms, report to
-  threat 339 ms.
-- **`load` (50 reports/s) passes.** p95: reports 81 ms, endpoint list 94 ms, report to threat
-  360 ms; 0 probe timeouts and 0 of 23,587 requests failed. The outbox never held more than 13
-  unpublished rows.
-- **`stress` fails, at about 65 reports/s per state-manager instance.** Up to that rate the pipeline
-  keeps pace. Above it, state-manager's queue grows: its one consumer handles about 130 messages a
-  second, and every report costs it two (`scan.received`, `scan.analyzed`). The queue peaked above
-  80,000 messages, 24 probes timed out, and api-gateway's p95 rose to about 4 s, so k6 reached
-  1,000 users at about 235 reports/s and dropped 28,372 iterations. Nothing was lost: the queue
-  drained about 8 minutes after the run, every stored scan was analyzed, and nothing was retried or
-  parked. The outbox stayed under 25 unpublished rows throughout. Scaling state-manager
-  (`--scale state-manager=3`) is the next lever to measure.
+- **`smoke` passes.** p95: reports 60 ms, endpoint list 305 ms, malicious list 253 ms, list changes
+  240 ms, scan requests 273 ms, report to threat 349 ms.
+- **`load` (50 reports/s) passes.** p95: reports 115 ms, endpoint list 147 ms, threats 48 ms,
+  malicious list 126 ms, list changes 128 ms, scan requests 86 ms, report to threat 669 ms; 0 probe
+  timeouts and 0 of 23,385 requests failed. The outboxes never held more than 10 (state-manager) and
+  1 (tcp-commander) unpublished rows.
+- **`stress` fails: one state-manager falls behind from about 80–110 reports/s.** Its queue started
+  growing while k6's target was between 78 and 110 reports/s; every report costs it two messages
+  (`scan.received`, `scan.analyzed`). The queues peaked at 82,000 (state-manager) and 49,000
+  (tcp-commander) messages. RabbitMQ then confirmed more slowly than api-gateway's 5 s timeout, so
+  3,718 reports got `503` and 3.6% of all requests failed. Every request budget broke (report p95
+  6.4 s, endpoint list 7.4 s), 27 probes timed out, and k6 reached 1,000 users and dropped 46,208
+  iterations. The outboxes stayed under 30 unpublished rows throughout.
+  Nothing was lost: once the queues drained, about 20 minutes after the run, every stored scan was
+  analyzed, the outboxes were empty and nothing was retried or parked. The 100,949 stored scans are
+  the 97,231 accepted reports plus the 3,718 that got `503`: RabbitMQ had kept those too, its
+  confirm just came late, so an endpoint's retry would be a duplicate (ignored by `scanId`). The
+  drain rate swung between about 37 and 250 messages a second; while it was slow, state-manager and
+  Postgres were CPU-bound and most Postgres sessions were in `COMMIT`.
+
+An earlier `stress` run on the same machine, before the scan request scenario, peaked lower (21,000
+tcp-commander messages, 14 failed requests) and drained at about 130 messages/s: on Docker Desktop
+the results vary from run to run. Scaling state-manager (`--scale state-manager=3`) is the next lever
+to measure.
 
 Before the relay sent a batch's publishes together, `load` failed: it awaited each row's confirm in
 turn, which capped it at 35–58 rows/s, so verdicts waited up to about 100 s. The probe that found it

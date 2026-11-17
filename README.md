@@ -191,12 +191,12 @@ they commit, while verdicts stay correct. With `LIST_SIZE=10000` it passes. The 
 **Load tests.** `npm run test:load` runs [k6](https://grafana.com/docs/k6/) from the `grafana/k6`
 image (no local install) against the running stack: the endpoint fleet reporting scans, people
 reading the dashboard and analysts changing the malicious list and asking endpoints to scan, all at
-once, while probes time each
-report until its threat is visible. `PROFILE` picks `smoke` (default, about 30 s), `load`, `stress`
-or `soak`; `npm run test:load:smoke` is the quick check. Budgets fail the run. Run it on a
-throwaway stack with the simulator off: every report leaves endpoints behind. `smoke` and `load`
-(50 reports/s) pass. `stress` fails above about 65 reports/s per state-manager instance, where its
-consumer falls behind; nothing is lost. See [load/README.md](load/README.md).
+once, while probes time each report until its threat is visible. `PROFILE` picks `smoke` (default,
+about 30 s), `load`, `stress` or `soak`; `npm run test:load:smoke` is the quick check. Budgets fail
+the run. Run it on a throwaway stack with the simulator off: every report leaves endpoints behind.
+`smoke` and `load` (50 reports/s) pass. `stress` fails: one state-manager instance falls behind from
+about 80–110 reports/s, and once RabbitMQ holds tens of thousands of messages api-gateway answers
+`503` to some reports. See [load/README.md](load/README.md).
 
 **Chaos test.** `npm run chaos` ([`tools/chaos/chaos.mjs`](tools/chaos/chaos.mjs)) keeps endpoint
 traffic flowing (REST reports, TCP terminate answers, on-demand scans) while it kills, restarts and
