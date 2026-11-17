@@ -193,10 +193,9 @@ image (no local install) against the running stack: the endpoint fleet reporting
 reading the dashboard and analysts changing the malicious list, all at once, while probes time each
 report until its threat is visible. `PROFILE` picks `smoke` (default, about 30 s), `load`, `stress`
 or `soak`; `npm run test:load:smoke` is the quick check. Budgets fail the run. Run it on a
-throwaway stack with the simulator off: every report leaves endpoints behind. The `smoke` profile
-passes; `load` (50 reports/s) currently **fails** its report-to-threat budget because
-state-manager's outbox relay publishes one row per broker confirm and falls behind, while every
-request budget passes and nothing is lost. See [load/README.md](load/README.md).
+throwaway stack with the simulator off: every report leaves endpoints behind. `smoke` and `load`
+(50 reports/s) pass. `stress` fails above about 65 reports/s per state-manager instance, where its
+consumer falls behind; nothing is lost. See [load/README.md](load/README.md).
 
 **Chaos test.** `npm run chaos` ([`tools/chaos/chaos.mjs`](tools/chaos/chaos.mjs)) keeps endpoint
 traffic flowing (REST reports, TCP terminate answers, on-demand scans) while it kills, restarts and
