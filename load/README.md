@@ -89,17 +89,22 @@ Measured on Docker Desktop, one instance of each service:
 
 - **`smoke` passes.** p95: reports 43 ms, endpoint list 163 ms, list changes 180 ms, report to
   threat 339 ms.
-- **`load` (50 reports/s) fails `pipeline_timeouts`** by design of the current code; every request
-  budget passes with room to spare (report p95 50 ms, list p95 33 ms, 0 of 21,196 requests failed).
-  state-manager's outbox relay publishes one row at a time and waits for RabbitMQ's confirm before
-  the next. It kept up for about two minutes (about 3,500 rows a minute), then fell to 1,500–2,100
-  rows a minute while about 3,100 were written. Verdicts waited up to about 100 s, and 6 probes did
-  not see their threat within 30 s. Nothing was lost: the backlog drained within about 20 s of the
-  load stopping, with no retried or parked message. Publishing a batch and then awaiting its confirms
-  together would lift this ceiling.
+- **`load` (50 reports/s) passes.** p95: reports 81 ms, endpoint list 94 ms, report to threat
+  360 ms; 0 probe timeouts and 0 of 23,587 requests failed. The outbox never held more than 13
+  unpublished rows.
+- **`stress` fails, at about 65 reports/s per state-manager instance.** Up to that rate the pipeline
+  keeps pace. Above it, state-manager's queue grows: its one consumer handles about 130 messages a
+  second, and every report costs it two (`scan.received`, `scan.analyzed`). The queue peaked above
+  80,000 messages, 24 probes timed out, and api-gateway's p95 rose to about 4 s, so k6 reached
+  1,000 users at about 235 reports/s and dropped 28,372 iterations. Nothing was lost: the queue
+  drained about 8 minutes after the run, every stored scan was analyzed, and nothing was retried or
+  parked. The outbox stayed under 25 unpublished rows throughout. Scaling state-manager
+  (`--scale state-manager=3`) is the next lever to measure.
 
-The probe that found this is `scan_to_threat_ms`: api-gateway's own latency stayed flat throughout,
-because a report is accepted as soon as RabbitMQ holds it.
+Before the relay sent a batch's publishes together, `load` failed: it awaited each row's confirm in
+turn, which capped it at 35–58 rows/s, so verdicts waited up to about 100 s. The probe that found it
+is `scan_to_threat_ms`: api-gateway's own latency stayed flat throughout, because a report is
+accepted as soon as RabbitMQ holds it.
 
 ## Layout
 

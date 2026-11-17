@@ -82,9 +82,10 @@ to RabbitMQ:
 
 - It claims a batch with `SELECT … FOR UPDATE SKIP LOCKED`, in id order. Several instances relay
   side by side without publishing the same row twice at the same time.
-- It publishes each row and waits for the confirm. It marks the published rows in the same
-  transaction, including when a later row in the batch fails; the rest is retried on the next
-  pass.
+- It sends every row of the batch, then waits for all their confirms together. It marks the
+  confirmed rows in the same transaction, even when another row of the batch fails; unconfirmed
+  rows are retried on the next pass, possibly after later rows, so consumers must not rely on
+  order.
 - A crash after publishing and before marking republishes the row. That is at least once, which is
   why every consumer is idempotent.
 - It keeps relaying while full batches come back. `nudge()` asks for a pass now. Passes never
@@ -102,16 +103,17 @@ work, and `rowCount` falls back to `rows.length` for SELECTs.
 | `<schema>.schema_migrations` | `migrate` | `id` PK, `applied_at` |
 | `<schema>.outbox` | `outboxMigration` | `id` bigserial PK, `message_id` uuid, `routing_key`, `payload` jsonb, `created_at`, `published_at` (NULL until relayed). Partial index on unpublished rows |
 
-Only state-manager uses the outbox today. hash-analyzer and tcp-commander publish directly, with
-confirm, before acknowledging, because they have no data write that must be atomic with the event.
+state-manager and tcp-commander (for `scan.requested`, atomic with the stored command) use the
+outbox. hash-analyzer and tcp-commander's other events are published directly, with confirm, before
+acknowledging, because they have no data write that must be atomic with the event.
 
 ## Performance
 
 - **Pool of 10 connections per instance.** A relay pass holds one connection for the whole batch,
   because publishing happens inside the claiming transaction.
 - **Relay latency:** close to zero when consumers nudge after a commit, otherwise up to
-  `intervalMs` (1 s). Throughput is bounded by the confirm round trip per row (publishes are
-  sequential within a batch) and the 100-row batch size.
+  `intervalMs` (1 s). Throughput is bounded by about one confirm round trip per 100-row batch,
+  since the batch's publishes are in flight together.
 - **The partial index on `published_at IS NULL`** keeps the claim query cheap however many published
   rows are waiting to be purged.
 - **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): state-manager nudges after writes that enqueue
@@ -122,5 +124,5 @@ confirm, before acknowledging, because they have no data write that must be atom
 | Level | Files | Covers |
 | --- | --- | --- |
 | Unit | `src/errors.spec.ts` | `isPermanentDbError`, `isDbUnavailable` |
-| Integration | `test/outbox.int-spec.ts` | Migrations applied once; nothing published from a rolled-back transaction; committed messages published in order, once; partial failure keeps what failed and marks what succeeded |
+| Integration | `test/outbox.int-spec.ts` | Migrations applied once; nothing published from a rolled-back transaction; committed messages published in order, once; partial failure keeps what failed and marks what succeeded; a batch is sent before any confirm is awaited |
 | Integration, real Postgres (only with `POSTGRES_SERVER_URL`) | `test/outbox-concurrency.int-spec.ts`, `test/connection-loss.int-spec.ts` | Several relays publish each row once; the pool survives a Postgres restart and classifies an unreachable server as unavailable |
