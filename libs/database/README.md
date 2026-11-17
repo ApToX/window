@@ -114,6 +114,10 @@ acknowledging, because they have no data write that must be atomic with the even
 - **Relay latency:** close to zero when consumers nudge after a commit, otherwise up to
   `intervalMs` (1 s). Throughput is bounded by about one confirm round trip per 100-row batch,
   since the batch's publishes are in flight together.
+- **A confirm timeout fails the whole batch.** The batch's 5 s publish timeouts start together, so
+  a broker slower than that rejects all 100 rows, though it may have stored them. The next pass
+  sends them again: up to 100 duplicates, harmless to idempotent consumers but extra load on a
+  broker that is already slow.
 - **The partial index on `published_at IS NULL`** keeps the claim query cheap however many published
   rows are waiting to be purged.
 - **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): state-manager nudges after writes that enqueue
@@ -124,5 +128,5 @@ acknowledging, because they have no data write that must be atomic with the even
 | Level | Files | Covers |
 | --- | --- | --- |
 | Unit | `src/errors.spec.ts` | `isPermanentDbError`, `isDbUnavailable` |
-| Integration | `test/outbox.int-spec.ts` | Migrations applied once; nothing published from a rolled-back transaction; committed messages published in order, once; partial failure keeps what failed and marks what succeeded; a batch is sent before any confirm is awaited |
+| Integration | `test/outbox.int-spec.ts` | Migrations applied once; nothing published from a rolled-back transaction; committed messages published in order, once; partial failure keeps what failed and marks what succeeded, a synchronous throw included; a batch is sent before any confirm is awaited |
 | Integration, real Postgres (only with `POSTGRES_SERVER_URL`) | `test/outbox-concurrency.int-spec.ts`, `test/connection-loss.int-spec.ts` | Several relays publish each row once; the pool survives a Postgres restart and classifies an unreachable server as unavailable |

@@ -143,7 +143,8 @@ one only delays a periodic refresh.
 
 - **Prefetch 20** per consumer instance: up to 20 unacknowledged messages are processed
   concurrently. Ordering is per queue only, and no consumer relies on it.
-- **Publish latency** is one confirm round trip. Publishers wait for it; nothing is batched.
+- **Publish latency** is one confirm round trip. Publishers wait for it; only the outbox relay
+  sends a batch and then awaits its confirms together.
 - **Retry costs one extra publish** with confirm, plus a 5 s wait, per failed attempt. Ten attempts
   span about 50 s before a message is parked.
 - **Heartbeat** every 15 s. Reconnects are automatic, retried every 2 s, and handlers and broadcast queues are set up
