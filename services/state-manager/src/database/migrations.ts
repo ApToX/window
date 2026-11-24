@@ -81,4 +81,14 @@ export const MIGRATIONS: readonly Migration[] = [
       DROP INDEX state.threats_endpoint_idx;
     `,
   },
+  {
+    // The list sorts NULLS LAST both ways; the ascending indexes read backwards give DESC NULLS
+    // FIRST, so descending sorts sorted the whole table (checked with EXPLAIN).
+    id: '004-endpoints-desc-indexes',
+    sql: `
+      CREATE INDEX endpoints_last_seen_desc_idx ON state.endpoints (last_seen_at DESC NULLS LAST);
+      CREATE INDEX endpoints_next_expected_desc_idx
+        ON state.endpoints (next_expected_at DESC NULLS LAST);
+    `,
+  },
 ];
