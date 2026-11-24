@@ -94,7 +94,7 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Adds a hash, or updates its description when it is already listed. A missing or empty
+   * Adds a hash, or updates its description when it is already listed. A missing or blank
    * description keeps the stored one, so re-adding a hash never wipes what someone wrote.
    */
   async addMaliciousHash(hash: string, description: string | null = null): Promise<MaliciousHash> {
@@ -201,12 +201,12 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
    * client retry, and a retried DELETE would then answer a misleading 404.
    */
   private async reloadAndBroadcastChange(): Promise<void> {
-    try {
-      await this.reloadCache();
-    } catch (error) {
-      // This instance still converges on its next timed refresh.
-      this.logger.warn(`Reloading the hash list after a change failed: ${String(error)}`);
-    }
+    // One retry rides out a transient error; past that, the next timed refresh catches up.
+    await this.reloadCache()
+      .catch(() => this.reloadCache())
+      .catch((error: unknown) => {
+        this.logger.warn(`Reloading the hash list after a change failed: ${String(error)}`);
+      });
     try {
       await this.bus.publish(ROUTING_KEY.HashesUpdated, { changedAt: new Date().toISOString() });
     } catch (error) {

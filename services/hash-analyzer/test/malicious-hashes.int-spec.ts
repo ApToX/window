@@ -105,6 +105,17 @@ describe('MaliciousHashesService', () => {
     expect(publish).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Object));
   });
 
+  it('retries a failed local reload once, so this instance matches the change at once', async () => {
+    const reload = vi
+      .spyOn(service, 'reloadCache')
+      .mockRejectedValueOnce(new Error('connection reset'));
+
+    await service.addMaliciousHash(NEW_HASH);
+
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
+  });
+
   it('keeps the stored description when a hash is re-added without one', async () => {
     await service.addMaliciousHash(NEW_HASH, 'found in the wild');
 
@@ -119,12 +130,14 @@ describe('MaliciousHashesService', () => {
     });
   });
 
-  it('reads the page and its total from one snapshot', async () => {
+  it('reads the page and its total in one query', async () => {
     const query = vi.spyOn(db, 'query');
 
-    await service.listMaliciousHashes(1, 2);
+    const page = await service.listMaliciousHashes(1, 2);
 
     expect(query).toHaveBeenCalledTimes(1);
+    expect(page.items).toHaveLength(2);
+    expect(page.total).toBe(5);
   });
 
   describe('two instances on one database', () => {
