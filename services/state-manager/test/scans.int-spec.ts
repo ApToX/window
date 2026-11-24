@@ -6,6 +6,9 @@ import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 import { ScansService } from '../src/scans/scans.service.js';
 import { BENIGN, ENDPOINT, MALWARE, migratedDatabase, outbox, scanEvent } from './fixtures.js';
 
+const OTHER_ENDPOINT = '1c4e3e5f-4d2b-4b9f-8a21-2e3c4d5e6f70';
+const LATER = '2026-11-02T10:10:00.000Z';
+
 describe('ScansService', () => {
   let db: Database;
   let scans: ScansService;
@@ -48,6 +51,24 @@ describe('ScansService', () => {
 
     await expect(scans.recordScan(scan)).resolves.toBe(false);
     expect(await outbox(db)).toHaveLength(1);
+  });
+
+  it("parks a report reusing another endpoint's scan id and keeps its own last scan", async () => {
+    const own = scanEvent({ endpointUuid: OTHER_ENDPOINT });
+    await scans.recordScan(own);
+    const foreign = scanEvent();
+    await scans.recordScan(foreign);
+
+    await expect(
+      scans.recordScan({ ...foreign, endpointUuid: OTHER_ENDPOINT, receivedAt: LATER }),
+    ).rejects.toBeInstanceOf(NonRetryableError);
+
+    const { rows } = await db.query<{ last_scan_id: string }>(
+      'SELECT last_scan_id FROM state.endpoints WHERE uuid = $1',
+      [OTHER_ENDPOINT],
+    );
+    expect(rows[0].last_scan_id).toBe(own.scanId);
+    expect(await outbox(db)).toHaveLength(2);
   });
 
   it('creates an endpoint whose first report came over TCP', async () => {
@@ -138,6 +159,28 @@ describe('ScansService', () => {
       next_expected_at: new Date('2026-11-02T10:30:00.000Z'),
       last_communication_type: CommunicationType.Tcp,
     });
+  });
+
+  it("ignores elimination results for another endpoint's scan", async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+    await scans.recordScan(scanEvent({ endpointUuid: OTHER_ENDPOINT }));
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: [MALWARE],
+    });
+
+    await scans.recordElimination({
+      commandId: 'c-1',
+      scanId: scan.scanId,
+      endpointUuid: OTHER_ENDPOINT,
+      results: [{ hash: MALWARE, status: EliminationStatus.Eliminated }],
+      receivedAt: LATER,
+    });
+
+    const { rows } = await db.query<{ status: string }>('SELECT status FROM state.threats');
+    expect(rows).toEqual([{ status: EliminationStatus.Pending }]);
   });
 
   it('keeps the next expected time when an answer does not give one', async () => {
