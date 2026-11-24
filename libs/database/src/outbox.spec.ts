@@ -50,6 +50,7 @@ describe('OutboxRelay.stop', () => {
     release();
     await stopped;
     const batchesAtStop = batches();
+    expect(batchesAtStop).toBe(1); // the requested follow-up pass did not run
 
     relay.nudge();
     await tick();
