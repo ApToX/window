@@ -46,6 +46,25 @@ describe('FrameDecoder', () => {
     expect(decoder.push('{}\n')).toEqual(['{}']);
   });
 
+  it('measures each byte of a frame dripped one byte at a time only once', () => {
+    const decoder = new FrameDecoder(64 * 1024);
+    const measured = vi.spyOn(Buffer, 'byteLength');
+    const frame = 'x'.repeat(2_000);
+
+    for (const char of frame) {
+      decoder.push(char);
+    }
+    expect(decoder.push('\n')).toEqual([frame]);
+
+    const bytesMeasured = measured.mock.calls.reduce(
+      (sum, [value]) => sum + String(value).length,
+      0,
+    );
+    measured.mockRestore();
+    // Re-measuring the partial line on every push would add up to about 2,000,000.
+    expect(bytesMeasured).toBeLessThan(3 * frame.length);
+  });
+
   it('drops a split character it held back once it refused a frame', () => {
     const decoder = new FrameDecoder(8);
     const euroStart = Buffer.from('€').subarray(0, 1);

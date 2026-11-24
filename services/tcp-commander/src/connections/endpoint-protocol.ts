@@ -20,6 +20,7 @@ export class ProtocolError extends Error {
  */
 export class FrameDecoder {
   private buffer = '';
+  private bufferBytes = 0;
   /** Holds back the bytes of a UTF-8 character split across two chunks. */
   private readonly utf8 = new StringDecoder('utf8');
 
@@ -30,12 +31,23 @@ export class FrameDecoder {
    * Throws if any line, complete or not, is over the limit, and drops what it buffered.
    */
   push(chunk: Buffer | string): string[] {
-    this.buffer += typeof chunk === 'string' ? chunk : this.utf8.write(chunk);
-    const lines = this.buffer.split('\n');
-    this.buffer = lines.pop() ?? '';
-
-    if ([...lines, this.buffer].some((line) => Buffer.byteLength(line) > this.maxFrameBytes)) {
+    // Only the new chunk is split and measured, so a frame dripped in tiny chunks costs linear work.
+    const lines = (typeof chunk === 'string' ? chunk : this.utf8.write(chunk)).split('\n');
+    const tail = lines.pop() ?? '';
+    if (lines.length > 0) {
+      lines[0] = this.buffer + lines[0];
       this.buffer = '';
+      this.bufferBytes = 0;
+    }
+    this.buffer += tail;
+    this.bufferBytes += Buffer.byteLength(tail);
+
+    if (
+      this.bufferBytes > this.maxFrameBytes ||
+      lines.some((line) => Buffer.byteLength(line) > this.maxFrameBytes)
+    ) {
+      this.buffer = '';
+      this.bufferBytes = 0;
       this.utf8.end();
       throw new ProtocolError(`Frame exceeds ${this.maxFrameBytes} bytes`);
     }
