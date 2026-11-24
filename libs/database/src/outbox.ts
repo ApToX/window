@@ -105,9 +105,8 @@ export class OutboxRelay {
     clearInterval(this.pollTimer);
     this.pollTimer = undefined;
     this.stopping = true;
-    while (this.runningPass) {
-      await this.runningPass;
-    }
+    // No new pass can start while stopping, so the running one is the last.
+    await this.runningPass;
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -117,6 +116,7 @@ export class OutboxRelay {
   /**
    * Asks for a relay pass now. Passes never overlap within one instance: a nudge during a pass
    * schedules exactly one more pass after it, so rows committed meanwhile are not left waiting.
+   * Ignored after `stop()` until `start()`.
    */
   nudge(): void {
     if (this.stopping) {
