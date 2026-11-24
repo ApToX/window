@@ -48,26 +48,32 @@ describe('ScansService', () => {
   it('ignores a redelivered scan', async () => {
     const scan = scanEvent();
     await scans.recordScan(scan);
+    const newer = scanEvent({ receivedAt: LATER });
+    await scans.recordScan(newer);
 
     await expect(scans.recordScan(scan)).resolves.toBe(false);
-    expect(await outbox(db)).toHaveLength(1);
+    expect(await outbox(db)).toHaveLength(2);
+    expect((await endpointRow()).last_scan_id).toBe(newer.scanId);
   });
 
   it("parks a report reusing another endpoint's scan id and keeps its own last scan", async () => {
-    const own = scanEvent({ endpointUuid: OTHER_ENDPOINT });
-    await scans.recordScan(own);
-    const foreign = scanEvent();
-    await scans.recordScan(foreign);
+    const otherScan = scanEvent({ endpointUuid: OTHER_ENDPOINT });
+    await scans.recordScan(otherScan);
+    const reusedScan = scanEvent();
+    await scans.recordScan(reusedScan);
 
     await expect(
-      scans.recordScan({ ...foreign, endpointUuid: OTHER_ENDPOINT, receivedAt: LATER }),
+      scans.recordScan({ ...reusedScan, endpointUuid: OTHER_ENDPOINT, receivedAt: LATER }),
     ).rejects.toBeInstanceOf(NonRetryableError);
 
-    const { rows } = await db.query<{ last_scan_id: string }>(
-      'SELECT last_scan_id FROM state.endpoints WHERE uuid = $1',
+    const { rows } = await db.query<{ last_scan_id: string; last_seen_at: Date }>(
+      'SELECT last_scan_id, last_seen_at FROM state.endpoints WHERE uuid = $1',
       [OTHER_ENDPOINT],
     );
-    expect(rows[0].last_scan_id).toBe(own.scanId);
+    expect(rows[0]).toEqual({
+      last_scan_id: otherScan.scanId,
+      last_seen_at: new Date(otherScan.receivedAt),
+    });
     expect(await outbox(db)).toHaveLength(2);
   });
 
