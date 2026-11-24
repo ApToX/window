@@ -56,7 +56,7 @@ export function MaliciousHashesTable({
             </TableRow>
           </TableHead>
           <TableBody>
-            {data.items.length === 0 && (
+            {data.total === 0 && (
               <TableRow>
                 <TableCell colSpan={4} align="center" sx={{ py: 6 }}>
                   <Typography color="text.secondary">The malicious list is empty.</Typography>
