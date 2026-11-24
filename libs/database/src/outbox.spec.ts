@@ -1,4 +1,4 @@
-import type { Database, Queryable } from './database.js';
+import type { Database, Queryable, QueryResult } from './database.js';
 import { OutboxRelay } from './outbox.js';
 
 /** A database whose outbox always has `rowsPerBatch` unpublished rows, counting relay batches. */
@@ -15,7 +15,7 @@ function fakeDatabase(rowsPerBatch: number) {
               payload: {},
             }))
           : [],
-      }) as unknown as { rows: T[] },
+      }) as unknown as QueryResult<T>,
   };
   const db = {
     query: tx.query,
