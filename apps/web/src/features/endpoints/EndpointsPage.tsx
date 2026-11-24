@@ -117,7 +117,10 @@ function scanFailure(error: Error): string {
   if (!(error instanceof ApiError)) {
     return 'the Window server is unreachable';
   }
-  if (error.status === 502 || error.status === 503 || error.status === 504) {
+  if (error.status === 504) {
+    return 'the scan service did not answer in time, refresh to see if the scan was queued';
+  }
+  if (error.status === 502 || error.status === 503) {
     return 'the scan service is unavailable, try again shortly';
   }
   if (error.status >= 500) {

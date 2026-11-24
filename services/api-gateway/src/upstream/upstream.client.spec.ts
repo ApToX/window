@@ -1,4 +1,11 @@
-import { BadGatewayException, HttpException, Logger } from '@nestjs/common';
+import { EventEmitter } from 'node:events';
+import {
+  BadGatewayException,
+  GatewayTimeoutException,
+  HttpException,
+  Logger,
+} from '@nestjs/common';
+import type { Response as ExpressResponse } from 'express';
 import type { GatewayConfig } from '../config/gateway.config.js';
 import { UpstreamClient, withQuery } from './upstream.client.js';
 
@@ -9,6 +16,7 @@ describe('UpstreamClient', () => {
   beforeAll(() => {
     vi.stubGlobal('fetch', fetchMock);
     vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
   });
 
   afterAll(() => {
@@ -56,6 +64,74 @@ describe('UpstreamClient', () => {
     await expect(client.request('http://sm', '/endpoints')).rejects.toBeInstanceOf(
       BadGatewayException,
     );
+  });
+
+  it('answers 504, not 502, when the service does not answer in time: a write may have committed', async () => {
+    fetchMock.mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'));
+
+    const error = await client
+      .request('http://tc', '/endpoints/x/scan', { method: 'POST' })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(GatewayTimeoutException);
+    expect((error as HttpException).message).toMatch(/outcome is unknown.*refresh/i);
+  });
+
+  it('logs the stack trace of a failed request', async () => {
+    const failure = new TypeError('fetch failed');
+    fetchMock.mockRejectedValue(failure);
+
+    await client.request('http://sm', '/endpoints').catch(() => undefined);
+
+    expect(Logger.prototype.error).toHaveBeenCalledWith(expect.any(String), failure.stack);
+  });
+
+  it('sends a JSON content type only with a body', async () => {
+    respond(200, '{}');
+    await client.request('http://sm', '/endpoints');
+    respond(200, '{}');
+    await client.request('http://ha', '/malicious-hashes', { method: 'POST', body: '{}' });
+
+    const headers = fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers));
+    expect(headers[0]!.has('content-type')).toBe(false);
+    expect(headers[1]!.get('content-type')).toBe('application/json');
+  });
+
+  describe('with the client response', () => {
+    const clientResponse = () => {
+      const res = Object.assign(new EventEmitter(), {
+        writableFinished: false,
+        setHeader: vi.fn(),
+      });
+      return res as unknown as ExpressResponse & { setHeader: ReturnType<typeof vi.fn> };
+    };
+
+    it('relays Retry-After but not other upstream headers', async () => {
+      fetchMock.mockResolvedValue(
+        new Response('{"message":"busy"}', {
+          status: 503,
+          headers: { 'retry-after': '5', 'set-cookie': 'a=b' },
+        }),
+      );
+      const res = clientResponse();
+
+      await client.request('http://sm', '/endpoints', {}, res).catch(() => undefined);
+
+      expect(res.setHeader).toHaveBeenCalledWith('retry-after', '5');
+      expect(res.setHeader).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts the upstream request when the client goes away', async () => {
+      respond(200, '{}');
+      const res = clientResponse();
+
+      await client.request('http://sm', '/endpoints', {}, res);
+      const signal = fetchMock.mock.calls[0]![1]!.signal!;
+      expect(signal.aborted).toBe(false);
+      res.emit('close');
+
+      expect(signal.aborted).toBe(true);
+    });
   });
 
   it('accepts an empty body', async () => {

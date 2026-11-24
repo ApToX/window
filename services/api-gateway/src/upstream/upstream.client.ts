@@ -1,5 +1,16 @@
-import { BadGatewayException, HttpException, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadGatewayException,
+  GatewayTimeoutException,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import type { Response as ClientResponse } from 'express';
 import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
+
+/** Upstream response headers worth passing on to the client. */
+const RELAYED_HEADERS = ['retry-after'];
 
 /** Forwards UI requests to the internal API of the service that owns the data. */
 @Injectable()
@@ -10,10 +21,23 @@ export class UpstreamClient {
 
   /**
    * Returns the upstream JSON body. An upstream error is relayed with its own status and body;
-   * an unreachable service or a non-JSON answer becomes 502.
+   * an unreachable service or a non-JSON answer becomes 502, no answer in time 504. With the
+   * client's response, the upstream request is aborted when the client goes away, and
+   * RELAYED_HEADERS are copied onto it.
    */
-  async request<T>(baseUrl: string, path: string, options: RequestInit = {}): Promise<T> {
-    const response = await this.send(baseUrl, path, options);
+  async request<T>(
+    baseUrl: string,
+    path: string,
+    options: RequestInit = {},
+    client?: ClientResponse,
+  ): Promise<T> {
+    const response = await this.send(baseUrl, path, options, client);
+    for (const name of RELAYED_HEADERS) {
+      const value = response.headers.get(name);
+      if (value !== null) {
+        client?.setHeader(name, value);
+      }
+    }
     const body = await this.parseJsonBody(response, baseUrl, path);
 
     if (!response.ok) {
@@ -22,15 +46,38 @@ export class UpstreamClient {
     return body as T;
   }
 
-  private async send(baseUrl: string, path: string, options: RequestInit): Promise<Response> {
+  private async send(
+    baseUrl: string,
+    path: string,
+    options: RequestInit,
+    client: ClientResponse | undefined,
+  ): Promise<Response> {
+    const timeout = AbortSignal.timeout(this.config.upstreamTimeoutMs);
+    const clientGone = client ? abortedWhenGone(client) : undefined;
+
     try {
       return await fetch(new URL(path, baseUrl), {
         ...options,
-        headers: { 'content-type': 'application/json', ...options.headers },
-        signal: AbortSignal.timeout(this.config.upstreamTimeoutMs),
+        headers:
+          options.body === undefined
+            ? options.headers
+            : { 'content-type': 'application/json', ...options.headers },
+        signal: clientGone ? AbortSignal.any([timeout, clientGone]) : timeout,
       });
     } catch (error) {
-      this.logger.error(`${baseUrl}${path} unreachable`, String(error));
+      const stack = error instanceof Error ? error.stack : String(error);
+      if (clientGone?.aborted) {
+        this.logger.warn(`${baseUrl}${path} aborted: the client went away`);
+        throw new BadGatewayException('Client closed the request');
+      }
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        this.logger.error(`${baseUrl}${path} did not answer in time`, stack);
+        // A write may have committed upstream, so this is not "unavailable".
+        throw new GatewayTimeoutException(
+          'Upstream service did not answer in time; the outcome is unknown, refresh to check',
+        );
+      }
+      this.logger.error(`${baseUrl}${path} unreachable`, stack);
       throw new BadGatewayException('Upstream service unavailable');
     }
   }
@@ -50,6 +97,17 @@ export class UpstreamClient {
       throw new BadGatewayException('Upstream service sent an invalid response');
     }
   }
+}
+
+/** Aborts once the client closed the connection before its response was sent. */
+function abortedWhenGone(client: ClientResponse): AbortSignal {
+  const controller = new AbortController();
+  client.once('close', () => {
+    if (!client.writableFinished) {
+      controller.abort();
+    }
+  });
+  return controller.signal;
 }
 
 /** Rebuilds a query string from parsed query parameters. */
