@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import type { CommunicationType, FinalEliminationStatus } from './endpoint.js';
-import type { ScanReceivedEvent } from './events.js';
+import type { CommunicationType } from './endpoint.js';
+import type { EliminationReportedEvent, ScanReceivedEvent } from './events.js';
 import type { scanResultSchema } from './validation.js';
 
 /** A file hash: MD5 to SHA-512, hex, either case. */
@@ -18,11 +18,8 @@ export function normalizeHashes(hashes: readonly string[]): string[] {
 /** Scan result reported by an endpoint device over REST (or TCP); see scanResultSchema. */
 export type ScanResult = z.output<typeof scanResultSchema>;
 
-/** Outcome reported by an endpoint for one hash of a `terminate` command. */
-export interface EliminationResult {
-  hash: string;
-  status: FinalEliminationStatus;
-}
+/** Outcome reported by an endpoint for one hash of a `terminate` command; see `elimination.reported`. */
+export type EliminationResult = EliminationReportedEvent['results'][number];
 
 /** Builds the `scan.received` event for a report, normalised the same way for REST and TCP. */
 export function toScanReceivedEvent(
