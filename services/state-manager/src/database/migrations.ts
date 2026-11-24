@@ -74,8 +74,9 @@ export const MIGRATIONS: readonly Migration[] = [
     // No query reads scans or threats by endpoint (checked with EXPLAIN): scans are found by id or
     // command_id, threats by (scan_id, hash). Endpoints are never deleted, so no FK check needs
     // them either; they only slowed down every insert. The endpoints indexes stay: the list uses
-    // them for ascending last seen / next expected sorts. DROP INDEX locks each table briefly
-    // (ACCESS EXCLUSIVE); it only removes catalog entries and files, so the lock is short.
+    // them for ascending last seen / next expected sorts. DROP INDEX locks scans and threats
+    // (ACCESS EXCLUSIVE) until the migration transaction commits, which runs every pending
+    // migration, 004's index builds included; short at this size, and migrations run at startup.
     id: '003-drop-unused-indexes',
     sql: `
       DROP INDEX state.scans_endpoint_idx;

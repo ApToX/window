@@ -152,8 +152,8 @@ export class EndpointsService {
 
   /**
    * Runs a page query and its count on one read-only snapshot, so the total matches the page.
-   * Queries on it are awaited in turn (pg deprecates queueing on a busy client), which costs one
-   * round trip more than running them in parallel outside a transaction.
+   * Queries on it are awaited in turn (pg deprecates queueing on a busy client): five round trips
+   * (BEGIN, SET, page, count, COMMIT) on one pooled client, against two parallel ones before.
    */
   private readOneSnapshot<T>(read: (tx: Queryable) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => {

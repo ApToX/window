@@ -523,11 +523,11 @@ State is **calculated in SQL when queried** from `now`, `connected_until`, `next
 and no scheduler is needed ([ADR-005](adr/0005-endpoint-state-computed-at-read-time.md)). It can
 still be sorted (by severity: active, unstable, inactive) and paginated in the database.
 
-| State        | Rule                                                                                                                |
-| ------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **active**   | Connected over TCP (`connected_until > now`), or `now ≤ next_expected_at`.                                          |
-| **unstable** | Otherwise, and the last contact was less than `INACTIVE_AFTER_MS` ago. No next expected time yet counts as overdue. |
-| **inactive** | Otherwise.                                                                                                          |
+| State        | Rule                                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| **active**   | Connected over TCP (`connected_until > now`), or `now ≤ next_expected_at`.                                                |
+| **unstable** | Otherwise, and last seen (`last_seen_at`) less than `INACTIVE_AFTER_MS` ago. No next expected time yet counts as overdue. |
+| **inactive** | Otherwise.                                                                                                                |
 
 **Contact** is any valid, identified communication: a scan report (REST or TCP), a TCP `hello` or
 `terminate_result`, and, while connected, each presence announcement; the disconnect time is the
@@ -586,7 +586,7 @@ erDiagram
   THREATS {
     uuid scan_id PK, FK
     text hash PK
-    uuid endpoint_uuid FK "denormalised for lookups"
+    uuid endpoint_uuid FK "endpoint that sent the scan, not indexed"
     text status "pending | eliminated | failed"
     timestamptz detected_at
     timestamptz updated_at

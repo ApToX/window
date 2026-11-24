@@ -35,7 +35,7 @@ then register their handlers, and consuming and the outbox relay start on applic
 | `PORT` | `3001` | Internal HTTP port (not published by Compose) |
 | `DATABASE_URL` | `postgres://window:window@localhost:5432/window` | Postgres |
 | `RABBITMQ_URL` | `amqp://localhost:5672` | Broker |
-| `INACTIVE_AFTER_MS` | `86400000` (1 day) | How long after its last contact an overdue endpoint stays unstable before it is shown as inactive |
+| `INACTIVE_AFTER_MS` | `86400000` (1 day) | How long after it was last seen (`last_seen_at`) an overdue endpoint stays unstable before it is shown as inactive |
 
 ## Internal API
 
