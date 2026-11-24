@@ -84,7 +84,8 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // The list sorts NULLS LAST both ways; the ascending indexes read backwards give DESC NULLS
-    // FIRST, so descending sorts sorted the whole table (checked with EXPLAIN).
+    // FIRST, so descending sorts sorted the whole table (checked with EXPLAIN). A plain CREATE INDEX
+    // blocks writes to endpoints while it builds; fine at this size, and migrations run at startup.
     id: '004-endpoints-desc-indexes',
     sql: `
       CREATE INDEX endpoints_last_seen_desc_idx ON state.endpoints (last_seen_at DESC NULLS LAST);
