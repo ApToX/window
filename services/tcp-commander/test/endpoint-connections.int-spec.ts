@@ -1,4 +1,4 @@
-import { connect, type Server, type Socket } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import {
   CommunicationType,
   type EndpointConnectedEvent,
@@ -41,6 +41,8 @@ class TestEndpoint {
   private buffer = '';
 
   private constructor(readonly socket: Socket) {
+    // A server that destroys the socket may reset it; the tests check frames and close, not that.
+    socket.on('error', () => undefined);
     socket.on('data', (chunk) => {
       const lines = (this.buffer + chunk.toString()).split('\n');
       this.buffer = lines.pop() ?? '';
@@ -116,7 +118,7 @@ describe('EndpointConnectionsService', () => {
 
   /** Resolves once the server destroyed every socket; a half-open device never sees `close`. */
   async function allSocketsDestroyed(): Promise<void> {
-    const tcp = (server as unknown as { server: Server }).server;
+    const tcp = server['server']!;
     await vi.waitFor(
       () =>
         new Promise<void>((resolve, reject) =>
