@@ -4,8 +4,8 @@ import { MessageBus } from '@window/messaging';
 import { MaliciousHashesService } from '../malicious-hashes/malicious-hashes.service.js';
 
 /**
- * Gives verdicts for persisted scans. Stateless: a redelivered scan yields the same verdicts,
- * which state-manager de-duplicates.
+ * Gives verdicts for persisted scans. Stateless: a redelivered scan is judged against the list
+ * as it is then, so its verdicts may differ if the list changed; state-manager keeps the first.
  */
 @Injectable()
 export class ScanAnalysisConsumer implements OnModuleInit {
