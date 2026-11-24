@@ -78,6 +78,7 @@ export class OutboxRelay {
   private pollTimer?: NodeJS.Timeout;
   private runningPass?: Promise<void>;
   private anotherPassRequested = false;
+  private stopping = false;
   private lastPurgeAt = 0;
 
   constructor(
@@ -96,13 +97,17 @@ export class OutboxRelay {
     if (this.pollTimer) {
       return;
     }
+    this.stopping = false;
     this.pollTimer = setInterval(() => this.nudge(), this.intervalMs);
   }
 
   async stop(): Promise<void> {
     clearInterval(this.pollTimer);
     this.pollTimer = undefined;
-    await this.runningPass;
+    this.stopping = true;
+    while (this.runningPass) {
+      await this.runningPass;
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -114,6 +119,9 @@ export class OutboxRelay {
    * schedules exactly one more pass after it, so rows committed meanwhile are not left waiting.
    */
   nudge(): void {
+    if (this.stopping) {
+      return;
+    }
     if (this.runningPass) {
       this.anotherPassRequested = true;
       return;
@@ -121,12 +129,12 @@ export class OutboxRelay {
     this.runningPass = this.runPass();
   }
 
-  /** Publishes until the outbox is empty. */
+  /** Publishes until the outbox is empty, or until the current batch once `stop()` was called. */
   async drain(): Promise<void> {
     let publishedCount: number;
     do {
       publishedCount = await this.relayBatch();
-    } while (publishedCount === this.batchSize);
+    } while (publishedCount === this.batchSize && !this.stopping);
 
     await this.purgeOldPublishedRows();
   }
