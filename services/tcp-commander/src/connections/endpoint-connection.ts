@@ -98,8 +98,8 @@ export class EndpointConnection {
     }
     this.closing = true;
     this.reject(message);
-    this.socket.end(() => this.socket.destroy());
-    setTimeout(() => this.socket.destroy(), 1_000).unref();
+    this.socket.end(() => this.destroy());
+    setTimeout(() => this.destroy(), 1_000).unref();
   }
 
   destroy(): void {
