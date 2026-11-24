@@ -32,6 +32,19 @@ describe('FrameDecoder', () => {
 
     expect(() => decoder.push('0123456789')).toThrow(ProtocolError);
   });
+
+  it('refuses a complete line longer than the limit', () => {
+    const decoder = new FrameDecoder(8);
+
+    expect(() => decoder.push('0123456789\n{}\n')).toThrow(ProtocolError);
+  });
+
+  it('drops what it buffered once it refused a frame', () => {
+    const decoder = new FrameDecoder(8);
+    expect(() => decoder.push('0123456789')).toThrow(ProtocolError);
+
+    expect(decoder.push('{}\n')).toEqual(['{}']);
+  });
 });
 
 describe('parseEndpointFrame', () => {

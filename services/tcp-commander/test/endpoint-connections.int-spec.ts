@@ -1,4 +1,4 @@
-import { connect, type Socket } from 'node:net';
+import { connect, type Server, type Socket } from 'node:net';
 import {
   CommunicationType,
   type EndpointConnectedEvent,
@@ -49,8 +49,9 @@ class TestEndpoint {
     });
   }
 
-  static async connect(port: number): Promise<TestEndpoint> {
-    const socket = connect(port, '127.0.0.1');
+  /** `allowHalfOpen` plays a device that keeps its side open after the server ends its own. */
+  static async connect(port: number, allowHalfOpen = false): Promise<TestEndpoint> {
+    const socket = connect({ port, host: '127.0.0.1', allowHalfOpen });
     await new Promise((resolve) => socket.once('connect', resolve));
     return new TestEndpoint(socket);
   }
@@ -113,6 +114,20 @@ describe('EndpointConnectionsService', () => {
     return endpoint;
   }
 
+  /** Resolves once the server destroyed every socket; a half-open device never sees `close`. */
+  async function allSocketsDestroyed(): Promise<void> {
+    const tcp = (server as unknown as { server: Server }).server;
+    await vi.waitFor(
+      () =>
+        new Promise<void>((resolve, reject) =>
+          tcp.getConnections((_, count) =>
+            count === 0 ? resolve() : reject(new Error(`${count}`)),
+          ),
+        ),
+      { timeout: 3_000 },
+    );
+  }
+
   async function openCommands(): Promise<number> {
     const { rows } = await db.query<{ open: number }>(
       'SELECT count(*)::int AS open FROM commander.commands WHERE completed_at IS NULL',
@@ -162,6 +177,34 @@ describe('EndpointConnectionsService', () => {
 
     expect(await endpoint.next()).toMatchObject({ type: 'error' });
     await endpoint.closed();
+  });
+
+  it('destroys the connection after a frame over the limit, whatever the device does', async () => {
+    endpoint = await TestEndpoint.connect(port, true);
+
+    endpoint.socket.write('x'.repeat(config.maxFrameBytes + 1)); // no newline, ever
+
+    expect(await endpoint.next()).toMatchObject({ type: 'error' });
+    await allSocketsDestroyed();
+  });
+
+  it('ignores the frames that follow a rejection that closes the connection', async () => {
+    endpoint = await TestEndpoint.connect(port, true);
+    const report = {
+      type: 'scan_result',
+      scanId: SCAN,
+      hashes: [HASH],
+      nextExpectedAt: '2026-11-02T10:05:00Z',
+    };
+
+    // One chunk: the hello is decoded before the report is rejected.
+    endpoint.socket.write(
+      `${JSON.stringify(report)}\n${JSON.stringify({ type: 'hello', endpointUuid: ENDPOINT })}\n`,
+    );
+
+    expect(await endpoint.next()).toEqual({ type: 'error', message: 'Send hello first' });
+    await allSocketsDestroyed();
+    expect(publish).not.toHaveBeenCalled();
   });
 
   it('publishes the disconnect of that same connection', async () => {

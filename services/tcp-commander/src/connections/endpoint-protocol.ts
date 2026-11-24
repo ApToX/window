@@ -25,13 +25,17 @@ export class FrameDecoder {
 
   constructor(private readonly maxFrameBytes: number) {}
 
-  /** Returns the complete lines in `chunk`, keeping any trailing partial line for the next call. */
+  /**
+   * Returns the complete lines in `chunk`, keeping any trailing partial line for the next call.
+   * Throws if any line, complete or not, is over the limit, and drops what it buffered.
+   */
   push(chunk: Buffer | string): string[] {
     this.buffer += typeof chunk === 'string' ? chunk : this.utf8.write(chunk);
     const lines = this.buffer.split('\n');
     this.buffer = lines.pop() ?? '';
 
-    if (Buffer.byteLength(this.buffer) > this.maxFrameBytes) {
+    if ([...lines, this.buffer].some((line) => Buffer.byteLength(line) > this.maxFrameBytes)) {
+      this.buffer = '';
       throw new ProtocolError(`Frame exceeds ${this.maxFrameBytes} bytes`);
     }
     return lines.map((line) => line.trim()).filter((line) => line.length > 0);
