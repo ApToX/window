@@ -39,6 +39,37 @@ describe('FrameDecoder', () => {
     expect(() => decoder.push('0123456789\n{}\n')).toThrow(ProtocolError);
   });
 
+  it('accepts a frame of exactly the limit, whole or in chunks, and ignores empty chunks', () => {
+    const decoder = new FrameDecoder(8);
+
+    expect(decoder.push('01234567\n')).toEqual(['01234567']);
+    expect(decoder.push('0123')).toEqual([]);
+    expect(decoder.push('')).toEqual([]);
+    expect(decoder.push('4567\n')).toEqual(['01234567']);
+    expect(() => decoder.push('0123')).not.toThrow();
+    expect(() => decoder.push('45678')).toThrow(ProtocolError);
+  });
+
+  it('counts the bytes of a multi-byte character split across chunks', () => {
+    const euro = Buffer.from('€'); // 3 bytes
+    const fits = new FrameDecoder(3);
+    const tooSmall = new FrameDecoder(2);
+
+    expect(fits.push(euro.subarray(0, 1))).toEqual([]);
+    expect(fits.push(euro.subarray(1))).toEqual([]);
+    expect(fits.push('\n')).toEqual(['€']);
+    tooSmall.push(euro.subarray(0, 1));
+    expect(() => tooSmall.push(euro.subarray(1))).toThrow(ProtocolError);
+  });
+
+  it('starts counting afresh after each newline', () => {
+    const decoder = new FrameDecoder(8);
+
+    expect(decoder.push('0123456')).toEqual([]);
+    expect(decoder.push('7\n0123456')).toEqual(['01234567']);
+    expect(decoder.push('7\n')).toEqual(['01234567']);
+  });
+
   it('drops what it buffered once it refused a frame', () => {
     const decoder = new FrameDecoder(8);
     expect(() => decoder.push('0123456789')).toThrow(ProtocolError);
