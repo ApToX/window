@@ -51,7 +51,9 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
       <DialogTitle>Add malicious hash</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          {add.isError && <Alert severity="error">{add.error.message}</Alert>}
+          {add.isError && (
+            <Alert severity="error">Could not add the hash: {add.error.message}.</Alert>
+          )}
           <TextField
             label="Hash"
             value={hash}

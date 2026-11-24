@@ -115,6 +115,22 @@ describe('MaliciousHashesPage', () => {
     expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
+  it('says in a full sentence when adding timed out', async () => {
+    const fetch = mockHashesApi().fetch;
+    const { user } = renderWithProviders(<MaliciousHashesPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add hash' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByLabelText(/Hash/));
+    await user.paste(NEW_HASH);
+    fetch.mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
+    await user.click(within(dialog).getByRole('button', { name: 'Add hash' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /^Could not add the hash: the server did not answer in time\.$/,
+    );
+  });
+
   it('removes a hash after confirmation', async () => {
     mockHashesApi();
     const { user } = renderWithProviders(<MaliciousHashesPage />);
