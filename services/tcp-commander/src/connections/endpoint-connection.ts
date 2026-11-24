@@ -44,7 +44,8 @@ export class EndpointConnection {
         return;
       }
       for (const line of lines) {
-        // Lines decoded with the one that gets rejected must not run after it either.
+        // A closing rejection drops every line still queued, even one received before it; the
+        // endpoint resends whatever it saw no `ack` for.
         this.runInOrder(async () => {
           if (!this.closing) {
             await handlers.onLine(this, line);
