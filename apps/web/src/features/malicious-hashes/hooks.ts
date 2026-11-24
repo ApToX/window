@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PageQuery } from '@window/contracts';
+import { useNotify } from '../../shared/notifications/useNotify';
 import { addMaliciousHash, fetchMaliciousHashes, removeMaliciousHash } from './api';
 
 export const maliciousHashKeys = {
@@ -10,23 +11,35 @@ export const maliciousHashKeys = {
 export function useMaliciousHashes(query: PageQuery) {
   return useQuery({
     queryKey: maliciousHashKeys.list(query),
-    queryFn: () => fetchMaliciousHashes(query),
+    queryFn: ({ signal }) => fetchMaliciousHashes(query, signal),
     placeholderData: keepPreviousData,
   });
 }
 
+// Messages are in the hooks' own callbacks, which run even after the dialog that started the
+// request has closed; `mutate`'s callbacks are dropped once its component unmounts.
+
 export function useAddMaliciousHash() {
   const queryClient = useQueryClient();
+  const notify = useNotify();
   return useMutation({
     mutationFn: addMaliciousHash,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: maliciousHashKeys.all }),
+    onSuccess: () => {
+      notify('Hash added to the malicious list. New scans are checked against it.');
+      return queryClient.invalidateQueries({ queryKey: maliciousHashKeys.all });
+    },
   });
 }
 
 export function useRemoveMaliciousHash() {
   const queryClient = useQueryClient();
+  const notify = useNotify();
   return useMutation({
     mutationFn: removeMaliciousHash,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: maliciousHashKeys.all }),
+    onSuccess: () => {
+      notify('Hash removed from the malicious list.');
+      return queryClient.invalidateQueries({ queryKey: maliciousHashKeys.all });
+    },
+    onError: (error) => notify(`Could not remove the hash: ${error.message}`, 'error'),
   });
 }
