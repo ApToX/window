@@ -190,6 +190,21 @@ describe('EndpointConnectionsService', () => {
     await allSocketsDestroyed();
   });
 
+  it('delivers the error frame to a device that keeps sending past the limit', async () => {
+    const chunk = 'x'.repeat(64 * 1024);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      endpoint = await TestEndpoint.connect(port);
+
+      // Still arriving when the server closes: a reset then could drop the unread error frame.
+      for (let i = 0; i < 64; i++) {
+        endpoint.socket.write(chunk);
+      }
+
+      expect(await endpoint.next()).toMatchObject({ type: 'error' });
+      await endpoint.closed();
+    }
+  });
+
   it('ignores the frames that follow a rejection that closes the connection', async () => {
     endpoint = await TestEndpoint.connect(port, { allowHalfOpen: true });
     const report = {

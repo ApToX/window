@@ -143,8 +143,10 @@ broker has confirmed the event. If the confirm does not come, the endpoint gets
 character split between two chunks) and splits chunks that hold several frames. A line, complete
 or partial, longer than `MAX_FRAME_BYTES` closes the connection. A rejection that closes the
 connection (this one, a report before `hello`, a refused `hello`) drops the frames still queued
-and anything sent after it, and destroys the socket once the `error` frame is flushed, or after a
-second, so a device that never closes its side cannot keep the connection open. A zod schema per frame type validates and
+and anything sent after it, then sends the `error` frame and its FIN. The socket closes when the
+device answers with its own FIN (until then its data is read and dropped, so no reset loses the
+`error` frame), or is destroyed after a second, so a device that never closes its side cannot
+keep the connection open. A zod schema per frame type validates and
 normalizes UUIDs (RFC 9562, as on REST), hashes (32–128 hex) and dates (lowercase, ISO-8601 with a
 required timezone offset) before anything is published. The field schemas come from
 `@window/contracts`, and `scan_result` reuses the REST report's fields, so both channels apply the

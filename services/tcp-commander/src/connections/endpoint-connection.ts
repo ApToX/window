@@ -89,8 +89,9 @@ export class EndpointConnection {
   }
 
   /**
-   * Like `reject`, then closes the connection: destroys the socket once the error frame is
-   * flushed, or after a second. `end()` alone leaves it readable by a device that never closes.
+   * Like `reject`, then closes the connection. The socket closes when the device answers our FIN
+   * with its own (data until then is read and dropped, so no reset loses the error frame), or is
+   * destroyed after a second: `end()` alone leaves it open to a device that never closes.
    */
   rejectAndClose(message: string): void {
     if (this.closing) {
@@ -98,7 +99,7 @@ export class EndpointConnection {
     }
     this.closing = true;
     this.reject(message);
-    this.socket.end(() => this.destroy());
+    this.socket.end();
     setTimeout(() => this.destroy(), 1_000).unref();
   }
 
