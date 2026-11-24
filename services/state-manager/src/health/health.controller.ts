@@ -15,6 +15,8 @@ const DATABASE_CHECK_TIMEOUT_MS = 2_000;
 
 @Controller('health')
 export class HealthController {
+  private runningCheck: Promise<unknown> | undefined;
+
   constructor(
     private readonly health: HealthCheckService,
     private readonly indicators: HealthIndicatorService,
@@ -38,6 +40,10 @@ export class HealthController {
 
   private async checkDatabase(): Promise<HealthIndicatorResult> {
     const database = this.indicators.check('database');
+    // A timed-out check still waits on the pool, so later probes share it instead of piling up.
+    const check = (this.runningCheck ??= this.db
+      .query('SELECT 1')
+      .finally(() => (this.runningCheck = undefined)));
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -46,7 +52,7 @@ export class HealthController {
       );
     });
     try {
-      await Promise.race([this.db.query('SELECT 1'), timeout]);
+      await Promise.race([check, timeout]);
       return database.up();
     } catch (error) {
       return database.down({ message: (error as Error).message });

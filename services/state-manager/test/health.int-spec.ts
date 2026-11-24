@@ -65,13 +65,27 @@ describe('GET /health', () => {
 
   it('is not ready, rather than hanging, while Postgres does not answer', async () => {
     isConnected.mockReturnValue(true);
-    query.mockReturnValue(new Promise(() => {}));
+    let answer = (): void => undefined;
+    const stuck = new Promise((resolve) => (answer = () => resolve({ rows: [], rowCount: 1 })));
+    query.mockClear().mockReturnValue(stuck);
 
-    const response = await request(app.getHttpServer()).get('/health/ready').expect(503);
-    expect(response.body).toMatchObject({
-      status: 'error',
-      error: { database: { status: 'down', message: 'SELECT 1 timed out after 2000 ms' } },
-    });
+    try {
+      const response = await request(app.getHttpServer()).get('/health/ready').expect(503);
+      expect(response.body).toMatchObject({
+        status: 'error',
+        error: { database: { status: 'down', message: 'SELECT 1 timed out after 2000 ms' } },
+      });
+
+      // Probes keep coming; they wait on the same query instead of piling more onto the pool.
+      const next = await request(app.getHttpServer()).get('/health/ready').expect(503);
+      expect(next.body).toMatchObject({
+        error: { database: { status: 'down', message: 'SELECT 1 timed out after 2000 ms' } },
+      });
+      expect(query).toHaveBeenCalledTimes(1);
+    } finally {
+      answer();
+      await stuck;
+    }
   });
 
   it('is not ready while RabbitMQ is unreachable', async () => {
