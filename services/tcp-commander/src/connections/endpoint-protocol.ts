@@ -36,6 +36,7 @@ export class FrameDecoder {
 
     if ([...lines, this.buffer].some((line) => Buffer.byteLength(line) > this.maxFrameBytes)) {
       this.buffer = '';
+      this.utf8.end();
       throw new ProtocolError(`Frame exceeds ${this.maxFrameBytes} bytes`);
     }
     return lines.map((line) => line.trim()).filter((line) => line.length > 0);

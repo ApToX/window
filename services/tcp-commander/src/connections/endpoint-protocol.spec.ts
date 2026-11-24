@@ -45,6 +45,16 @@ describe('FrameDecoder', () => {
 
     expect(decoder.push('{}\n')).toEqual(['{}']);
   });
+
+  it('drops a split character it held back once it refused a frame', () => {
+    const decoder = new FrameDecoder(8);
+    const euroStart = Buffer.from('€').subarray(0, 1);
+    expect(() => decoder.push(Buffer.concat([Buffer.from('0123456789'), euroStart]))).toThrow(
+      ProtocolError,
+    );
+
+    expect(decoder.push(Buffer.from('{}\n'))).toEqual(['{}']);
+  });
 });
 
 describe('parseEndpointFrame', () => {
