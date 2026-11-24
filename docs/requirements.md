@@ -135,6 +135,9 @@ Answers to the questions asked so far, and how each is implemented.
 15. **Clocks.** The clocks of endpoints and of Window's instances are assumed to be NTP-synced. All
     timestamps are stored and exchanged in UTC (ISO-8601). The UI shows them in the viewer's local
     time.
+16. **Malicious hash descriptions** (our choice). Re-adding a listed hash with no description, or
+    a blank one, keeps the stored description, so a retried or repeated add never wipes it. A
+    description cannot be cleared; delete the hash and add it again instead.
 
 ## 4. Open questions
 

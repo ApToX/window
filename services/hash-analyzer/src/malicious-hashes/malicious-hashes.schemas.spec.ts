@@ -22,6 +22,13 @@ describe('createMaliciousHashSchema', () => {
     expect(invalidFields({ hash: 'a'.repeat(32), description: null })).toEqual([]);
   });
 
+  it('trims the description, so a blank one counts as empty and keeps the stored one', () => {
+    const parse = (description: string) =>
+      createMaliciousHashSchema.parse({ hash: 'a'.repeat(32), description }).description;
+    expect(parse('   ')).toBe('');
+    expect(parse(' dropper ')).toBe('dropper');
+  });
+
   it.each([
     [{ hash: 'a'.repeat(31) }, 'hash'],
     [{ hash: 'a'.repeat(129) }, 'hash'],

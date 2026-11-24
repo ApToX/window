@@ -10,7 +10,7 @@ export function fetchMaliciousHashes(query: PageQuery): Promise<Page<MaliciousHa
   return request('/malicious-hashes', { params: { ...query } });
 }
 
-/** Adds a hash, or updates its description when it is already listed. */
+/** Adds a hash, or updates its description when it is already listed; a blank one keeps the stored one. */
 export function addMaliciousHash(entry: NewMaliciousHash): Promise<MaliciousHash> {
   return request('/malicious-hashes', { method: 'POST', body: entry });
 }

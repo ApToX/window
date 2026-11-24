@@ -3,11 +3,11 @@ import { z } from 'zod';
 
 /**
  * Body of `POST /malicious-hashes`; unknown fields are rejected. For a hash already listed, an
- * omitted, null or empty `description` keeps the stored one.
+ * omitted, null or blank `description` keeps the stored one.
  */
 export const createMaliciousHashSchema = z.strictObject({
   hash: hashSchema,
-  description: z.string().max(500).nullish(),
+  description: z.string().trim().max(500).nullish(),
 });
 
 export type CreateMaliciousHash = z.output<typeof createMaliciousHashSchema>;
