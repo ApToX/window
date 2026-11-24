@@ -111,6 +111,8 @@ describe('MaliciousHashesPage', () => {
       'description must be at most 500 characters; hash must be lowercase',
     );
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    // Shown in the open dialog only, not also as a toast.
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
   it('removes a hash after confirmation', async () => {
@@ -190,6 +192,32 @@ describe('MaliciousHashesPage', () => {
     answer();
 
     expect(await screen.findByText(/^Hash added to the malicious list/)).toBeInTheDocument();
+  });
+
+  it('tells that adding failed when the dialog was closed while it was saving', async () => {
+    let fail!: () => void;
+    mockApi({
+      'GET /api/malicious-hashes': () => ({ items: [], total: 0, page: 1, pageSize: 25 }),
+      'POST /api/malicious-hashes': () =>
+        new Promise((resolve) => {
+          fail = () =>
+            resolve(new Response(null, { status: 503, statusText: 'Service Unavailable' }));
+        }),
+    });
+    const { user } = renderWithProviders(<MaliciousHashesPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add hash' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByLabelText(/Hash/));
+    await user.paste(NEW_HASH);
+    await user.click(within(dialog).getByRole('button', { name: 'Add hash' }));
+    await waitFor(() => expect(fail).toBeDefined());
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fail();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not add the hash: 503 Service Unavailable',
+    );
   });
 
   it('warns that the list is stale when a refresh fails', async () => {
