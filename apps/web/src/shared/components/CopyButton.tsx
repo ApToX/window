@@ -1,6 +1,8 @@
 import CheckIcon from '@mui/icons-material/Check';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import Box from '@mui/material/Box';
 import IconButton from '@mui/material/IconButton';
+import visuallyHidden from '@mui/utils/visuallyHidden';
 import { LazyTooltip } from './LazyTooltip';
 import { useEffect, useRef, useState } from 'react';
 
@@ -28,14 +30,20 @@ export function CopyButton({ value, label }: CopyButtonProps) {
   }
 
   return (
-    <LazyTooltip title={result ?? label}>
-      <IconButton size="small" aria-label={label} onClick={() => void copy()}>
-        {result === 'Copied' ? (
-          <CheckIcon fontSize="inherit" />
-        ) : (
-          <ContentCopyIcon fontSize="inherit" />
-        )}
-      </IconButton>
-    </LazyTooltip>
+    <>
+      <LazyTooltip title={result ?? label}>
+        <IconButton size="small" aria-label={label} onClick={() => void copy()}>
+          {result === 'Copied' ? (
+            <CheckIcon fontSize="inherit" />
+          ) : (
+            <ContentCopyIcon fontSize="inherit" />
+          )}
+        </IconButton>
+      </LazyTooltip>
+      {/* Always rendered, so screen readers announce the result when it appears. */}
+      <Box component="span" role="status" sx={visuallyHidden}>
+        {result}
+      </Box>
+    </>
   );
 }

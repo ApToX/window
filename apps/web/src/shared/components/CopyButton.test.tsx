@@ -31,6 +31,8 @@ describe('CopyButton', () => {
     await user.click(screen.getByRole('button', { name: 'Copy hash' }));
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Copy failed');
+    // Also told to screen readers, which do not read the tooltip of a labelled button.
+    expect(screen.getByRole('status')).toHaveTextContent('Copy failed');
   });
 
   it('confirms a copy', async () => {
