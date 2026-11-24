@@ -1,120 +1,26 @@
 import { z } from 'zod';
 import { CommunicationType, FINAL_ELIMINATION_STATUSES } from './endpoint.js';
-import { type EventMap, ROUTING_KEY, type RoutingKey } from './messaging.js';
-import type { EliminationResult } from './scan.js';
+import { ROUTING_KEY, type RoutingKey } from './messaging.js';
 import { hashSchema, isoDateTimeSchema, uuidSchema } from './validation.js';
-
-/** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
-export interface ScanReceivedEvent {
-  scanId: string;
-  /** The `scan` command this report answers, if any; tcp-commander closes it. */
-  commandId?: string;
-  endpointUuid: string;
-  hashes: string[];
-  nextExpectedAt: string;
-  communicationType: CommunicationType;
-  /** When Window received the report; this, not processing time, is the endpoint's "last seen". */
-  receivedAt: string;
-}
-
-/**
- * `scan.requested`: a `scan` command was queued for an endpoint and stays open until a report
- * answers it. Published by tcp-commander.
- */
-export interface ScanRequestedEvent {
-  commandId: string;
-  endpointUuid: string;
-  requestedAt: string;
-}
-
-/** `scan.persisted`: the scan is stored and its hashes need analysing. Published by state-manager. */
-export interface ScanPersistedEvent {
-  scanId: string;
-  endpointUuid: string;
-  hashes: string[];
-}
-
-/** `scan.analyzed`: verdicts for one scan. Published by hash-analyzer. */
-export interface ScanAnalyzedEvent {
-  scanId: string;
-  endpointUuid: string;
-  maliciousHashes: string[];
-}
-
-/** `threats.detected`: malicious hashes must be terminated. Published by state-manager. */
-export interface ThreatsDetectedEvent {
-  /** Stable id of the resulting `terminate` command, so redelivery never sends it twice. */
-  commandId: string;
-  scanId: string;
-  endpointUuid: string;
-  hashes: string[];
-}
-
-/** `elimination.reported`: an endpoint answered a `terminate` command. Published by tcp-commander. */
-export interface EliminationReportedEvent {
-  commandId: string;
-  scanId: string;
-  endpointUuid: string;
-  results: EliminationResult[];
-  /** When Window received the answer; it counts as contact. */
-  receivedAt: string;
-  nextExpectedAt?: string;
-}
-
-/**
- * `endpoint.connected`: an endpoint said `hello` over TCP. Registers an endpoint seen for the
- * first time. Published by tcp-commander.
- */
-export interface EndpointConnectedEvent {
-  endpointUuid: string;
-  /** Identifies this connection, so a late event of an older connection changes nothing. */
-  connectionId: string;
-  connectedAt: string;
-  /**
-   * The connection counts as open until then unless a presence event extends it, so a
-   * connection whose `endpoint.disconnected` was lost (a crashed instance) expires on its own.
-   */
-  connectedUntil: string;
-  nextExpectedAt?: string;
-}
-
-/** `endpoint.disconnected`: an endpoint's TCP connection closed. Published by tcp-commander. */
-export interface EndpointDisconnectedEvent {
-  endpointUuid: string;
-  connectionId: string;
-  disconnectedAt: string;
-}
-
-/**
- * `connections.present`: the connections one tcp-commander instance still holds, published
- * periodically to extend their `connectedUntil`.
- */
-export interface ConnectionsPresentEvent {
-  at: string;
-  connectedUntil: string;
-  connections: { endpointUuid: string; connectionId: string }[];
-}
-
-/** `hashes.updated`: the known-malicious list changed; every hash-analyzer instance reloads. */
-export interface HashesUpdatedEvent {
-  changedAt: string;
-}
 
 const hashListSchema = z.array(hashSchema);
 
 /**
- * Payload schema of every event above, checked by `MessageBus` before a handler runs; a payload
- * that fails is parked. Unknown fields are ignored (z.object, not z.strictObject), so a producer
- * may add an optional field before its consumers are deployed.
+ * Payload schema of every event, checked by `MessageBus` before a handler runs; a payload that
+ * fails is parked. Unknown fields are ignored (z.object, not z.strictObject), so a producer may add
+ * an optional field before its consumers are deployed. The payload types below are derived from
+ * these schemas, so a type cannot declare a field its schema would strip.
  */
 export const EVENT_SCHEMAS = {
   [ROUTING_KEY.ScanReceived]: z.object({
     scanId: uuidSchema,
+    /** The `scan` command this report answers, if any; tcp-commander closes it. */
     commandId: uuidSchema.optional(),
     endpointUuid: uuidSchema,
     hashes: hashListSchema,
     nextExpectedAt: isoDateTimeSchema,
     communicationType: z.enum(CommunicationType),
+    /** When Window received the report; this, not processing time, is the endpoint's "last seen". */
     receivedAt: isoDateTimeSchema,
   }),
   [ROUTING_KEY.ScanRequested]: z.object({
@@ -133,6 +39,7 @@ export const EVENT_SCHEMAS = {
     maliciousHashes: hashListSchema,
   }),
   [ROUTING_KEY.ThreatsDetected]: z.object({
+    /** Stable id of the resulting `terminate` command, so redelivery never sends it twice. */
     commandId: uuidSchema,
     scanId: uuidSchema,
     endpointUuid: uuidSchema,
@@ -143,13 +50,19 @@ export const EVENT_SCHEMAS = {
     scanId: uuidSchema,
     endpointUuid: uuidSchema,
     results: z.array(z.object({ hash: hashSchema, status: z.enum(FINAL_ELIMINATION_STATUSES) })),
+    /** When Window received the answer; it counts as contact. */
     receivedAt: isoDateTimeSchema,
     nextExpectedAt: isoDateTimeSchema.optional(),
   }),
   [ROUTING_KEY.EndpointConnected]: z.object({
     endpointUuid: uuidSchema,
+    /** Identifies this connection, so a late event of an older connection changes nothing. */
     connectionId: uuidSchema,
     connectedAt: isoDateTimeSchema,
+    /**
+     * The connection counts as open until then unless a presence event extends it, so a
+     * connection whose `endpoint.disconnected` was lost (a crashed instance) expires on its own.
+     */
     connectedUntil: isoDateTimeSchema,
     nextExpectedAt: isoDateTimeSchema.optional(),
   }),
@@ -164,4 +77,45 @@ export const EVENT_SCHEMAS = {
     connections: z.array(z.object({ endpointUuid: uuidSchema, connectionId: uuidSchema })),
   }),
   [ROUTING_KEY.HashesUpdated]: z.object({ changedAt: isoDateTimeSchema }),
-} satisfies { [K in RoutingKey]: z.ZodType<EventMap[K], unknown> };
+} satisfies Record<RoutingKey, z.ZodType>;
+
+type PayloadOf<K extends RoutingKey> = z.output<(typeof EVENT_SCHEMAS)[K]>;
+
+/** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
+export type ScanReceivedEvent = PayloadOf<typeof ROUTING_KEY.ScanReceived>;
+
+/**
+ * `scan.requested`: a `scan` command was queued for an endpoint and stays open until a report
+ * answers it. Published by tcp-commander.
+ */
+export type ScanRequestedEvent = PayloadOf<typeof ROUTING_KEY.ScanRequested>;
+
+/** `scan.persisted`: the scan is stored and its hashes need analysing. Published by state-manager. */
+export type ScanPersistedEvent = PayloadOf<typeof ROUTING_KEY.ScanPersisted>;
+
+/** `scan.analyzed`: verdicts for one scan. Published by hash-analyzer. */
+export type ScanAnalyzedEvent = PayloadOf<typeof ROUTING_KEY.ScanAnalyzed>;
+
+/** `threats.detected`: malicious hashes must be terminated. Published by state-manager. */
+export type ThreatsDetectedEvent = PayloadOf<typeof ROUTING_KEY.ThreatsDetected>;
+
+/** `elimination.reported`: an endpoint answered a `terminate` command. Published by tcp-commander. */
+export type EliminationReportedEvent = PayloadOf<typeof ROUTING_KEY.EliminationReported>;
+
+/**
+ * `endpoint.connected`: an endpoint said `hello` over TCP. Registers an endpoint seen for the
+ * first time. Published by tcp-commander.
+ */
+export type EndpointConnectedEvent = PayloadOf<typeof ROUTING_KEY.EndpointConnected>;
+
+/** `endpoint.disconnected`: an endpoint's TCP connection closed. Published by tcp-commander. */
+export type EndpointDisconnectedEvent = PayloadOf<typeof ROUTING_KEY.EndpointDisconnected>;
+
+/**
+ * `connections.present`: the connections one tcp-commander instance still holds, published
+ * periodically to extend their `connectedUntil`.
+ */
+export type ConnectionsPresentEvent = PayloadOf<typeof ROUTING_KEY.ConnectionsPresent>;
+
+/** `hashes.updated`: the known-malicious list changed; every hash-analyzer instance reloads. */
+export type HashesUpdatedEvent = PayloadOf<typeof ROUTING_KEY.HashesUpdated>;

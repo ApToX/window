@@ -34,7 +34,7 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `EndpointFrame` (endpoint → Window), `WindowFrame` (Window → endpoint) |
 | `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema`, `isoDateTimeSchema`; `MAX_SCAN_HASHES` (10,000) |
-| `src/events.ts` | One payload interface per event (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`) next to `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it |
+| `src/events.ts` | One payload type per event, derived from its schema (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`) and `EVENT_SCHEMAS`: one zod schema per routing key, the source of `EventMap`; `MessageBus` validates every delivery with it |
 
 ## Messaging topology defined here
 
@@ -74,12 +74,12 @@ edge), and enum values are the strings shown above.
 Services are built from one repository, but they may be deployed one at a time. Keep changes
 backward compatible:
 
-1. Add new fields as optional (in the interface and in `EVENT_SCHEMAS`), and deploy the consumers
+1. Add new fields as optional in `EVENT_SCHEMAS` (the payload types follow), and deploy the consumers
    first. Event schemas ignore unknown fields, so an older consumer accepts the new field.
 2. Make producers send the field.
 3. Remove a field only after nothing reads it.
-4. A new event needs its routing key in `ROUTING_KEY`, its payload in `EventMap`, its schema in
-   `EVENT_SCHEMAS` (a compile error until it is added), and its binding in `SUBSCRIPTIONS`. RabbitMQ
+4. A new event needs its routing key in `ROUTING_KEY`, its schema in `EVENT_SCHEMAS` (a compile
+   error until it is added; `EventMap` and the payload type derive from it), and its binding in `SUBSCRIPTIONS`. RabbitMQ
    applies a new binding on the next start of any service.
 
 Bindings can be added but are never removed automatically. Removing one requires a manual unbind
