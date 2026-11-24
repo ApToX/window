@@ -101,6 +101,10 @@ export class OutboxRelay {
     this.pollTimer = setInterval(() => this.nudge(), this.intervalMs);
   }
 
+  /**
+   * Ends relaying: the running pass stops after its current batch and this resolves once it ends.
+   * Nudges are ignored until `start()`; rows committed meanwhile wait in the outbox for it.
+   */
   async stop(): Promise<void> {
     clearInterval(this.pollTimer);
     this.pollTimer = undefined;
