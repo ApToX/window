@@ -79,14 +79,12 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
       [pageSize, offset],
     );
 
-    const items: MaliciousHash[] = [];
-    for (const row of pageResult.rows) {
-      if (row.hash !== null && row.created_at !== null) {
-        items.push(this.toMaliciousHash({ ...row, hash: row.hash, created_at: row.created_at }));
-      }
-    }
     return {
-      items,
+      items: pageResult.rows.flatMap(({ hash, description, created_at }) =>
+        hash === null || created_at === null
+          ? []
+          : [this.toMaliciousHash({ hash, description, created_at })],
+      ),
       total: pageResult.rows[0]?.total ?? 0,
       page,
       pageSize,

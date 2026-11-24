@@ -27,7 +27,9 @@ describe('DELETE /malicious-hashes/:hash', () => {
   });
 
   it('passes a hash on lowercased', async () => {
-    await request(app.getHttpServer()).delete(`/malicious-hashes/${'A'.repeat(32)}`).expect(204);
+    await request(app.getHttpServer())
+      .delete(`/malicious-hashes/${'A'.repeat(32)}`)
+      .expect(204);
 
     expect(removeMaliciousHash).toHaveBeenCalledWith('a'.repeat(32));
   });
