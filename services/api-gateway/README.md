@@ -25,7 +25,8 @@ On the host, point it at the Compose broker, whose user is `window`:
 as `guest`, and the Compose broker has no such user.
 
 The gateway needs only RabbitMQ to accept reports. The UI routes also need state-manager,
-hash-analyzer and tcp-commander; while one of them is down, its routes answer `502`.
+hash-analyzer and tcp-commander; while one of them is down, its routes answer `502`, and `504`
+when it does not answer in time.
 
 ### Configuration
 
@@ -33,24 +34,29 @@ hash-analyzer and tcp-commander; while one of them is down, its routes answer `5
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port |
 | `RABBITMQ_URL` | `amqp://localhost:5672` | Broker connection |
-| `STATE_MANAGER_URL` | `http://localhost:3001` | Endpoint list and threats |
+| `STATE_MANAGER_URL` | `http://localhost:3001` | Endpoint list and threats. Upstream URLs are `http(s)` origins only; a path is refused at boot |
 | `HASH_ANALYZER_URL` | `http://localhost:3002` | Malicious-hash list |
 | `TCP_COMMANDER_URL` | `http://localhost:3003` | On-demand scan commands |
 | `WEB_ORIGIN` | `http://localhost:5173` | Allowed CORS origin (the Vite dev server) |
 | `PUBLISH_TIMEOUT_MS` | `5000` | How long a report waits for the broker confirm before `503` |
-| `UPSTREAM_TIMEOUT_MS` | `10000` | How long a UI read waits for state-manager, hash-analyzer or tcp-commander before `502` |
+| `UPSTREAM_TIMEOUT_MS` | `10000` | How long a UI request waits for state-manager, hash-analyzer or tcp-commander before `504` |
+| `SCAN_RESULTS_RATE_LIMIT` | `600` | `POST /scan-results` per client address per window, then `429` with `Retry-After`; `0` = off |
+| `UI_WRITE_RATE_LIMIT` | `120` | UI writes (`POST`/`DELETE` under `/endpoints` and `/malicious-hashes`) per client address per window; `0` = off |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window |
+| `TRUST_PROXY` | unset | Express `trust proxy`: proxies whose `X-Forwarded-For` names the client (Compose: `uniquelocal`, for nginx). Unset, clients behind one proxy share its limit |
 
 ## API
 
-All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`).
+All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`). Writes past the
+rate limits answer `429` with `Retry-After`.
 
 | Method | Path | Handled by | Notes |
 | --- | --- | --- | --- |
 | `POST` | `/scan-results` | this service | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`. `503` = not queued, retry with the same `scanId` |
-| `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager |
-| `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `404` for an unknown endpoint |
-| `POST` | `/endpoints/:uuid/scan` | tcp-commander | `202 {commandId, alreadyPending}` |
-| `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500) |
+| `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager; `400` when `page × pageSize` > 1,000,000 |
+| `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `400` when `page × pageSize` > 1,000,000; `404` for an unknown endpoint |
+| `POST` | `/endpoints/:uuid/scan` | tcp-commander | `202 {commandId, alreadyPending}`. `504` = no answer in time, the scan may be queued: refresh |
+| `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500); `400` when `page × pageSize` > 1,000,000 |
 | `POST` | `/malicious-hashes` | hash-analyzer | `{hash, description?}`; adds, or updates the description |
 | `DELETE` | `/malicious-hashes/:hash` | hash-analyzer | `204`, or `404` when not listed |
 | `GET` | `/health/live` | this service | Liveness (terminus); checks no dependency |
@@ -73,6 +79,7 @@ src/
 ├── endpoints/              GET list and threats, POST scan (forwarded)
 ├── malicious-hashes/       list, add, delete (forwarded)
 ├── upstream/               UpstreamClient: fetch to internal services
+├── rate-limit/             per-address write limit (429)
 ├── messaging/              publish-only MessageBus
 ├── validation/             ZodValidationPipe: parses a body or query, else 400
 └── health/                 liveness and readiness
@@ -99,7 +106,10 @@ uses as "last seen".
 **Forwarding, not re-implementing.** UI routes pass the query and body through unchanged. The
 owning service validates them, and its status code and error body come back as they are.
 `UpstreamClient` has a 10 s timeout. It answers `502` when the upstream is unreachable or sends a
-body that is not JSON, such as an HTML page from a proxy in between.
+body that is not JSON, such as an HTML page from a proxy in between, and `504` when it does not
+answer in time: a write may then have committed, so the message says the outcome is unknown and to
+refresh. Only `Retry-After` is copied from the upstream response headers, and the upstream request
+is aborted when the client disconnects.
 
 **Publish-only bus.** The gateway consumes no queue, but `MessageBus.start()` still declares the
 whole topology, so a report published before any consumer has started still reaches a durable
@@ -129,9 +139,12 @@ Messages published: `scan.received` (persistent, with publisher confirm).
 - **Known limits:** endpoint traffic and UI traffic share this service, so a burst of reports
   competes with the UI. At large scale they could get separate gateways ([architecture § 3.2](../../docs/architecture.md#32-one-gateway-for-endpoints-and-the-ui)). With a
   very large malicious list, adding or deleting a hash can outlast the 10 s upstream timeout
-  (`502` although the change was committed). See [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12.
+  (`504` although the change was committed). See [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12.
 - **Security:** there is no authentication and no TLS (an open question). `helmet` sets security
   headers, and CORS allows only `WEB_ORIGIN`.
+- **Rate limits** count writes per client address in memory, so each replica allows the full limit
+  ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks)). Load tests and `npm run stress` send from one address
+  above the defaults: start their stack with `SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0`.
 
 ## Tests
 

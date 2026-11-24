@@ -124,7 +124,9 @@ positive whole number; an empty value), naming the variable.
 | tcp-commander | `PRESENCE_LEASE_MS`         | 90 s    | How long a connection counts as open after an announcement |
 | tcp-commander | `MAX_FRAME_BYTES`           | 1 MiB   | Longest accepted TCP frame                                 |
 | api-gateway   | `PUBLISH_TIMEOUT_MS`        | 5 s     | Wait for the broker's confirm before answering `503`       |
-| api-gateway   | `UPSTREAM_TIMEOUT_MS`       | 10 s    | Wait for an internal service before answering `502`        |
+| api-gateway   | `UPSTREAM_TIMEOUT_MS`       | 10 s    | Wait for an internal service before answering `504`        |
+| api-gateway   | `SCAN_RESULTS_RATE_LIMIT`   | 600     | Scan reports per client address per minute (`0` = off)     |
+| api-gateway   | `UI_WRITE_RATE_LIMIT`       | 120     | UI writes per client address per minute (`0` = off)        |
 
 Each service also reads its `PORT`, `DATABASE_URL` and `RABBITMQ_URL`; the service READMEs list the
 rest. The simulator takes `ENDPOINTS` (default 5 on the host), `INTERVAL_MS`, `MALICIOUS_RATIO`,
@@ -180,11 +182,12 @@ simulator off; see [e2e/README.md](e2e/README.md).
 
 **Stress test.** `npm run stress` ([`tools/stress/hash-list.mjs`](tools/stress/hash-list.mjs))
 loads hash-analyzer with a large list (1M hashes by default) and a burst of changes, on a throwaway
-stack with several instances (`docker compose up -d --build --scale hash-analyzer=3`). It is not
+stack with several instances and the gateway's rate limits off
+(`SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0 docker compose up -d --build --scale hash-analyzer=3`). It is not
 part of `npm test`; the script's header describes its four scenarios and settings. Before it
 measures or checks, each scenario waits until every instance holds exactly what the database holds.
 With the defaults the run currently **fails** by design of the current code: each add or delete
-waits for a full reload, which outlasts the gateway's 10 s timeout, so most get a `502` although
+waits for a full reload, which outlasts the gateway's 10 s timeout, so most get a `504` although
 they commit, while verdicts stay correct. With `LIST_SIZE=10000` it passes. The measurements are in
 [docs/architecture.md § 12.2, item 12](docs/architecture.md#122-known-limitations-and-risks).
 
