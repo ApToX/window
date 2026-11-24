@@ -264,6 +264,21 @@ describe('EndpointsPage', () => {
     expect(await screen.findByText(/the Window server is unreachable/)).toBeInTheDocument();
   });
 
+  it('says a timed-out scan request may still have been accepted', async () => {
+    const fetch = mockApi({
+      'GET /api/endpoints': () => ({ items: [endpoint], total: 1, page: 1, pageSize: 20 }),
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+    const button = await screen.findByRole('button', { name: `Scan ${UUID}` });
+    fetch.mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
+
+    await user.click(button);
+
+    expect(
+      await screen.findByText(/the server did not answer in time; the scan may still be requested/),
+    ).toBeInTheDocument();
+  });
+
   it('tells about each scan when two are requested before the first answers', async () => {
     let answerFirst!: () => void;
     mockApi({

@@ -13,6 +13,14 @@ export class ApiError extends Error {
   }
 }
 
+/** The request got no answer within the time limit; the server may still have acted on it. */
+export class RequestTimeoutError extends Error {
+  constructor() {
+    super('the server did not answer in time');
+    this.name = 'RequestTimeoutError';
+  }
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'DELETE';
   params?: Record<string, string | number>;
@@ -28,16 +36,24 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     ? `?${new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))}`
     : '';
 
-  const response = await fetch(`${BASE_URL}${path}${search}`, {
-    method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
-      : AbortSignal.timeout(TIMEOUT_MS),
-  });
-
-  const data = await readJson(response);
+  let response: Response;
+  let data: unknown;
+  try {
+    response = await fetch(`${BASE_URL}${path}${search}`, {
+      method,
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
+        : AbortSignal.timeout(TIMEOUT_MS),
+    });
+    data = await readJson(response);
+  } catch (error) {
+    // The caller's own abort (a cancelled query) stays an AbortError.
+    throw error instanceof DOMException && error.name === 'TimeoutError'
+      ? new RequestTimeoutError()
+      : error;
+  }
   if (!response.ok) {
     throw new ApiError(
       response.status,

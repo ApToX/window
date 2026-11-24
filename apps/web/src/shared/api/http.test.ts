@@ -42,6 +42,14 @@ describe('request', () => {
     expect(withoutCaller).toBeInstanceOf(AbortSignal);
   });
 
+  it('says the server did not answer in time when the request times out', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(
+      new DOMException('signal timed out', 'TimeoutError'),
+    );
+
+    await expect(request('/things')).rejects.toThrow('the server did not answer in time');
+  });
+
   it('returns undefined for an empty response', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
     await expect(request('/things/1', { method: 'DELETE' })).resolves.toBeUndefined();

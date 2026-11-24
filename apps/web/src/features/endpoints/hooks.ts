@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import type { EndpointQuery, EndpointSummary, Page, PageQuery } from '@window/contracts';
-import { ApiError } from '../../shared/api/http';
+import { ApiError, RequestTimeoutError } from '../../shared/api/http';
 import { shorten } from '../../shared/format';
 import { useNotify } from '../../shared/notifications/useNotify';
 import { fetchEndpoints, fetchThreats, requestScan } from './api';
@@ -87,6 +87,9 @@ export function useRequestScan() {
 
 /** Why a scan request failed, in words the user can act on. */
 function scanFailure(error: Error): string {
+  if (error instanceof RequestTimeoutError) {
+    return `${error.message}; the scan may still be requested, refresh to see`;
+  }
   if (!(error instanceof ApiError)) {
     return 'the Window server is unreachable';
   }
