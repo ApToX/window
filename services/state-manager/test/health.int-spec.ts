@@ -88,6 +88,24 @@ describe('GET /health', () => {
     }
   });
 
+  it('gives up on a query stuck for over 30 s, so readiness returns once Postgres does', async () => {
+    isConnected.mockReturnValue(true);
+    query.mockClear().mockReturnValueOnce(new Promise(() => {}));
+    query.mockResolvedValue({ rows: [], rowCount: 1 });
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+
+    try {
+      await request(app.getHttpServer()).get('/health/ready').expect(503);
+      clock.mockReturnValue(start + 30_001);
+
+      await request(app.getHttpServer()).get('/health/ready').expect(200);
+      expect(query).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('is not ready while RabbitMQ is unreachable', async () => {
     isConnected.mockReturnValue(false);
     query.mockResolvedValue({ rows: [], rowCount: 1 });

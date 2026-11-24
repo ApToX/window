@@ -12,10 +12,16 @@ import { DATABASE } from '../database/database.constants.js';
 
 /** A stuck pool must answer "not ready" before the orchestrator's probe gives up on us. */
 const DATABASE_CHECK_TIMEOUT_MS = 2_000;
+/**
+ * A check still running after this long is given up on and a fresh one starts, so one stuck
+ * connection cannot keep readiness failing. shortcut: at most one stuck query per 30 s stays on the
+ * pool; a pool-wide `query_timeout` in @window/database would end them instead.
+ */
+const DATABASE_CHECK_ABANDON_MS = 30_000;
 
 @Controller('health')
 export class HealthController {
-  private runningCheck: Promise<unknown> | undefined;
+  private runningCheck: { query: Promise<unknown>; startedAt: number } | undefined;
 
   constructor(
     private readonly health: HealthCheckService,
@@ -41,9 +47,15 @@ export class HealthController {
   private async checkDatabase(): Promise<HealthIndicatorResult> {
     const database = this.indicators.check('database');
     // A timed-out check still waits on the pool, so later probes share it instead of piling up.
-    const check = (this.runningCheck ??= this.db
-      .query('SELECT 1')
-      .finally(() => (this.runningCheck = undefined)));
+    const now = Date.now();
+    if (!this.runningCheck || now - this.runningCheck.startedAt > DATABASE_CHECK_ABANDON_MS) {
+      const query = this.db.query('SELECT 1').finally(() => {
+        if (this.runningCheck?.query === query) {
+          this.runningCheck = undefined;
+        }
+      });
+      this.runningCheck = { query, startedAt: now };
+    }
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -52,7 +64,7 @@ export class HealthController {
       );
     });
     try {
-      await Promise.race([check, timeout]);
+      await Promise.race([this.runningCheck.query, timeout]);
       return database.up();
     } catch (error) {
       return database.down({ message: (error as Error).message });
