@@ -22,7 +22,8 @@ function subscribe(listener: () => void): () => void {
 }
 
 // Read on every render, not only on ticks, so data that arrives between two ticks is measured
-// against the actual time (a time 20 s old must not read "in 10 seconds").
+// against the actual time (a time 20 s old must not read "in 10 seconds"). Two reads straddling
+// the 1 s step can differ; React then renders once more, which is harmless.
 function getSnapshot(): number {
   const current = Date.now();
   // Either way: the clock can be set back.
