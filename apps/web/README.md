@@ -24,7 +24,12 @@ From the repository root:
 The browser always stays on one origin, so there is no CORS in practice. In development, Vite
 proxies `/api` to `API_URL` (default `http://localhost:3000`). In Docker, nginx proxies `/api/` to
 `api-gateway:3000` and allows bodies up to 2 MB, matching the gateway. Other paths fall back to
-`index.html`.
+`index.html`. nginx also sends security headers (a CSP allowing only same-origin resources, plus
+inline styles for Emotion; no framing; `nosniff`; no referrer) and cache headers: fingerprinted
+`/assets/` are immutable, everything else is revalidated so a deploy is picked up.
+
+The current page is kept in the address hash (`#endpoints`, `#hashes`), so Back, reload and links
+open it.
 
 ## Architecture
 
@@ -76,8 +81,11 @@ endpoint is connected, "queued until it connects" when it is not, and "already w
 `alreadyPending` is true.
 
 **Errors are shown, not swallowed.** `request` turns any non-2xx response into `ApiError`, with
-Nest's validation messages joined into one line. Pages show `QueryError` with a retry button;
-mutations report through snackbars. Adding or removing a hash invalidates the list.
+Nest's validation messages joined into one line, and a request unanswered after 15 s into
+`RequestTimeoutError`. Pages show `QueryError` with a retry button, or, when a refresh fails while
+older data is on screen, a warning saying how old it is. Mutations report through snackbars from
+the hooks' own callbacks, so a message still appears after its dialog closed. Adding or removing a
+hash invalidates the list.
 
 **Nulls are meaningful.** `threatsCount: null` means the last report is still being analysed, and
 `nextExpectedAt: null` (shown as "—") means the endpoint has not said yet.
