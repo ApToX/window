@@ -7,13 +7,12 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
-import { type ComponentType, useState } from 'react';
+import { type ComponentType, useEffect, useState } from 'react';
 import { EndpointsPage } from '../features/endpoints';
 import { HomePage } from '../features/home';
 import { MaliciousHashesPage } from '../features/malicious-hashes';
+import type { PageId } from '../shared/navigation';
 import { ColorModeToggle } from './ColorModeToggle';
-
-type PageId = 'home' | 'endpoints' | 'hashes';
 
 interface Page {
   /** Label of the page's tab; pages without one (home) are reached another way. */
@@ -27,9 +26,26 @@ const PAGES: Record<PageId, Page> = {
   hashes: { tab: 'Malicious hashes', Component: MaliciousHashesPage },
 };
 
+/** The page named by the address hash, so Back, reload and links open the right one. */
+function pageFromHash(): PageId {
+  const id = window.location.hash.slice(1);
+  return Object.hasOwn(PAGES, id) ? (id as PageId) : 'home';
+}
+
 export function App() {
-  const [page, setPage] = useState<PageId>('home');
+  const [page, setPage] = useState(pageFromHash);
   const { Component } = PAGES[page];
+
+  useEffect(() => {
+    const follow = () => setPage(pageFromHash());
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
+
+  function navigate(next: PageId): void {
+    setPage(next);
+    window.location.hash = next;
+  }
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
@@ -41,7 +57,7 @@ export function App() {
       >
         <Toolbar sx={{ gap: 3 }}>
           <ButtonBase
-            onClick={() => setPage('home')}
+            onClick={() => navigate('home')}
             aria-label="Window home"
             aria-current={page === 'home' ? 'page' : undefined}
             sx={{ gap: 1, px: 1, py: 0.5, ml: -1, borderRadius: 1 }}
@@ -54,7 +70,7 @@ export function App() {
           <Tabs
             // No tab is selected on a page that has none.
             value={PAGES[page].tab ? page : false}
-            onChange={(_, value: PageId) => setPage(value)}
+            onChange={(_, value: PageId) => navigate(value)}
             sx={{
               flexGrow: 1,
               alignSelf: 'stretch',
@@ -70,7 +86,7 @@ export function App() {
       </AppBar>
 
       <Container maxWidth="lg" component="main" sx={{ py: 4 }}>
-        <Component navigate={setPage} />
+        <Component navigate={navigate} />
       </Container>
     </Box>
   );

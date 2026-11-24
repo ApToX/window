@@ -5,6 +5,23 @@ import { App } from './App';
 describe('App', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    window.location.hash = '';
+  });
+
+  it('keeps the page in the address, so Back, reload and links work', async () => {
+    const emptyPage = () => ({ items: [], total: 0, page: 1, pageSize: 20 });
+    mockApi({ 'GET /api/endpoints': emptyPage, 'GET /api/malicious-hashes': emptyPage });
+    window.location.hash = '#hashes';
+    const { user } = renderWithProviders(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Malicious hashes' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Endpoints' }));
+    expect(window.location.hash).toBe('#endpoints');
+
+    // What Back does: the address changes and the page follows.
+    window.location.hash = '#hashes';
+    expect(await screen.findByRole('heading', { name: 'Malicious hashes' })).toBeInTheDocument();
   });
 
   it('switches between the endpoints and malicious hashes pages', async () => {
