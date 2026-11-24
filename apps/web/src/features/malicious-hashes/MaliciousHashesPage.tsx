@@ -24,10 +24,11 @@ export function MaliciousHashesPage() {
   const hashes = useMaliciousHashes(query);
   const remove = useRemoveMaliciousHash();
 
-  // A remove can empty the last page; move back to the new last page.
+  // A remove can empty the last page; move back to the new last page. Only on a fresh total:
+  // a cached one, shown while the page refetches, can be out of date.
   const total = hashes.data?.total;
   const lastPage = Math.max(1, Math.ceil((total ?? 0) / query.pageSize));
-  if (total !== undefined && query.page > lastPage) {
+  if (total !== undefined && !hashes.isFetching && query.page > lastPage) {
     setQuery((current) => ({ ...current, page: lastPage }));
   }
 

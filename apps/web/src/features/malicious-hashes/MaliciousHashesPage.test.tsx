@@ -171,6 +171,54 @@ describe('MaliciousHashesPage', () => {
     expect(String(lastCall[0])).toContain('page=1&');
   });
 
+  it('stays on a page whose cached total is out of date until it is refetched', async () => {
+    const list: MaliciousHash[] = Array.from({ length: 26 }, (_, index) => ({
+      hash: index.toString(16).padStart(32, '0'),
+      description: null,
+      createdAt: '2026-11-01T00:00:00.000Z',
+    }));
+    mockApi({
+      'GET /api/malicious-hashes': ({ url }) => {
+        const page = Number(url.searchParams.get('page'));
+        const pageSize = Number(url.searchParams.get('pageSize'));
+        const start = (page - 1) * pageSize;
+        return { items: list.slice(start, start + pageSize), total: list.length, page, pageSize };
+      },
+      [`DELETE /api/malicious-hashes/${list[25].hash}`]: () => {
+        list.pop();
+        return new Response(null, { status: 204 });
+      },
+      'POST /api/malicious-hashes': ({ body }) => {
+        const entry = { ...(body as MaliciousHash), createdAt: '2026-11-01T00:00:00.000Z' };
+        list.push(entry);
+        return entry;
+      },
+    });
+    const { user } = renderWithProviders(<MaliciousHashesPage />);
+
+    // Remove the only hash on page 2: back to page 1, page 2 cached with a total of 25.
+    await screen.findByText('1–25 of 26');
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }));
+    await user.click(await screen.findByRole('button', { name: `Remove ${list[25].hash}` }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }),
+    );
+    await screen.findByText('1–25 of 25');
+    // (findByRole below: a closing dialog hides the page until it is gone.)
+    // Add one, so there is a page 2 again.
+    await user.click(await screen.findByRole('button', { name: 'Add hash' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByLabelText(/Hash/));
+    await user.paste(NEW_HASH);
+    await user.click(within(dialog).getByRole('button', { name: 'Add hash' }));
+    await screen.findByText('1–25 of 26');
+
+    await user.click(await screen.findByRole('button', { name: 'Go to next page' }));
+
+    expect(await screen.findByText(NEW_HASH)).toBeInTheDocument();
+    expect(screen.getByText('26–26 of 26')).toBeInTheDocument();
+  });
+
   it('tells that the hash was added even when the dialog was closed while it was saving', async () => {
     let answer!: () => void;
     mockApi({
