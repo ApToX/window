@@ -10,18 +10,27 @@ interface CopyButtonProps {
 }
 
 export function CopyButton({ value, label }: CopyButtonProps) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<'Copied' | 'Copy failed' | null>(null);
 
   async function copy(): Promise<void> {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      // Also throws where there is no clipboard at all (plain HTTP on another host).
+      await navigator.clipboard.writeText(value);
+      setResult('Copied');
+    } catch {
+      setResult('Copy failed');
+    }
+    setTimeout(() => setResult(null), 1500);
   }
 
   return (
-    <LazyTooltip title={copied ? 'Copied' : label}>
+    <LazyTooltip title={result ?? label}>
       <IconButton size="small" aria-label={label} onClick={() => void copy()}>
-        {copied ? <CheckIcon fontSize="inherit" /> : <ContentCopyIcon fontSize="inherit" />}
+        {result === 'Copied' ? (
+          <CheckIcon fontSize="inherit" />
+        ) : (
+          <ContentCopyIcon fontSize="inherit" />
+        )}
       </IconButton>
     </LazyTooltip>
   );

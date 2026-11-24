@@ -25,6 +25,23 @@ describe('request', () => {
     );
   });
 
+  it('aborts the fetch when the caller cancels, and on its own after a timeout', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.resolve(Response.json({})));
+    const caller = new AbortController();
+
+    await request('/things', { signal: caller.signal });
+    await request('/things');
+
+    const [withCaller, withoutCaller] = fetch.mock.calls.map(([, init]) => init!.signal!);
+    expect(withCaller.aborted).toBe(false);
+    caller.abort();
+    expect(withCaller.aborted).toBe(true);
+    // Without a caller signal there is still one: the timeout.
+    expect(withoutCaller).toBeInstanceOf(AbortSignal);
+  });
+
   it('returns undefined for an empty response', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
     await expect(request('/things/1', { method: 'DELETE' })).resolves.toBeUndefined();

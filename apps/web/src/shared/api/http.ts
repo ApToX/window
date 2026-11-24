@@ -1,4 +1,6 @@
 const BASE_URL = '/api';
+/** A request still unanswered after this fails instead of hanging. */
+const TIMEOUT_MS = 15_000;
 
 /** A non-2xx API response, carrying the server's validation or error message. */
 export class ApiError extends Error {
@@ -15,11 +17,13 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'DELETE';
   params?: Record<string, string | number>;
   body?: unknown;
+  /** Aborts the request, e.g. TanStack Query's signal when a query is cancelled. */
+  signal?: AbortSignal;
 }
 
 /** Calls the API gateway and returns the parsed JSON body (undefined for 204). */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', params, body } = options;
+  const { method = 'GET', params, body, signal } = options;
   const search = params
     ? `?${new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))}`
     : '';
@@ -28,6 +32,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
+      : AbortSignal.timeout(TIMEOUT_MS),
   });
 
   const data = await readJson(response);
