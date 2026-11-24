@@ -79,8 +79,8 @@ backward compatible:
 2. Make producers send the field.
 3. Remove a field only after nothing reads it.
 4. A new event needs its routing key in `ROUTING_KEY`, its schema in `EVENT_SCHEMAS` (a compile
-   error until it is added; `EventMap` and the payload type derive from it), and its binding in `SUBSCRIPTIONS`. RabbitMQ
-   applies a new binding on the next start of any service.
+   error until it is added; `EventMap` and the payload type derive from it), and its binding in
+   `SUBSCRIPTIONS`. RabbitMQ applies a new binding on the next start of any service.
 
 Bindings can be added but are never removed automatically. Removing one requires a manual unbind
 on the broker.

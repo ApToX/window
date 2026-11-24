@@ -62,6 +62,7 @@ export const scanResultSchema = z.strictObject({
   commandId: uuidSchema
     .nullish()
     .transform((id) => id ?? undefined)
+    // No runtime effect: only makes ScanResult's key optional (`commandId?:`) after the transform.
     .optional(),
   /** UUID generated on the endpoint device, not on Window. */
   endpointUuid: uuidSchema,
