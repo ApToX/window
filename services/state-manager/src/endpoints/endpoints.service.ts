@@ -75,10 +75,9 @@ export class EndpointsService {
     const sortDirection = query.sortDir === 'asc' ? 'ASC' : 'DESC';
     const offset = (query.page - 1) * query.pageSize;
 
-    const [endpointsResult, countResult] = await this.readOneSnapshot((tx) =>
-      Promise.all([
-        tx.query<EndpointRow>(
-          `SELECT * FROM (
+    const [endpointsResult, countResult] = await this.readOneSnapshot(async (tx) => [
+      await tx.query<EndpointRow>(
+        `SELECT * FROM (
            SELECT e.uuid::text AS uuid,
                   e.last_seen_at,
                   e.next_expected_at,
@@ -98,11 +97,10 @@ export class EndpointsService {
          ) endpoints
          ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, uuid ASC
          LIMIT $3 OFFSET $4`,
-          [now.toISOString(), this.config.inactiveAfterMs, query.pageSize, offset],
-        ),
-        tx.query<CountRow>('SELECT count(*)::int AS total FROM state.endpoints'),
-      ]),
-    );
+        [now.toISOString(), this.config.inactiveAfterMs, query.pageSize, offset],
+      ),
+      await tx.query<CountRow>('SELECT count(*)::int AS total FROM state.endpoints'),
+    ]);
 
     return {
       items: endpointsResult.rows.map((row) => this.toEndpointSummary(row)),
@@ -116,30 +114,28 @@ export class EndpointsService {
   async listLastScanThreats(endpointUuid: string, query: PageQuery): Promise<Page<Threat>> {
     const offset = (query.page - 1) * query.pageSize;
 
-    const [countResult, threatsResult] = await this.readOneSnapshot((tx) =>
-      Promise.all([
-        // Grouped so an unknown endpoint gives no row rather than a count of 0.
-        tx.query<CountRow>(
-          `SELECT count(t.hash)::int AS total
+    const [countResult, threatsResult] = await this.readOneSnapshot(async (tx) => [
+      // Grouped so an unknown endpoint gives no row rather than a count of 0.
+      await tx.query<CountRow>(
+        `SELECT count(t.hash)::int AS total
            FROM state.endpoints e
            LEFT JOIN state.threats t ON t.scan_id = e.last_scan_id
           WHERE e.uuid = $1
           GROUP BY e.uuid`,
-          [endpointUuid],
-        ),
-        // A hash is unique within a scan (primary key (scan_id, hash)), so this order is total and
-        // pages never overlap; the primary key index serves it.
-        tx.query<ThreatRow>(
-          `SELECT t.hash, t.status, t.detected_at, t.updated_at
+        [endpointUuid],
+      ),
+      // A hash is unique within a scan (primary key (scan_id, hash)), so this order is total and
+      // pages never overlap; the primary key index serves it.
+      await tx.query<ThreatRow>(
+        `SELECT t.hash, t.status, t.detected_at, t.updated_at
            FROM state.endpoints e
            JOIN state.threats t ON t.scan_id = e.last_scan_id
           WHERE e.uuid = $1
           ORDER BY t.hash
           LIMIT $2 OFFSET $3`,
-          [endpointUuid, query.pageSize, offset],
-        ),
-      ]),
-    );
+        [endpointUuid, query.pageSize, offset],
+      ),
+    ]);
 
     const endpointThreatCount = countResult.rows[0];
     if (!endpointThreatCount) {
@@ -154,7 +150,10 @@ export class EndpointsService {
     };
   }
 
-  /** Runs a page query and its count on one read-only snapshot, so the total matches the page. */
+  /**
+   * Runs a page query and its count on one read-only snapshot, so the total matches the page.
+   * Queries on it are awaited in turn: pg deprecates queueing a query on a busy client.
+   */
   private readOneSnapshot<T>(read: (tx: Queryable) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => {
       await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
