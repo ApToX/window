@@ -90,7 +90,7 @@ between services. Other services learn about endpoints only through events.
 **Idempotent handlers** ([ADR-003](../../docs/adr/0003-at-least-once-delivery-with-outbox.md)). Delivery is at least once, so every handler can safely run twice:
 
 - `scans.id = scanId` with `ON CONFLICT DO NOTHING`. A redelivered report changes nothing and
-  enqueues nothing.
+  enqueues nothing. A report reusing another endpoint's `scanId` is parked.
 - Verdicts apply only while `analyzed_at IS NULL`. Threats use `(scan_id, hash)` as their key.
 - Elimination updates change a row only when the status differs.
 - Connection events are tied to their `connectionId`. An older `endpoint.connected` is ignored, and
@@ -133,7 +133,8 @@ scan, which is marked as analysed on insert.
 
 **Errors are sorted into retryable and permanent.** Postgres data and constraint errors (SQLSTATE
 classes 22 and 23) become `NonRetryableError` and are parked at once. Verdicts for a scan that was
-never stored are parked too, and so is a report reusing another endpoint's `scanId`. A database
+never stored are parked too, and so is a report reusing another endpoint's `scanId` (whole: its
+contact and command closure are dropped with it, a trade-off accepted for a collision). A database
 outage (`isDbUnavailable`) is retried every 5 s for as long as it lasts, without using up attempts
 (ADR-009). Anything else goes through the retry
 queue (5 s delay, 10 attempts).
