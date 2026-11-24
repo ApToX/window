@@ -43,8 +43,8 @@ Called by api-gateway only. Unknown query parameters are rejected (`400`).
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `GET` | `/endpoints` | `page` (≥ 1, default 1), `pageSize` (1–100, default 20), `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`, default `lastSeenAt`), `sortDir` (default `desc`) → `Page<EndpointSummary>` |
-| `GET` | `/endpoints/:uuid/threats` | `page` (≥ 1, default 1), `pageSize` (1–100, default 20) → `Page<Threat>` of the endpoint's last scan, ordered by hash; `404` for an unknown endpoint |
+| `GET` | `/endpoints` | `page` (≥ 1, default 1), `pageSize` (1–100, default 20), `page × pageSize` ≤ 1,000,000, `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`, default `lastSeenAt`), `sortDir` (default `desc`) → `Page<EndpointSummary>` |
+| `GET` | `/endpoints/:uuid/threats` | `page` (≥ 1, default 1), `pageSize` (1–100, default 20), `page × pageSize` ≤ 1,000,000 → `Page<Threat>` of the endpoint's last scan, ordered by hash; `404` for an unknown endpoint |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
 | `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable; the Compose health check uses it |
 
@@ -55,9 +55,9 @@ Queue `window.state-manager` (quorum), shared by all instances.
 | Consumes | Handler | Effect |
 | --- | --- | --- |
 | `scan.received` | `ScansService.recordScan` | Upsert the endpoint, insert the scan, outbox `scan.persisted` (skipped for a clean, empty scan) |
-| `scan.requested` | `ScansService.recordScanRequest` | Mark the endpoint as waiting for the requested scan (`scan_command_id`, `scan_requested_at`); ignored if already answered or superseded |
+| `scan.requested` | `ScansService.recordScanRequest` | Mark the endpoint as waiting for the requested scan (`scan_command_id`, `scan_requested_at`); ignored if already answered or superseded, or if the endpoint has not reported or connected yet (tcp-commander still keeps the command) |
 | `scan.analyzed` | `ScansService.recordVerdicts` | Mark the scan analysed, insert threats as `pending`, outbox `threats.detected` with a new `commandId` |
-| `elimination.reported` | `ScansService.recordElimination` | Set threats to `eliminated` / `failed`; the answer counts as TCP contact |
+| `elimination.reported` | `ScansService.recordElimination` | Set threats to `eliminated` / `failed` (`eliminated` is final); the answer counts as TCP contact |
 | `endpoint.connected` | `ConnectionsService.recordConnection` | Create the endpoint if new, record the connection and its lease |
 | `endpoint.disconnected` | `ConnectionsService.recordDisconnection` | Clear that connection; the disconnect time is the last contact |
 | `connections.present` | `ConnectionsService.extendConnectionLeases` | Extend the leases of the listed connections |
@@ -140,13 +140,13 @@ queue (5 s delay, 10 attempts).
 ## Data
 
 Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`, `001-init`,
-`002-last-scan-received-at`).
+`002-last-scan-received-at`, `003-drop-unused-indexes`, `004-endpoints-desc-indexes`).
 
 | Table | Key | Columns | Indexes |
 | --- | --- | --- | --- |
-| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `last_scan_received_at`, `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at`, `next_expected_at` |
-| `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count`, `command_id` | `(endpoint_uuid, received_at DESC)`; partial on `command_id` |
-| `threats` | `(scan_id, hash)` | `endpoint_uuid` → endpoints, `status` (`pending`/`eliminated`/`failed`), `detected_at`, `updated_at` | `endpoint_uuid` |
+| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `last_scan_received_at`, `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at` and `next_expected_at`, each ascending and `DESC NULLS LAST` (both list sort directions) |
+| `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count`, `command_id` | partial on `command_id` |
+| `threats` | `(scan_id, hash)` | `endpoint_uuid` → endpoints, `status` (`pending`/`eliminated`/`failed`), `detected_at`, `updated_at` | |
 | `outbox` | `id` bigserial | `message_id`, `routing_key`, `payload jsonb`, `created_at`, `published_at` | partial on `id WHERE published_at IS NULL` |
 | `schema_migrations` | `id` | `applied_at` | |
 
