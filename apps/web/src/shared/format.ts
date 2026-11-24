@@ -11,8 +11,8 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['second', 1],
 ];
 
-export function formatDateTime(iso: string): string {
-  return dateTime.format(new Date(iso));
+export function formatDateTime(time: string | number): string {
+  return dateTime.format(new Date(time));
 }
 
 /** "3 minutes ago", "in 2 hours". */

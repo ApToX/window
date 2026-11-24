@@ -21,8 +21,7 @@ export function QueryError({ error, onRetry, updatedAt }: QueryErrorProps) {
   if (updatedAt !== undefined) {
     return (
       <Alert severity="warning" action={retry} sx={{ mb: 2, py: 0 }}>
-        Could not refresh: {error.message}. Showing data from{' '}
-        {formatDateTime(new Date(updatedAt).toISOString())}.
+        Could not refresh: {error.message}. Showing data from {formatDateTime(updatedAt)}.
       </Alert>
     );
   }
