@@ -71,7 +71,7 @@ export class ScansService {
       `UPDATE state.endpoints SET scan_command_id = $2, scan_requested_at = $3
         WHERE uuid = $1
           AND (scan_requested_at IS NULL OR scan_requested_at < $3)
-          AND NOT EXISTS (SELECT 1 FROM state.scans WHERE command_id = $2)`,
+          AND NOT EXISTS (SELECT 1 FROM state.scans WHERE command_id = $2 AND endpoint_uuid = $1)`,
       [event.endpointUuid, event.commandId, event.requestedAt],
     );
   }
