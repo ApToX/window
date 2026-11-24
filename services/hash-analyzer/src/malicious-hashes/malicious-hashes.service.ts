@@ -6,7 +6,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { HASH_PATTERN, type MaliciousHash, type Page, ROUTING_KEY } from '@window/contracts';
+import { type MaliciousHash, type Page, ROUTING_KEY } from '@window/contracts';
 import type { Database } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { hashAnalyzerConfig, type HashAnalyzerConfig } from '../config/hash-analyzer.config.js';
@@ -109,12 +109,8 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
     return this.toMaliciousHash(insertResult.rows[0]);
   }
 
+  /** `hash` is already validated and lowercased by `HashParamPipe`. */
   async removeMaliciousHash(hash: string): Promise<void> {
-    // A string that is not a hash can never be on the list, so it is "not found" rather than invalid.
-    if (!HASH_PATTERN.test(hash)) {
-      throw new NotFoundException(`${hash} is not on the list`);
-    }
-
     const deleteResult = await this.db.query('DELETE FROM intel.malicious_hashes WHERE hash = $1', [
       hash.toLowerCase(),
     ]);
@@ -196,14 +192,14 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
     // Building the Set is synchronous: verdicts and HTTP wait for it. The stress tests read this line.
     this.logger.debug(
       `Loaded ${this.cachedHashes.size} hashes (query ${Math.round(queryFinishedAt - queryStartedAt)} ms, ` +
-  /**
-   * The change is already committed, so neither step may fail the request: a 500 would make the
-   * client retry, and a retried DELETE would then answer a misleading 404.
-   */
         `building the set ${Math.round(performance.now() - queryFinishedAt)} ms)`,
     );
   }
 
+  /**
+   * The change is already committed, so neither step may fail the request: a 500 would make the
+   * client retry, and a retried DELETE would then answer a misleading 404.
+   */
   private async reloadAndBroadcastChange(): Promise<void> {
     try {
       await this.reloadCache();
