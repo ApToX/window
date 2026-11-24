@@ -223,7 +223,11 @@ export class MessageBus {
     });
   }
 
-  /** Remembers which channel delivered a message, so it is settled on that channel only. */
+  /**
+   * Remembers which channel delivered a message, so it is settled on that channel only. The current
+   * channel is the delivering one: the library runs our setup on a new channel before it resumes
+   * consumers there, and amqplib delivers nothing on a channel after its 'close'.
+   */
   private receive(dispatcher: Dispatcher): (message: ConsumeMessage) => void {
     return (message) => {
       if (this.consumerChannel) {
@@ -243,7 +247,12 @@ export class MessageBus {
       const channel = this.deliveredOn.get(message);
       if (channel && channel === this.consumerChannel) {
         settle(channel);
+        return;
       }
+      // A retry copy may already be queued, so the requeued original will run twice.
+      this.logger.warn(
+        `Not settling ${message.fields.routingKey} ${message.properties.messageId ?? ''}: its channel closed; the broker requeued it`,
+      );
     };
     return {
       ack: (message) => onDeliveringChannel(message, (channel) => channel.ack(message)),
