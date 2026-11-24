@@ -1,9 +1,15 @@
 import { z } from 'zod';
 import { CommunicationType, FINAL_ELIMINATION_STATUSES } from './endpoint.js';
-import { ROUTING_KEY, type RoutingKey } from './messaging.js';
+import { type EventMap, ROUTING_KEY, type RoutingKey } from './messaging.js';
 import { hashSchema, isoDateTimeSchema, uuidSchema } from './validation.js';
 
 const hashListSchema = z.array(hashSchema);
+
+/** One hash of an `elimination.reported` event: the endpoint's final outcome for it. */
+export const eliminationResultSchema = z.object({
+  hash: hashSchema,
+  status: z.enum(FINAL_ELIMINATION_STATUSES),
+});
 
 /**
  * Payload schema of every event, checked by `MessageBus` before a handler runs; a payload that
@@ -49,7 +55,7 @@ export const EVENT_SCHEMAS = {
     commandId: uuidSchema,
     scanId: uuidSchema,
     endpointUuid: uuidSchema,
-    results: z.array(z.object({ hash: hashSchema, status: z.enum(FINAL_ELIMINATION_STATUSES) })),
+    results: z.array(eliminationResultSchema),
     /** When Window received the answer; it counts as contact. */
     receivedAt: isoDateTimeSchema,
     nextExpectedAt: isoDateTimeSchema.optional(),
@@ -79,7 +85,7 @@ export const EVENT_SCHEMAS = {
   [ROUTING_KEY.HashesUpdated]: z.object({ changedAt: isoDateTimeSchema }),
 } satisfies Record<RoutingKey, z.ZodType>;
 
-type PayloadOf<K extends RoutingKey> = z.output<(typeof EVENT_SCHEMAS)[K]>;
+type PayloadOf<K extends RoutingKey> = EventMap[K];
 
 /** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
 export type ScanReceivedEvent = PayloadOf<typeof ROUTING_KEY.ScanReceived>;
