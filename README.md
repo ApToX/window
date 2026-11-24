@@ -122,7 +122,7 @@ positive whole number; an empty value), naming the variable.
 | tcp-commander | `COMMAND_RESEND_AFTER_MS`   | 60 s    | When an unanswered command is sent again                   |
 | tcp-commander | `PRESENCE_INTERVAL_MS`      | 30 s    | How often open connections are announced                   |
 | tcp-commander | `PRESENCE_LEASE_MS`         | 90 s    | How long a connection counts as open after an announcement |
-| tcp-commander | `MAX_FRAME_BYTES`           | 1 MiB   | Longest accepted TCP frame                                 |
+| tcp-commander | `MAX_FRAME_BYTES`           | 2 MiB   | Longest accepted TCP frame                                 |
 | api-gateway   | `PUBLISH_TIMEOUT_MS`        | 5 s     | Wait for the broker's confirm before answering `503`       |
 | api-gateway   | `UPSTREAM_TIMEOUT_MS`       | 10 s    | Wait for an internal service before answering `502`        |
 

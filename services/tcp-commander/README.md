@@ -40,7 +40,7 @@ the deepest module first, so an endpoint can never report before Window can publ
 | `COMMAND_RESEND_AFTER_MS` | `60000` | A sent, unanswered command is sent again after this |
 | `PRESENCE_INTERVAL_MS` | `30000` | How often held connections are announced (`connections.present`) |
 | `PRESENCE_LEASE_MS` | `90000` | How long a connection counts as open after an announcement |
-| `MAX_FRAME_BYTES` | `1048576` | Longest accepted frame; a longer one closes the connection |
+| `MAX_FRAME_BYTES` | `2097152` | Longest accepted frame; a longer one closes the connection |
 
 ## TCP protocol
 
