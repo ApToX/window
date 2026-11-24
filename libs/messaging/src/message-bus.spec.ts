@@ -6,8 +6,10 @@ import { MessageBus } from './message-bus.js';
 
 class FakeChannel extends EventEmitter {
   private closing = false;
-  ack = vi.fn(() => this.assertOpen());
-  nack = vi.fn(() => this.assertOpen());
+  ack = vi.fn<(message: ConsumeMessage) => void>(() => this.assertOpen());
+  nack = vi.fn<(message: ConsumeMessage, allUpTo?: boolean, requeue?: boolean) => void>(() =>
+    this.assertOpen(),
+  );
 
   /** Like amqplib: sends throw once a close starts; 'close' fires only when the broker confirms. */
   close(): void {
