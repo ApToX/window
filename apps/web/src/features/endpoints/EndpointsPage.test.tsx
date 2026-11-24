@@ -131,6 +131,10 @@ describe('EndpointsPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(HASH)).toBeInTheDocument();
     expect(within(dialog).getByText('Eliminated')).toBeInTheDocument();
+    // A paragraph is not allowed inside a heading.
+    const title = within(dialog).getByRole('heading', { name: /Detected threats/ });
+    expect(title).toHaveTextContent(UUID);
+    expect(title.querySelector('p')).toBeNull();
   });
 
   it('pages a long threat list on the server', async () => {
@@ -258,6 +262,70 @@ describe('EndpointsPage', () => {
     await user.click(button);
 
     expect(await screen.findByText(/the Window server is unreachable/)).toBeInTheDocument();
+  });
+
+  it('tells about each scan when two are requested before the first answers', async () => {
+    let answerFirst!: () => void;
+    mockApi({
+      'GET /api/endpoints': () => ({ items: [endpoint, newcomer], total: 2 }),
+      [`POST /api/endpoints/${UUID}/scan`]: () =>
+        new Promise((resolve) => {
+          answerFirst = () => resolve({ commandId: 'c1', alreadyPending: false });
+        }),
+      // The second request never answers, so only the first can produce a message.
+      [`POST /api/endpoints/${NEWCOMER}/scan`]: () => new Promise(() => {}),
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: `Scan ${UUID}` }));
+    await user.click(screen.getByRole('button', { name: `Scan ${NEWCOMER}` }));
+    answerFirst();
+
+    expect(await screen.findByText(/^Scan queued for 0b3f2d4e/)).toBeInTheDocument();
+  });
+
+  it('keeps a scan shown as pending when a refresh started before the request returns', async () => {
+    let answerRefresh!: () => void;
+    let calls = 0;
+    mockApi({
+      'GET /api/endpoints': () => {
+        const page = { items: [newcomer], total: 1 };
+        // The refresh carries the state from before the scan request.
+        return ++calls === 1
+          ? page
+          : new Promise((resolve) => (answerRefresh = () => resolve(page)));
+      },
+      [`POST /api/endpoints/${NEWCOMER}/scan`]: () => ({ commandId: 'c2', alreadyPending: false }),
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+    const scanButton = await screen.findByRole('button', { name: `Scan ${NEWCOMER}` });
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(answerRefresh).toBeDefined());
+    await user.click(scanButton);
+    expect(await screen.findByText('Awaiting endpoint')).toBeInTheDocument();
+    answerRefresh();
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('Awaiting endpoint')).toBeInTheDocument();
+  });
+
+  it('warns that the list is stale when a refresh fails, and keeps showing it', async () => {
+    let calls = 0;
+    mockApi({
+      'GET /api/endpoints': () =>
+        ++calls === 1
+          ? { items: [endpoint], total: 1 }
+          : new Response(null, { status: 502, statusText: 'Bad Gateway' }),
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+    await screen.findByText(UUID);
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent(/Could not refresh: 502 Bad Gateway\. Showing data from /);
+    expect(screen.getByText(UUID)).toBeInTheDocument();
   });
 
   it('shows an error with a retry when the API is unreachable', async () => {

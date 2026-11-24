@@ -25,6 +25,7 @@ import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
 import { formatRelative, isPast } from '../../../shared/format';
 import { MONOSPACE } from '../../../shared/styles';
+import { useNow } from '../../../shared/useNow';
 import { EndpointStateChip } from './EndpointStateChip';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
@@ -130,7 +131,8 @@ interface EndpointRowProps {
 }
 
 function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
-  const overdue = endpoint.nextExpectedAt !== null && isPast(endpoint.nextExpectedAt);
+  const now = useNow();
+  const overdue = endpoint.nextExpectedAt !== null && isPast(endpoint.nextExpectedAt, now);
 
   return (
     <TableRow hover>
@@ -201,6 +203,7 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
           <LazyTooltip
             title={`${endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}: requested ${formatRelative(
               endpoint.scanRequestedAt,
+              now,
             )}, ${
               endpoint.connected
                 ? 'sent and waiting for the endpoint to answer'
