@@ -66,6 +66,7 @@ describe('GET /health', () => {
   it('is not ready, rather than hanging, while Postgres does not answer', async () => {
     isConnected.mockReturnValue(true);
     query.mockReturnValue(new Promise(() => {}));
+    app.get(HealthController).databaseCheckTimeoutMs = 50;
 
     const response = await request(app.getHttpServer()).get('/health/ready').expect(503);
     expect(response.body).toMatchObject({
