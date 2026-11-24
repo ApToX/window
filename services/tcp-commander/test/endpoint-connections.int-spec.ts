@@ -52,7 +52,7 @@ class TestEndpoint {
   }
 
   /** `allowHalfOpen` plays a device that keeps its side open after the server ends its own. */
-  static async connect(port: number, allowHalfOpen = false): Promise<TestEndpoint> {
+  static async connect(port: number, { allowHalfOpen = false } = {}): Promise<TestEndpoint> {
     const socket = connect({ port, host: '127.0.0.1', allowHalfOpen });
     await new Promise((resolve) => socket.once('connect', resolve));
     return new TestEndpoint(socket);
@@ -182,7 +182,7 @@ describe('EndpointConnectionsService', () => {
   });
 
   it('destroys the connection after a frame over the limit, whatever the device does', async () => {
-    endpoint = await TestEndpoint.connect(port, true);
+    endpoint = await TestEndpoint.connect(port, { allowHalfOpen: true });
 
     endpoint.socket.write('x'.repeat(config.maxFrameBytes + 1)); // no newline, ever
 
@@ -191,7 +191,7 @@ describe('EndpointConnectionsService', () => {
   });
 
   it('ignores the frames that follow a rejection that closes the connection', async () => {
-    endpoint = await TestEndpoint.connect(port, true);
+    endpoint = await TestEndpoint.connect(port, { allowHalfOpen: true });
     const report = {
       type: 'scan_result',
       scanId: SCAN,
