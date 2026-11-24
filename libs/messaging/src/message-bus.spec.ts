@@ -4,8 +4,20 @@ import { QUEUE, ROUTING_KEY, type ScanAnalyzedEvent } from '@window/contracts';
 import { MessageBus } from './message-bus.js';
 
 class FakeChannel extends EventEmitter {
-  ack = vi.fn();
-  nack = vi.fn();
+  private closing = false;
+  ack = vi.fn(() => this.assertOpen());
+  nack = vi.fn(() => this.assertOpen());
+
+  /** Like amqplib: sends throw once a close starts; 'close' fires only when the broker confirms. */
+  close(): void {
+    this.closing = true;
+  }
+
+  private assertOpen(): void {
+    if (this.closing) {
+      throw new Error('Channel closing');
+    }
+  }
 }
 
 /** Mimics amqp-connection-manager 5's ChannelWrapper: ack/nack go to whichever channel is current. */
@@ -20,8 +32,13 @@ class FakeChannelWrapper {
     }
   }
 
+  sendToQueue = vi.fn(async () => {});
+
   async waitForConnect(): Promise<void> {}
-  async close(): Promise<void> {}
+  async close(): Promise<void> {
+    this.current?.close();
+    this.current = undefined;
+  }
   async addSetup(setup: (channel: FakeChannel) => unknown): Promise<void> {
     this.setups.push(setup);
     if (this.current) {
@@ -95,10 +112,11 @@ async function startConsumer(handler: () => Promise<void>) {
   const starting = bus.start();
   // wrappers[0] is the publisher, wrappers[1] the consumer; connect the consumer like the library.
   await vi.waitFor(() => expect(wrappers[1]).toBeDefined());
+  const publisher = wrappers[0]!;
   const consumer = wrappers[1]!;
   const firstChannel = await consumer.open();
   await starting;
-  return { bus, consumer, firstChannel };
+  return { bus, publisher, consumer, firstChannel };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -143,4 +161,23 @@ describe('MessageBus consumer channel', () => {
     await consumer.open();
     expect(bus.isConnected()).toBe(true);
   });
+
+  it('does not settle or retry a message whose handler finishes while the bus is closing', async () => {
+    let finishHandler!: () => void;
+    const { bus, publisher, firstChannel } = await startConsumer(
+      () => new Promise<void>((resolve) => (finishHandler = resolve)),
+    );
+
+    wrappers[1]!.deliver(message);
+    await flush();
+    const closing = bus.close();
+    finishHandler();
+    await closing;
+    await flush();
+
+    expect(firstChannel.ack).not.toHaveBeenCalled();
+    expect(firstChannel.nack).not.toHaveBeenCalled();
+    expect(publisher.sendToQueue).not.toHaveBeenCalled();
+  });
+
 });

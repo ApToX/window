@@ -166,6 +166,8 @@ export class MessageBus {
   }
 
   async close(): Promise<void> {
+    // A closing amqplib channel throws on ack until the broker confirms; the broker requeues anyway.
+    this.consumerChannel = undefined;
     await this.consumer?.close();
     await this.publisher?.close();
     await this.connection?.close();
