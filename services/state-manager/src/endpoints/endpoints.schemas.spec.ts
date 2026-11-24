@@ -29,6 +29,7 @@ describe('listEndpointsQuerySchema', () => {
   it.each([
     [{ page: '0' }, 'page'],
     [{ page: 'two' }, 'page'],
+    [{ page: '10001' }, 'page'],
     [{ pageSize: '101' }, 'pageSize'],
     [{ sortBy: 'password' }, 'sortBy'],
     [{ sortDir: 'sideways' }, 'sortDir'],
