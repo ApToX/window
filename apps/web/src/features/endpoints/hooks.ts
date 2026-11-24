@@ -1,4 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  type QueryFilters,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type { EndpointQuery, EndpointSummary, Page, PageQuery } from '@window/contracts';
 import { ApiError } from '../../shared/api/http';
 import { shorten } from '../../shared/format';
@@ -50,8 +56,12 @@ export function useRequestScan() {
         alreadyPending ? 'info' : 'success',
       );
       // Shows the scan as pending right away; the next refresh brings the server's time. A refresh
-      // already in flight started before the request and would undo this, so it is cancelled.
-      const lists = { queryKey: [...endpointKeys.all, 'list'] };
+      // already in flight started before the request and would undo this, so it is cancelled. Only
+      // lists with data, the ones updated here: a first load (a page or sort just chosen) goes on.
+      const lists: QueryFilters = {
+        queryKey: [...endpointKeys.all, 'list'],
+        predicate: (query) => query.state.data !== undefined,
+      };
       await queryClient.cancelQueries(lists);
       const requestedAt = new Date().toISOString();
       queryClient.setQueriesData<Page<EndpointSummary>>(

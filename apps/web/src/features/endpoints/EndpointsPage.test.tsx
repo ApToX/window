@@ -310,6 +310,29 @@ describe('EndpointsPage', () => {
     expect(screen.getByText('Awaiting endpoint')).toBeInTheDocument();
   });
 
+  it('still loads a newly chosen sort order when a scan is requested while it loads', async () => {
+    let answerSorted!: () => void;
+    mockApi({
+      'GET /api/endpoints': ({ url }) =>
+        url.searchParams.get('sortBy') === 'threatsCount'
+          ? new Promise((resolve) => {
+              answerSorted = () => resolve({ items: [newcomer, endpoint], total: 2 });
+            })
+          : { items: [endpoint, newcomer], total: 2 },
+      [`POST /api/endpoints/${UUID}/scan`]: () => ({ commandId: 'c1', alreadyPending: false }),
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Threats' }));
+    await waitFor(() => expect(answerSorted).toBeDefined());
+    await user.click(screen.getByRole('button', { name: `Scan ${UUID}` }));
+    await screen.findByText(/^Scan queued for 0b3f2d4e/);
+    answerSorted();
+
+    // The newly sorted page arrives: the newcomer is now first.
+    await waitFor(() => expect(screen.getAllByRole('row')[1]).toHaveTextContent(NEWCOMER));
+  });
+
   it('warns that the list is stale when a refresh fails, and keeps showing it', async () => {
     let calls = 0;
     mockApi({
