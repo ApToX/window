@@ -45,7 +45,8 @@ export class ScansService {
 
       const isNewScan = await this.insertScan(tx, event, hashes, isEmptyScan);
       if (!isNewScan) {
-        await this.throwIfScanIsForeign(tx, event);
+        // Parking also drops this report's contact and command closure; accepted for a collision.
+        await this.throwIfScanIsOwnedByAnotherEndpoint(tx, event);
         return false;
       }
 
@@ -236,7 +237,10 @@ export class ScansService {
    * Scan ids come from the endpoint, so another endpoint may reuse one. Throwing rolls back the
    * endpoint upsert, which would otherwise point this endpoint's last scan at the other's.
    */
-  private async throwIfScanIsForeign(tx: Queryable, event: ScanReceivedEvent): Promise<void> {
+  private async throwIfScanIsOwnedByAnotherEndpoint(
+    tx: Queryable,
+    event: ScanReceivedEvent,
+  ): Promise<void> {
     const scanResult = await tx.query(
       'SELECT 1 FROM state.scans WHERE id = $1 AND endpoint_uuid <> $2',
       [event.scanId, event.endpointUuid],
