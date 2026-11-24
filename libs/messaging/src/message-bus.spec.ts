@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { ConsumeMessage } from 'amqplib';
 import { QUEUE, ROUTING_KEY, type ScanAnalyzedEvent } from '@window/contracts';
+import type { BusLogger } from './dispatcher.js';
 import { MessageBus } from './message-bus.js';
 
 class FakeChannel extends EventEmitter {
@@ -93,7 +94,7 @@ vi.mock('amqp-connection-manager', () => ({
   },
 }));
 
-const silent = { log: () => {}, warn: () => {}, error: () => {} };
+const silent: BusLogger = { log: () => {}, warn: () => {}, error: () => {} };
 const event: ScanAnalyzedEvent = {
   scanId: '6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f',
   endpointUuid: '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f',
@@ -164,11 +165,11 @@ describe('MessageBus consumer channel', () => {
 
   it('does not settle or retry a message whose handler finishes while the bus is closing', async () => {
     let finishHandler!: () => void;
-    const { bus, publisher, firstChannel } = await startConsumer(
+    const { bus, publisher, consumer, firstChannel } = await startConsumer(
       () => new Promise<void>((resolve) => (finishHandler = resolve)),
     );
 
-    wrappers[1]!.deliver(message);
+    consumer.deliver(message);
     await flush();
     const closing = bus.close();
     finishHandler();
