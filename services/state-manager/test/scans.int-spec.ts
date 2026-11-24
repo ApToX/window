@@ -247,6 +247,18 @@ describe('ScansService', () => {
       expect(await pending()).toBeNull();
     });
 
+    it("opens even when another endpoint's report already carried that command id", async () => {
+      await scans.recordScan(scanEvent({ endpointUuid: OTHER_ENDPOINT, commandId: COMMAND }));
+
+      await scans.recordScanRequest(requested);
+
+      const { rows } = await db.query<{ scan_requested_at: Date | null }>(
+        'SELECT scan_requested_at FROM state.endpoints WHERE uuid = $1',
+        [ENDPOINT],
+      );
+      expect(rows[0].scan_requested_at).toEqual(new Date(requested.requestedAt));
+    });
+
     it('keeps the newer request when an older one arrives late', async () => {
       const newer = { ...requested, commandId: 'c0000000-0000-4000-8000-000000000002' };
       await scans.recordScanRequest({ ...newer, requestedAt: '2026-11-02T10:05:00.000Z' });
