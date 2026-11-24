@@ -2,8 +2,9 @@ import type { CommunicationType, FinalEliminationStatus } from './endpoint.js';
 import type { EliminationReportedEvent, ScanReceivedEvent } from './events.js';
 import type { ScanResult } from './scan.js';
 
-// Checked by tsc (npm run typecheck): the payload types derive from their schemas, so these pin the
-// public shape; a schema change that adds, drops or retypes a field fails here.
+// Checked by tsc (npm run typecheck): pins the public shape of ScanReceivedEvent,
+// EliminationReportedEvent and ScanResult; a schema change that adds, drops or retypes one of their
+// fields fails here.
 describe('payload types', () => {
   it('ScanReceivedEvent', () => {
     expectTypeOf<ScanReceivedEvent>().toEqualTypeOf<{

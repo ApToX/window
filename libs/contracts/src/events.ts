@@ -15,18 +15,18 @@ export const eliminationResultSchema = z.object({
  * Payload schema of every event, checked by `MessageBus` before a handler runs; a payload that
  * fails is parked. Unknown fields are ignored (z.object, not z.strictObject), so a producer may add
  * an optional field before its consumers are deployed. The payload types below are derived from
- * these schemas, so a type cannot declare a field its schema would strip.
+ * these schemas, so a type cannot declare a field its schema would strip. `publish` is typed with
+ * the schema output, so a transform here must not change a field's type. Field notes live on the
+ * payload types: the declaration build drops comments inside these literals.
  */
 export const EVENT_SCHEMAS = {
   [ROUTING_KEY.ScanReceived]: z.object({
     scanId: uuidSchema,
-    /** The `scan` command this report answers, if any; tcp-commander closes it. */
     commandId: uuidSchema.optional(),
     endpointUuid: uuidSchema,
     hashes: hashListSchema,
     nextExpectedAt: isoDateTimeSchema,
     communicationType: z.enum(CommunicationType),
-    /** When Window received the report; this, not processing time, is the endpoint's "last seen". */
     receivedAt: isoDateTimeSchema,
   }),
   [ROUTING_KEY.ScanRequested]: z.object({
@@ -45,7 +45,6 @@ export const EVENT_SCHEMAS = {
     maliciousHashes: hashListSchema,
   }),
   [ROUTING_KEY.ThreatsDetected]: z.object({
-    /** Stable id of the resulting `terminate` command, so redelivery never sends it twice. */
     commandId: uuidSchema,
     scanId: uuidSchema,
     endpointUuid: uuidSchema,
@@ -56,19 +55,13 @@ export const EVENT_SCHEMAS = {
     scanId: uuidSchema,
     endpointUuid: uuidSchema,
     results: z.array(eliminationResultSchema),
-    /** When Window received the answer; it counts as contact. */
     receivedAt: isoDateTimeSchema,
     nextExpectedAt: isoDateTimeSchema.optional(),
   }),
   [ROUTING_KEY.EndpointConnected]: z.object({
     endpointUuid: uuidSchema,
-    /** Identifies this connection, so a late event of an older connection changes nothing. */
     connectionId: uuidSchema,
     connectedAt: isoDateTimeSchema,
-    /**
-     * The connection counts as open until then unless a presence event extends it, so a
-     * connection whose `endpoint.disconnected` was lost (a crashed instance) expires on its own.
-     */
     connectedUntil: isoDateTimeSchema,
     nextExpectedAt: isoDateTimeSchema.optional(),
   }),
@@ -87,7 +80,12 @@ export const EVENT_SCHEMAS = {
 
 type PayloadOf<K extends RoutingKey> = EventMap[K];
 
-/** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
+/**
+ * `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander.
+ * `commandId`: the `scan` command this report answers, if any; tcp-commander closes it.
+ * `receivedAt`: when Window received the report; this, not processing time, is the endpoint's
+ * "last seen".
+ */
 export type ScanReceivedEvent = PayloadOf<typeof ROUTING_KEY.ScanReceived>;
 
 /**
@@ -102,15 +100,24 @@ export type ScanPersistedEvent = PayloadOf<typeof ROUTING_KEY.ScanPersisted>;
 /** `scan.analyzed`: verdicts for one scan. Published by hash-analyzer. */
 export type ScanAnalyzedEvent = PayloadOf<typeof ROUTING_KEY.ScanAnalyzed>;
 
-/** `threats.detected`: malicious hashes must be terminated. Published by state-manager. */
+/**
+ * `threats.detected`: malicious hashes must be terminated. Published by state-manager.
+ * `commandId`: stable id of the resulting `terminate` command, so redelivery never sends it twice.
+ */
 export type ThreatsDetectedEvent = PayloadOf<typeof ROUTING_KEY.ThreatsDetected>;
 
-/** `elimination.reported`: an endpoint answered a `terminate` command. Published by tcp-commander. */
+/**
+ * `elimination.reported`: an endpoint answered a `terminate` command. Published by tcp-commander.
+ * `receivedAt`: when Window received the answer; it counts as contact.
+ */
 export type EliminationReportedEvent = PayloadOf<typeof ROUTING_KEY.EliminationReported>;
 
 /**
  * `endpoint.connected`: an endpoint said `hello` over TCP. Registers an endpoint seen for the
  * first time. Published by tcp-commander.
+ * `connectionId`: identifies this connection, so a late event of an older connection changes nothing.
+ * `connectedUntil`: the connection counts as open until then unless a presence event extends it, so
+ * a connection whose `endpoint.disconnected` was lost (a crashed instance) expires on its own.
  */
 export type EndpointConnectedEvent = PayloadOf<typeof ROUTING_KEY.EndpointConnected>;
 

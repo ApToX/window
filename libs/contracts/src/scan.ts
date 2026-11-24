@@ -15,7 +15,12 @@ export function normalizeHashes(hashes: readonly string[]): string[] {
   return [...uniqueHashes];
 }
 
-/** Scan result reported by an endpoint device over REST (or TCP); see scanResultSchema. */
+/**
+ * Scan result reported by an endpoint device over REST (or TCP), as validated by scanResultSchema.
+ * `scanId` is generated on the endpoint, so a retried report counts once; `commandId` is set when
+ * the report answers a TCP `scan` command; `hashes` are de-duplicated; `nextExpectedAt` is when the
+ * endpoint will contact Window next.
+ */
 export type ScanResult = z.output<typeof scanResultSchema>;
 
 /** Outcome reported by an endpoint for one hash of a `terminate` command; see eliminationResultSchema. */
