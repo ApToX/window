@@ -65,7 +65,7 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
             onChange={(event) => setHash(event.target.value)}
             onBlur={() => setTouched(true)}
             error={touched && invalid}
-            helperText="Hex digest, MD5 to SHA-512 (32–128 characters). An existing hash gets its description updated."
+            helperText="Hex digest, MD5 to SHA-512 (32–128 characters). An existing hash keeps its description unless you enter a new one."
             required
             autoFocus
             fullWidth
