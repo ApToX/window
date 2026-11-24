@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import amqp, { type AmqpConnectionManager, type ChannelWrapper } from 'amqp-connection-manager';
-import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
+import type { Channel, ConfirmChannel, ConsumeMessage } from 'amqplib';
 import {
   BROADCAST_KEYS,
   EXCHANGE,
@@ -55,6 +55,9 @@ export class MessageBus {
   private connection?: AmqpConnectionManager;
   private publisher?: ChannelWrapper;
   private consumer?: ChannelWrapper;
+  /** The consumer's open channel; undefined while it is closed. */
+  private consumerChannel?: Channel;
+  private readonly deliveredOn = new WeakMap<ConsumeMessage, Channel>();
   private readonly handlers = new Map<string, MessageHandler>();
   private readonly broadcastHandlers = new Map<string, MessageHandler>();
   private readonly logger: BusLogger;
@@ -100,7 +103,18 @@ export class MessageBus {
       return;
     }
 
-    const consumer = connection.createChannel({ confirm: false });
+    const consumer = connection.createChannel({
+      confirm: false,
+      // Runs on every channel the wrapper opens, before its consumers resume on it.
+      setup: (channel: Channel) => {
+        this.consumerChannel = channel;
+        channel.once('close', () => {
+          if (this.consumerChannel === channel) {
+            this.consumerChannel = undefined;
+          }
+        });
+      },
+    });
     this.consumer = consumer;
     await this.consumeWorkQueue(consumer);
     await this.consumeBroadcasts(consumer);
@@ -141,9 +155,14 @@ export class MessageBus {
     });
   }
 
-  /** True while the connection to RabbitMQ is up; for readiness checks. */
+  /**
+   * True while the connection to RabbitMQ is up and, for a consuming service, its consumer channel
+   * is open; for readiness checks. A channel closed by a channel-level error is reopened only on
+   * the next reconnect, so until then nothing is consumed.
+   */
   isConnected(): boolean {
-    return this.connection?.isConnected() ?? false;
+    const connected = this.connection?.isConnected() ?? false;
+    return connected && (!this.consumer || this.consumerChannel !== undefined);
   }
 
   async close(): Promise<void> {
@@ -165,13 +184,13 @@ export class MessageBus {
     }
 
     const dispatcher = new Dispatcher(
-      this.deliveryChannel(consumer),
+      this.deliveryChannel(),
       this.handlers,
       this.options.maxRetries ?? 10,
       this.logger,
       this.options.isDependencyOutage,
     );
-    await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
+    await consumer.consume(queue, this.receive(dispatcher), {
       prefetch: this.prefetch(),
     });
   }
@@ -192,20 +211,42 @@ export class MessageBus {
 
     // Broadcast handlers are never retried (0 retries): a failed hint is dropped and logged.
     const dispatcher = new Dispatcher(
-      this.deliveryChannel(consumer),
+      this.deliveryChannel(),
       this.broadcastHandlers,
       0,
       this.logger,
     );
-    await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
+    await consumer.consume(queue, this.receive(dispatcher), {
       prefetch: this.prefetch(),
     });
   }
 
-  private deliveryChannel(consumer: ChannelWrapper): DeliveryChannel {
+  /** Remembers which channel delivered a message, so it is settled on that channel only. */
+  private receive(dispatcher: Dispatcher): (message: ConsumeMessage) => void {
+    return (message) => {
+      if (this.consumerChannel) {
+        this.deliveredOn.set(message, this.consumerChannel);
+      }
+      void dispatcher.dispatch(message);
+    };
+  }
+
+  /**
+   * ChannelWrapper.ack/nack go to whichever channel is current, and delivery tags restart on each
+   * channel, so settling after a reconnect would ack another, unprocessed message. When the
+   * delivering channel is gone the broker has already requeued the message: settling is a no-op.
+   */
+  private deliveryChannel(): DeliveryChannel {
+    const onDeliveringChannel = (message: ConsumeMessage, settle: (channel: Channel) => void) => {
+      const channel = this.deliveredOn.get(message);
+      if (channel && channel === this.consumerChannel) {
+        settle(channel);
+      }
+    };
     return {
-      ack: (message) => consumer.ack(message),
-      nack: (message, allUpTo, requeue) => consumer.nack(message, allUpTo, requeue),
+      ack: (message) => onDeliveringChannel(message, (channel) => channel.ack(message)),
+      nack: (message, allUpTo, requeue) =>
+        onDeliveringChannel(message, (channel) => channel.nack(message, allUpTo, requeue)),
       retry: (message, attempt) => this.sendToRetry(message, attempt),
     };
   }
