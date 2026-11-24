@@ -49,6 +49,18 @@ describe('listMaliciousHashesQuerySchema', () => {
     });
   });
 
+  it('caps how deep a page may end, so a request cannot make Postgres skip without bound', () => {
+    expect(
+      listMaliciousHashesQuerySchema.safeParse({ page: '2000', pageSize: '500' }).success,
+    ).toBe(true);
+    const tooDeep = listMaliciousHashesQuerySchema.safeParse({ page: '2001', pageSize: '500' });
+    expect(tooDeep.success).toBe(false);
+    expect(tooDeep.error?.issues[0]).toMatchObject({
+      path: ['page'],
+      message: 'page × pageSize must be at most 1000000',
+    });
+  });
+
   it.each([{ page: '0' }, { page: 'abc' }, { page: '1.5' }, { pageSize: '501' }, { sortBy: 'x' }])(
     'rejects %o',
     (query) => {
