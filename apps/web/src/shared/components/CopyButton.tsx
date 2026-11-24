@@ -2,7 +2,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import IconButton from '@mui/material/IconButton';
 import { LazyTooltip } from './LazyTooltip';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface CopyButtonProps {
   value: string;
@@ -11,6 +11,8 @@ interface CopyButtonProps {
 
 export function CopyButton({ value, label }: CopyButtonProps) {
   const [result, setResult] = useState<'Copied' | 'Copy failed' | null>(null);
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(reset.current), []);
 
   async function copy(): Promise<void> {
     try {
@@ -20,7 +22,9 @@ export function CopyButton({ value, label }: CopyButtonProps) {
     } catch {
       setResult('Copy failed');
     }
-    setTimeout(() => setResult(null), 1500);
+    // A repeat click starts the time again.
+    clearTimeout(reset.current);
+    reset.current = setTimeout(() => setResult(null), 1500);
   }
 
   return (

@@ -1,10 +1,27 @@
-import { screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '../../test/render';
 import { CopyButton } from './CopyButton';
 
 describe('CopyButton', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('keeps the confirmation for its full time after a repeat click', async () => {
+    renderWithProviders(<CopyButton value="abc" label="Copy hash" />);
+    vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    vi.useFakeTimers();
+    const button = screen.getByRole('button', { name: 'Copy hash' });
+    const click = () => act(async () => void fireEvent.click(button));
+
+    await click();
+    act(() => vi.advanceTimersByTime(1000));
+    await click();
+    act(() => vi.advanceTimersByTime(1000));
+
+    // 1 s after the second click: the first click's timer must not have cleared it.
+    expect(screen.getByTestId('CheckIcon')).toBeInTheDocument();
   });
 
   it('says so when the clipboard refuses the copy', async () => {
