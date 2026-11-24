@@ -180,4 +180,11 @@ describe('MessageBus consumer channel', () => {
     expect(publisher.sendToQueue).not.toHaveBeenCalled();
   });
 
+  it('is ready without a consumer channel when the bus only publishes', async () => {
+    wrappers.length = 0;
+    const bus = new MessageBus({ url: 'amqp://test', logger: silent });
+    await bus.start();
+
+    expect(bus.isConnected()).toBe(true);
+  });
 });
