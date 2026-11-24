@@ -14,4 +14,11 @@ describe('HashParamPipe', () => {
       expect(() => pipe.transform(value)).toThrow(NotFoundException);
     },
   );
+
+  it('does not echo the parameter back', () => {
+    const value = `<script>${'x'.repeat(5000)}`;
+    expect(() => pipe.transform(value)).toThrow(
+      expect.objectContaining({ message: expect.not.stringContaining('<script>') }),
+    );
+  });
 });

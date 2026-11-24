@@ -8,7 +8,7 @@ import { HASH_PATTERN } from '@window/contracts';
 export class HashParamPipe implements PipeTransform<string, string> {
   transform(value: string): string {
     if (!HASH_PATTERN.test(value)) {
-      throw new NotFoundException(`${value} is not on the list`);
+      throw new NotFoundException('Not a hash on the list');
     }
     return value.toLowerCase();
   }
