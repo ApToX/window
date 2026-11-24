@@ -69,7 +69,7 @@ export class ScansService {
       // Lock first: the UPDATE below then starts after any report holding the row has committed,
       // so its NOT EXISTS sees that report's scan. In one statement the subquery would keep the
       // snapshot from before the lock wait and could reopen an answered command.
-      await tx.query('SELECT 1 FROM state.endpoints WHERE uuid = $1 FOR UPDATE', [
+      await tx.query('SELECT 1 FROM state.endpoints WHERE uuid = $1 FOR NO KEY UPDATE', [
         event.endpointUuid,
       ]);
       await tx.query(
