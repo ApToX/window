@@ -1,6 +1,6 @@
 import Alert, { type AlertColor } from '@mui/material/Alert';
 import Snackbar from '@mui/material/Snackbar';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { NotificationsContext, type Notify } from './notifications-context';
 
 interface Notification {
@@ -13,9 +13,12 @@ interface Notification {
 export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [notification, setNotification] = useState<Notification | null>(null);
   const [open, setOpen] = useState(false);
+  // A new key per message remounts the snackbar, restarting its auto-hide time.
+  const count = useRef(0);
 
   const notify = useCallback<Notify>((message, severity = 'success') => {
-    setNotification({ key: Date.now(), message, severity });
+    count.current += 1;
+    setNotification({ key: count.current, message, severity });
     setOpen(true);
   }, []);
 
