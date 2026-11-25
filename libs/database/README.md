@@ -87,15 +87,14 @@ to RabbitMQ:
   confirmed rows in the same transaction, even when another row of the batch fails; unconfirmed
   rows are retried on the next pass, possibly after later rows, so consumers must not rely on
   order.
+- Each publish is raced against `publishTimeoutMs` (10 s), so a `Publish` that never settles cannot
+  hold the batch's row locks and its connection forever. `MessageBus` already times out at 5 s;
+  this is the backstop.
 - A crash after publishing and before marking republishes the row. That is at least once, which is
   why every consumer is idempotent.
 - It keeps relaying while full batches come back. `nudge()` asks for a pass now. Passes never
   overlap within one instance, and a nudge during a pass schedules one more.
-- Each publish is raced against `publishTimeoutMs` (10 s), so a `Publish` that never settles cannot
-  hold the batch's row locks and its connection forever. `MessageBus` already times out at 5 s;
-  this is the backstop.
-- Published rows are deleted after `retentionMs` (24 h), checked at most once an hour, in chunks of
-  10 batches (1000 rows) per `DELETE`.
+- Published rows are deleted after `retentionMs` (24 h), checked at most once an hour.
 
 **Same SQL in tests and production.** `createInProcessDatabase` runs PGlite behind the same interface. It
 smooths over two differences: parameterless SQL goes through `exec`, so multi-statement migrations
@@ -123,6 +122,8 @@ acknowledging, because they have no data write that must be atomic with the even
   a broker slower than that rejects all 100 rows, though it may have stored them. The next pass
   sends them again: up to 100 duplicates, harmless to idempotent consumers but extra load on a
   broker that is already slow.
+- **Purge deletes in chunks** of 10 batches (1000 rows) per `DELETE`, so a large backlog of
+  published rows is not removed in one long statement.
 - **The partial index on `published_at IS NULL`** keeps the claim query cheap however many published
   rows are waiting to be purged.
 - **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): state-manager nudges after writes that enqueue
