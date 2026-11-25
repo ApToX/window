@@ -118,7 +118,7 @@ function scanFailure(error: Error): string {
     return 'the Window server is unreachable';
   }
   if (error.status === 504) {
-    return 'the scan service did not answer in time, refresh to see if the scan was queued';
+    return 'the scan service did not answer in full, refresh to see if the scan was queued';
   }
   if (error.status === 502 || error.status === 503) {
     return 'the scan service is unavailable, try again shortly';
