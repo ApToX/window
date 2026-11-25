@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   ROUTING_KEY,
@@ -89,7 +89,8 @@ export class CommandsRepository {
     const openScan = openScanResult.rows[0];
     if (!openScan) {
       if (attempt >= OPEN_SCAN_ATTEMPTS) {
-        throw new Error(
+        // 503: the caller may try again; nothing is wrong with the request.
+        throw new ServiceUnavailableException(
           `Could not queue a scan for ${endpointUuid}: open scans keep being answered`,
         );
       }
@@ -150,7 +151,11 @@ export class CommandsRepository {
       return { id: row.id, endpointUuid: row.endpoint_uuid, type: 'scan' };
     }
     const { scanId, hashes } = row.payload;
-    if (typeof scanId !== 'string' || !Array.isArray(hashes)) {
+    if (
+      typeof scanId !== 'string' ||
+      !Array.isArray(hashes) ||
+      !hashes.every((hash): hash is string => typeof hash === 'string')
+    ) {
       this.logger.error(`Command ${row.id} has a corrupt payload; it is not sent`);
       return undefined;
     }
@@ -159,7 +164,7 @@ export class CommandsRepository {
       endpointUuid: row.endpoint_uuid,
       type: 'terminate',
       scanId,
-      hashes: hashes as string[],
+      hashes,
     };
   }
 }

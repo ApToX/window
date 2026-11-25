@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { Database } from '@window/database';
 import { CommandsRepository } from './commands.repository.js';
 
@@ -27,7 +27,7 @@ describe('CommandsRepository', () => {
       query: vi.fn().mockResolvedValue({ rows: [] }),
     });
 
-    await expect(commands.openScanCommand(ENDPOINT)).rejects.toThrow('Could not queue a scan');
+    await expect(commands.openScanCommand(ENDPOINT)).rejects.toThrow(ServiceUnavailableException);
     expect(attempts).toBe(3);
   });
 
@@ -44,6 +44,12 @@ describe('CommandsRepository', () => {
         rows: [
           { id: 'b', endpoint_uuid: ENDPOINT, type: 'terminate', payload: {} },
           { id: 'c', endpoint_uuid: ENDPOINT, type: 'terminate', payload: { scanId: SCAN } },
+          {
+            id: 'd',
+            endpoint_uuid: ENDPOINT,
+            type: 'terminate',
+            payload: { scanId: SCAN, hashes: [1] },
+          },
           good,
         ],
       }),
@@ -52,6 +58,6 @@ describe('CommandsRepository', () => {
     expect(await commands.findDueCommands(ENDPOINT, 0)).toEqual([
       { id: 'a', endpointUuid: ENDPOINT, type: 'terminate', scanId: SCAN, hashes: [] },
     ]);
-    expect(logged).toHaveBeenCalledTimes(2);
+    expect(logged).toHaveBeenCalledTimes(3);
   });
 });
