@@ -122,7 +122,7 @@ requires for it), so a message moving between queues survives a broker crash.
 | Handler resolves | `ack` |
 | Handler throws, attempt < 10, or `isDependencyOutage(error)` (a dependency is down; the count is not increased) | Copy to `Q.retry` with `x-window-retry-count + 1`, wait for the confirm, **then** `ack` the original. A crash in between duplicates the message but never loses it |
 | The retry copy cannot be confirmed (broker gone) | `nack` with requeue after `RETRY_DELAY_MS`: the original stays in `Q`. Requeued at once it would loop and use up `x-delivery-limit` |
-| `NonRetryableError`, retries exhausted, body over 4 MiB or not JSON, payload not matching its schema, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
+| `NonRetryableError`, retries exhausted, body over 16 MiB (the broker's default limit) or not JSON, payload not matching its schema, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
 
 `NonRetryableError` is recognised by a `Symbol.for` brand, not by prototype, so it still parks when
 two copies of this package end up loaded.

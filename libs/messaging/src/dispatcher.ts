@@ -25,10 +25,11 @@ export class NonRetryableError extends Error {
 export const RETRY_COUNT_HEADER = 'x-window-retry-count';
 
 /**
- * Largest body parsed; a bigger one is parked unread. Twice the biggest valid event (api-gateway
- * accepts 2 MB bodies), so only a broken or hostile producer reaches it.
+ * Largest body parsed; a bigger one is parked unread. RabbitMQ 4's default `max_message_size`, so
+ * the cap parks nothing the broker accepts with its defaults: `connections.present` has no entry
+ * limit and passes 4 MiB at about 38,000 connections on one tcp-commander.
  */
-export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 
 export interface MessageMeta {
   routingKey: string;
