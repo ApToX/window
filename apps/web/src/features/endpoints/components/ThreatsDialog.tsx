@@ -40,7 +40,6 @@ export function ThreatsDialog({ open, endpoint, onClose }: ThreatsDialogProps) {
       <DialogTitle id="threats-title" sx={{ pr: 7 }}>
         Detected threats
         {endpoint && (
-          // A span: a paragraph is not allowed inside the heading.
           <Typography
             component="span"
             variant="body2"

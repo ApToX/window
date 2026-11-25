@@ -17,10 +17,7 @@ export function useMaliciousHashes(query: PageQuery) {
   });
 }
 
-// Messages are in the hooks' own callbacks, which run even after the dialog that started the
-// request has closed; `mutate`'s callbacks are dropped once its component unmounts.
-
-/** Adds a hash. A failure is shown by the form; once the form has closed, as a message instead. */
+// A failure is shown by the form while it is open; once it has closed, as a message.
 export function useAddMaliciousHash() {
   const queryClient = useQueryClient();
   const notify = useNotify();

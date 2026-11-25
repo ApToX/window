@@ -5,10 +5,7 @@ import { formatDateTime } from '../format';
 interface QueryErrorProps {
   error: Error;
   onRetry: () => void;
-  /**
-   * When the data still on screen was fetched (`dataUpdatedAt`). Given when a refresh failed
-   * but older data is shown, so it is not mistaken for current.
-   */
+  /** Set when a refresh failed but older data is still shown, so it is not mistaken for current. */
   updatedAt?: number;
 }
 

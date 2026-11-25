@@ -35,11 +35,6 @@ export function useThreats(endpointUuid: string, query: PageQuery) {
   });
 }
 
-/**
- * Requests a scan and tells the user how it went. The messages are here, not in `mutate`'s
- * callbacks: TanStack runs those only for the latest call, so a second quick request would
- * swallow the first one's message.
- */
 export function useRequestScan() {
   const queryClient = useQueryClient();
   const notify = useNotify();
@@ -85,7 +80,6 @@ export function useRequestScan() {
   });
 }
 
-/** Why a scan request failed, in words the user can act on. */
 function scanFailure(error: Error): string {
   if (error instanceof RequestTimeoutError) {
     return `${error.message}; the scan may still be requested, refresh to see`;

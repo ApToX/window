@@ -1,5 +1,4 @@
 const BASE_URL = '/api';
-/** A request still unanswered after this fails instead of hanging. */
 const TIMEOUT_MS = 15_000;
 
 /** A non-2xx API response, carrying the server's validation or error message. */
@@ -13,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-/** The request got no answer within the time limit; the server may still have acted on it. */
+/** The server may still have acted on the request. */
 export class RequestTimeoutError extends Error {
   constructor() {
     super('the server did not answer in time');
@@ -25,7 +24,6 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'DELETE';
   params?: Record<string, string | number>;
   body?: unknown;
-  /** Aborts the request, e.g. TanStack Query's signal when a query is cancelled. */
   signal?: AbortSignal;
 }
 
