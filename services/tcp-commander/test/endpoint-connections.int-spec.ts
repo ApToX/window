@@ -328,7 +328,10 @@ describe('EndpointConnectionsService', () => {
       nextExpectedAt: '2026-11-02T10:05:00Z',
     });
 
-    expect(await device.next()).toMatchObject({ type: 'error' });
+    expect(await device.next()).toEqual({
+      type: 'error',
+      message: `commandId ${COMMAND} is not a scan command of this endpoint`,
+    });
     expect(publish).not.toHaveBeenCalledWith(
       ROUTING_KEY.ScanReceived,
       expect.anything(),

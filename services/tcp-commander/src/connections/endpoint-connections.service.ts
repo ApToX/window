@@ -249,7 +249,9 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
           (command.type === 'terminate' && command.scanId !== frame.scanId)
         ) {
           await connection.reject(
-            `commandId ${frame.commandId} is not a ${answers} command of scan ${frame.scanId}`,
+            answers === 'scan'
+              ? `commandId ${frame.commandId} is not a scan command of this endpoint`
+              : `commandId ${frame.commandId} is not a terminate of scan ${frame.scanId}`,
           );
           return;
         }

@@ -83,7 +83,7 @@ describe('CommandEventsConsumer', () => {
         endpointUuid: ENDPOINT,
         hashes: [HASH],
       }),
-    ).rejects.toBeInstanceOf(NonRetryableError);
+    ).rejects.toMatchObject({ name: NonRetryableError.name, cause: permanent });
     await expect(
       bus.deliver(ROUTING_KEY.ScanReceived, { ...report, commandId: COMMAND }),
     ).rejects.toBeInstanceOf(NonRetryableError);

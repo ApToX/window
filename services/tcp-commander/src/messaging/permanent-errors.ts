@@ -10,7 +10,7 @@ export async function parkOnPermanentDbError<T>(work: () => Promise<T>): Promise
     return await work();
   } catch (error) {
     if (isPermanentDbError(error)) {
-      throw new NonRetryableError(String((error as Error).message));
+      throw new NonRetryableError(String((error as Error).message), { cause: error });
     }
     throw error;
   }
