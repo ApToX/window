@@ -54,7 +54,10 @@ export class EndpointConnection {
       }
     });
     socket.on('error', (error) => logger.warn(`Socket error: ${error.message}`));
-    socket.on('close', () => handlers.onClose(this));
+    socket.on('close', () => {
+      clearTimeout(this.helloDeadline);
+      handlers.onClose(this);
+    });
 
     this.helloDeadline = setTimeout(() => {
       logger.warn(`No hello within ${limits.helloTimeoutMs} ms, closing the connection`);
@@ -73,7 +76,7 @@ export class EndpointConnection {
   private pendingTasks = 0;
   private readonly helloDeadline: NodeJS.Timeout;
 
-  /** Stops the hello deadline: the connection said hello, which may still be refused. */
+  /** Stops the hello deadline: the connection's hello was registered. */
   helloReceived(): void {
     clearTimeout(this.helloDeadline);
   }
@@ -118,10 +121,11 @@ export class EndpointConnection {
     void this.send({ type: 'error', message });
   }
 
-  /** Like `reject`, then closes the connection, without waiting for the device to close its side. */
+  /** Like `reject`, then closes it: destroyed after 1 s, as `end()` waits for the device's FIN. */
   rejectAndClose(message: string): void {
     this.reject(message);
-    this.socket.end(() => this.socket.destroy());
+    this.socket.end();
+    setTimeout(() => this.destroy(), 1_000).unref();
   }
 
   destroy(): void {

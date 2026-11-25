@@ -82,6 +82,15 @@ describe('EndpointConnection', () => {
     expect(socket.destroy).not.toHaveBeenCalled();
   });
 
+  it('stops the hello deadline once the socket closed', () => {
+    vi.useFakeTimers();
+    const { socket } = open(() => Promise.resolve());
+
+    socket.emit('close');
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('destroys a connection silent for longer than the idle timeout, when one is set', () => {
     const { socket } = open(() => Promise.resolve(), { ...limits, idleTimeoutMs: 60_000 });
 

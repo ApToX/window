@@ -175,12 +175,9 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       return;
     }
 
-    connection.helloReceived();
     const endpointUuid = frame.endpointUuid;
-    // Endpoints are not authenticated, so a newcomer must not evict a live connection (or one being
-    // registered): it is refused, and it gets in once the old one closed or timed out.
-    const current = this.connections.get(endpointUuid);
-    if ((current && !current.closed) || this.registering.has(endpointUuid)) {
+    // Two hellos racing would both register and the later one would win at random.
+    if (this.registering.has(endpointUuid)) {
       connection.rejectAndClose('Endpoint already connected');
       return;
     }
@@ -210,12 +207,16 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
 
     // Set even if the socket closed meanwhile: reports it sent before closing still count.
     connection.endpointUuid = endpointUuid;
+    connection.helloReceived();
     if (connection.closed) {
       // Its close event already ran without an endpoint to announce, so announce it here.
       void this.announceDisconnect(connection, endpointUuid);
       return;
     }
 
+    // The endpoint reconnected, perhaps while its old socket is half-open: the newest one wins.
+    // Endpoints are not authenticated, so refusing it would not stop a takeover, only reconnects.
+    this.connections.get(endpointUuid)?.destroy();
     this.connections.set(endpointUuid, connection);
     this.logger.log(`Endpoint ${endpointUuid} connected`);
     await connection.send({ type: 'welcome' });
@@ -298,7 +299,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     if (!endpointUuid) {
       return;
     }
-    // A connection that closed during its hello was never put in the map.
+    // A reconnected endpoint already replaced this connection in the map; keep the new one.
     if (this.connections.get(endpointUuid) === connection) {
       this.connections.delete(endpointUuid);
       this.logger.log(`Endpoint ${endpointUuid} disconnected`);

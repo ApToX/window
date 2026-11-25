@@ -389,33 +389,17 @@ describe('EndpointConnectionsService', () => {
     expect(await second.next()).toEqual({ type: 'scan', commandId: COMMAND });
   });
 
-  it('refuses a second connection for an endpoint already connected, and keeps the first', async () => {
+  it('lets a second hello replace the connection of its endpoint, closing the first', async () => {
     await store.saveCommand({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
     const first = await hello();
     expect(await first.next()).toEqual({ type: 'scan', commandId: COMMAND });
 
-    const second = await TestEndpoint.connect(port);
-    second.send({ type: 'hello', endpointUuid: ENDPOINT });
+    const second = await hello();
 
-    expect(await second.next()).toMatchObject({ type: 'error' });
-    await second.closed();
-    expect(first.socket.destroyed).toBe(false);
+    expect(await second.next()).toEqual({ type: 'scan', commandId: COMMAND });
+    await first.closed();
     expect(server.isConnected(ENDPOINT)).toBe(true);
-    // Only the first connection was announced.
-    expect(publish).toHaveBeenCalledTimes(1);
-  });
-
-  it('frees a refused connection even if the device never closes its side', async () => {
-    await hello();
-    const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
-    await new Promise((resolve) => socket.once('connect', resolve));
-    const refused = new TestEndpoint(socket);
-    refused.send({ type: 'hello', endpointUuid: ENDPOINT });
-
-    expect(await refused.next()).toMatchObject({ type: 'error' });
-    // Only the first connection still holds a slot towards TCP_MAX_CONNECTIONS.
-    await vi.waitFor(() => expect(server['openConnections'].size).toBe(1));
-    socket.destroy();
+    expect(server['connections'].get(ENDPOINT)?.closed).toBe(false);
   });
 
   it('refuses a second hello for an endpoint while its first is being registered', async () => {
@@ -425,14 +409,19 @@ describe('EndpointConnectionsService', () => {
     first.send({ type: 'hello', endpointUuid: ENDPOINT });
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
 
-    const second = await TestEndpoint.connect(port);
+    // A device that never closes its side must not keep its slot towards TCP_MAX_CONNECTIONS.
+    const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    await new Promise((resolve) => socket.once('connect', resolve));
+    const second = new TestEndpoint(socket);
     second.send({ type: 'hello', endpointUuid: ENDPOINT });
 
     expect(await second.next()).toMatchObject({ type: 'error' });
+    await vi.waitFor(() => expect(server['openConnections'].size).toBe(1), { timeout: 3_000 });
     register();
     expect(await first.next()).toEqual({ type: 'welcome' });
     expect(publish).toHaveBeenCalledTimes(1);
     first.socket.destroy();
+    socket.destroy();
   });
 
   it('answers a terminate result with the scan of the stored command, and refuses a mismatch', async () => {
