@@ -133,6 +133,25 @@ describe('UpstreamClient', () => {
       expect(res.setHeader).toHaveBeenCalledTimes(1);
     });
 
+    it('answers 502, not 500, when the client goes away while the body arrives', async () => {
+      const res = clientResponse();
+      const body = new ReadableStream(
+        {
+          // Runs only once the body is read, after fetch resolved.
+          pull: (controller) => {
+            res.emit('close');
+            controller.error(new DOMException('This operation was aborted', 'AbortError'));
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
+
+      await expect(client.request('http://sm', '/endpoints', {}, res)).rejects.toBeInstanceOf(
+        BadGatewayException,
+      );
+    });
+
     it('aborts the upstream request when the client goes away', async () => {
       respond(200, '{}');
       const res = clientResponse();
