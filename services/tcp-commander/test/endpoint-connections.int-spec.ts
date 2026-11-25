@@ -43,7 +43,7 @@ class TestEndpoint {
   private waiting?: () => void;
   private buffer = '';
 
-  private constructor(readonly socket: Socket) {
+  constructor(readonly socket: Socket) {
     socket.on('data', (chunk) => {
       const lines = (this.buffer + chunk.toString()).split('\n');
       this.buffer = lines.pop() ?? '';
@@ -403,6 +403,19 @@ describe('EndpointConnectionsService', () => {
     expect(server.isConnected(ENDPOINT)).toBe(true);
     // Only the first connection was announced.
     expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees a refused connection even if the device never closes its side', async () => {
+    await hello();
+    const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    await new Promise((resolve) => socket.once('connect', resolve));
+    const refused = new TestEndpoint(socket);
+    refused.send({ type: 'hello', endpointUuid: ENDPOINT });
+
+    expect(await refused.next()).toMatchObject({ type: 'error' });
+    // Only the first connection still holds a slot towards TCP_MAX_CONNECTIONS.
+    await vi.waitFor(() => expect(server['openConnections'].size).toBe(1));
+    socket.destroy();
   });
 
   it('refuses a second hello for an endpoint while its first is being registered', async () => {

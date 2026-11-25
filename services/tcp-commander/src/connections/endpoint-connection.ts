@@ -118,10 +118,10 @@ export class EndpointConnection {
     void this.send({ type: 'error', message });
   }
 
-  /** Like `reject`, then closes the connection. */
+  /** Like `reject`, then closes the connection, without waiting for the device to close its side. */
   rejectAndClose(message: string): void {
     this.reject(message);
-    this.socket.end();
+    this.socket.end(() => this.socket.destroy());
   }
 
   destroy(): void {
