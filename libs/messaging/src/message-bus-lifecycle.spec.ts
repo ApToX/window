@@ -132,6 +132,7 @@ describe('MessageBus retry copy', () => {
           'x-death': [{ count: 1 }],
           'x-delivery-count': 3,
           'x-first-death-queue': 'q',
+          'x-window-trace': 'w-1',
           traceparent: 't-1',
         },
       }),
@@ -143,7 +144,7 @@ describe('MessageBus retry copy', () => {
       expect.any(Buffer),
       expect.objectContaining({
         type: ROUTING_KEY.ScanAnalyzed,
-        headers: { traceparent: 't-1', [RETRY_COUNT_HEADER]: 1 },
+        headers: { 'x-window-trace': 'w-1', traceparent: 't-1', [RETRY_COUNT_HEADER]: 1 },
       }),
     );
   });
@@ -203,6 +204,18 @@ describe('MessageBus.start', () => {
 
     expect(settled).toBe(false);
     expect(connection.close).not.toHaveBeenCalled();
+  });
+
+  it('fails when the consumer channel setup is refused while consumers are registered', async () => {
+    vi.spyOn(FakeWrapper.prototype, 'consume').mockImplementationOnce(async function (
+      this: FakeWrapper,
+    ) {
+      this.emit('error', Object.assign(new Error('PRECONDITION_FAILED - x'), { code: 406 }));
+    });
+    const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger: silent });
+    bus.on(ROUTING_KEY.ScanAnalyzed, () => {});
+
+    await expect(bus.start()).rejects.toThrow(/consumer.*PRECONDITION_FAILED/);
   });
 
   it('logs a channel error raised after start instead of crashing on it', async () => {
@@ -272,6 +285,22 @@ describe('MessageBus.close', () => {
     await closing;
 
     expect(order).toEqual(['ack', 'close']);
+  });
+
+  it('closes within the drain limit when cancelling the consumers hangs', async () => {
+    vi.useFakeTimers();
+    try {
+      const { bus, consumer } = await startConsumer();
+      consumer.cancelAll.mockReturnValue(new Promise(() => {})); // a half-open connection
+
+      const closing = bus.close();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await closing;
+
+      expect(connection.close).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('closes the connection even when cancelling the consumers fails', async () => {

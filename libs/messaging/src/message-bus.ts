@@ -117,9 +117,12 @@ export class MessageBus {
       this.consumer = consumer;
       const consumerName = `consumer of ${this.options.queue ?? 'broadcasts'}`;
       await this.watch(consumer, consumerName);
+      // Listening before the consumers are added, which can already raise a setup error.
+      const consumerReady = this.connected(consumer, consumerName);
+      consumerReady.catch(() => {}); // awaited below; this only marks it handled meanwhile
       await this.consumeWorkQueue(consumer);
       await this.consumeBroadcasts(consumer);
-      await this.connected(consumer, consumerName);
+      await consumerReady;
     } catch (error) {
       await this.close();
       throw error;
@@ -170,14 +173,17 @@ export class MessageBus {
 
   /** Stops consuming, waits for deliveries in flight, then closes every channel and the connection. */
   async close(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    // One limit for both steps: cancelling hangs on a half-open connection until the heartbeat fails.
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), SHUTDOWN_DRAIN_MS);
+    });
     try {
-      await this.consumer?.cancelAll();
-    } catch (error) {
-      this.logger.warn(`Could not stop consuming cleanly: ${String(error)}`);
-    }
-    try {
-      await this.drain();
+      if (await Promise.race([this.stopConsuming().then(() => false), timedOut])) {
+        this.logger.warn('Closing with deliveries still in flight; the broker will redeliver them');
+      }
     } finally {
+      clearTimeout(timer);
       // Closes the channels too.
       await this.connection?.close();
     }
@@ -251,10 +257,9 @@ export class MessageBus {
     }
 
     const properties = message.properties;
-    // x- headers belong to the broker (x-death, x-delivery-count); on the copy they would only
-    // grow with every retry.
+    // The broker's own headers; on the copy they would only grow with every retry.
     const headers = Object.fromEntries(
-      Object.entries(properties.headers ?? {}).filter(([name]) => !name.startsWith('x-')),
+      Object.entries(properties.headers ?? {}).filter(([name]) => !isBrokerHeader(name)),
     );
     await this.publisher.sendToQueue(retryQueue(this.options.queue), message.content, {
       persistent: true,
@@ -305,16 +310,14 @@ export class MessageBus {
     });
   }
 
-  private async drain(): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(true), SHUTDOWN_DRAIN_MS);
-    });
-    const settled = Promise.all(this.dispatchers.map((d) => d.idle())).then(() => false);
-    if (await Promise.race([settled, timedOut])) {
-      this.logger.warn('Closing with deliveries still in flight; the broker will redeliver them');
+  /** Cancels the consumers, then waits for every delivery in flight to settle. */
+  private async stopConsuming(): Promise<void> {
+    try {
+      await this.consumer?.cancelAll();
+    } catch (error) {
+      this.logger.warn(`Could not stop consuming cleanly: ${String(error)}`);
     }
-    clearTimeout(timer);
+    await Promise.all(this.dispatchers.map((d) => d.idle()));
   }
 
   private prefetch(): number {
@@ -326,4 +329,13 @@ export class MessageBus {
     const instanceSuffix = randomUUID().slice(0, 8);
     return `${EXCHANGE.Broadcast}.${owner}.${hostname()}.${instanceSuffix}`;
   }
+}
+
+function isBrokerHeader(name: string): boolean {
+  return (
+    name === 'x-death' ||
+    name === 'x-delivery-count' ||
+    name.startsWith('x-first-death-') ||
+    name.startsWith('x-last-death-')
+  );
 }
