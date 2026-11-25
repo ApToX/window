@@ -57,7 +57,8 @@ export class UpstreamClient {
         headers:
           options.body === undefined
             ? options.headers
-            : { 'content-type': 'application/json', ...options.headers },
+            : // Callers pass headers as a plain object; a Headers instance would not spread.
+              { 'content-type': 'application/json', ...options.headers },
         signal: clientGone ? AbortSignal.any([timeout, clientGone]) : timeout,
       });
       // Read here: the timeout and client abort also cover a body that stops arriving.

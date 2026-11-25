@@ -34,7 +34,7 @@ when it does not answer in time.
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port |
 | `RABBITMQ_URL` | `amqp://localhost:5672` | Broker connection |
-| `STATE_MANAGER_URL` | `http://localhost:3001` | Endpoint list and threats. Upstream URLs are `http(s)` origins only; a path is refused at boot |
+| `STATE_MANAGER_URL` | `http://localhost:3001` | Endpoint list and threats. Upstream URLs are `http(s)` origins only; a path, query, fragment or credentials are refused at boot |
 | `HASH_ANALYZER_URL` | `http://localhost:3002` | Malicious-hash list |
 | `TCP_COMMANDER_URL` | `http://localhost:3003` | On-demand scan commands |
 | `WEB_ORIGIN` | `http://localhost:5173` | Allowed CORS origin (the Vite dev server) |
@@ -43,7 +43,7 @@ when it does not answer in time.
 | `SCAN_RESULTS_RATE_LIMIT` | `600` | `POST /scan-results` per client address per window, then `429` with `Retry-After`; `0` = off |
 | `UI_WRITE_RATE_LIMIT` | `120` | UI writes (`POST`/`DELETE` under `/endpoints` and `/malicious-hashes`) per client address per window; `0` = off |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window |
-| `TRUST_PROXY` | unset | Express `trust proxy`: proxies whose `X-Forwarded-For` names the client. Unset, clients behind one proxy share its limit. Trust only addresses no client can connect from: a range such as `uniquelocal` lets any client in it pick its own address and skip the limits |
+| `TRUST_PROXY` | unset | Express `trust proxy` (`true`, a hop count, or addresses and ranges): proxies whose `X-Forwarded-For` names the client. Unset, clients behind one proxy share its limit. Trust only addresses no client can connect from: a range such as `uniquelocal` lets any client in it pick its own address and skip the limits |
 
 ## API
 
@@ -53,10 +53,10 @@ rate limits answer `429` with `Retry-After`.
 | Method | Path | Handled by | Notes |
 | --- | --- | --- | --- |
 | `POST` | `/scan-results` | this service | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`. `503` or `429` = not queued, retry with the same `scanId` (after `Retry-After` for `429`) |
-| `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager; `400` when `page × pageSize` > 1,000,000 |
-| `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `400` when `page × pageSize` > 1,000,000; `404` for an unknown endpoint |
+| `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager; `400` when `page × pageSize` > 1,000,000 (enforced by state-manager) |
+| `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `400` when `page × pageSize` > 1,000,000 (enforced by state-manager); `404` for an unknown endpoint |
 | `POST` | `/endpoints/:uuid/scan` | tcp-commander | `202 {commandId, alreadyPending}`. `504` = no answer in time, the scan may be queued: refresh |
-| `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500); `400` when `page × pageSize` > 1,000,000 |
+| `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500); `400` when `page × pageSize` > 1,000,000 (enforced by hash-analyzer) |
 | `POST` | `/malicious-hashes` | hash-analyzer | `{hash, description?}`; adds, or updates the description |
 | `DELETE` | `/malicious-hashes/:hash` | hash-analyzer | `204`, or `404` when not listed |
 | `GET` | `/health/live` | this service | Liveness (terminus); checks no dependency |
