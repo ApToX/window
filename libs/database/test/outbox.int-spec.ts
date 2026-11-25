@@ -143,7 +143,7 @@ describe('outbox', () => {
       retentionMs: 0,
     }).drain();
 
-    const deletes = query.mock.calls.filter(([sql]) => sql.trimStart().startsWith('DELETE'));
+    const deletes = query.mock.calls.filter(([sql]) => sql.includes('DELETE FROM'));
     expect(deletes).toHaveLength(3);
     const remaining = await db.query<{ count: string }>(
       'SELECT count(*)::text AS count FROM svc.outbox',

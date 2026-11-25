@@ -221,18 +221,27 @@ export class OutboxRelay {
     }
     this.lastPurgeAt = Date.now();
 
-    // In chunks: one DELETE of a whole backlog would hold its locks and bloat WAL in one go.
+    // In chunks, walking the primary key: one DELETE of a whole backlog would hold its locks and
+    // bloat WAL in one go, and restarting each chunk from the table's start would rescan the rows
+    // earlier chunks deleted.
     const chunkSize = this.batchSize * PURGE_CHUNK_BATCHES;
+    let afterId = '0';
     let deletedCount: number;
     do {
-      const result = await this.db.query(
-        `DELETE FROM ${this.schema}.outbox
-          WHERE id IN (SELECT id FROM ${this.schema}.outbox
-                        WHERE published_at < now() - ($1::bigint * interval '1 millisecond')
-                        LIMIT $2)`,
-        [this.retentionMs, chunkSize],
+      const result = await this.db.query<{ count: number; last_id: string | null }>(
+        `WITH purged AS (
+           DELETE FROM ${this.schema}.outbox
+            WHERE id IN (SELECT id FROM ${this.schema}.outbox
+                          WHERE id > $3::bigint
+                            AND published_at < now() - ($1::bigint * interval '1 millisecond')
+                          ORDER BY id
+                          LIMIT $2)
+           RETURNING id)
+         SELECT count(*)::int AS count, max(id)::text AS last_id FROM purged`,
+        [this.retentionMs, chunkSize, afterId],
       );
-      deletedCount = result.rowCount;
+      deletedCount = result.rows[0].count;
+      afterId = result.rows[0].last_id ?? afterId;
     } while (deletedCount === chunkSize);
   }
 
