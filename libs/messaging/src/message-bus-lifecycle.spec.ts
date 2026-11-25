@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { ConsumeMessage } from 'amqplib';
 import { EVENT_SCHEMAS, QUEUE, ROUTING_KEY, type ScanAnalyzedEvent } from '@window/contracts';
-import { type BusLogger, RETRY_COUNT_HEADER } from './dispatcher.js';
+import { type BusLogger, NonRetryableError, RETRY_COUNT_HEADER } from './dispatcher.js';
 import { MessageBus } from './message-bus.js';
 
 /** An amqplib channel: 'close' when the broker or the client closes it. */
@@ -157,6 +157,10 @@ describe('MessageBus.publish', () => {
     await expect(
       bus.publish(ROUTING_KEY.ScanAnalyzed, { ...analyzed, scanId: 'not-a-uuid' }),
     ).rejects.toThrow('Published an invalid scan.analyzed payload');
+    // A bug, not an outage: callers answer 500 rather than 503, and a handler parks at once.
+    await expect(
+      bus.publish(ROUTING_KEY.ScanAnalyzed, { ...analyzed, scanId: 'not-a-uuid' }),
+    ).rejects.toBeInstanceOf(NonRetryableError);
     expect(wrappers[0]!.publish).not.toHaveBeenCalled();
   });
 

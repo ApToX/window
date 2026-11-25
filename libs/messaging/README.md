@@ -65,7 +65,7 @@ publish-only service (api-gateway) omits `queue`.
 | `on(routingKey, handler)` | Work-queue handler. Throws if the queue is not subscribed to the key in `SUBSCRIPTIONS`. The handler gets the payload parsed by `EVENT_SCHEMAS[routingKey]`; an invalid payload is parked |
 | `onBroadcast(routingKey, handler)` | Every instance receives it (one exclusive, auto-delete queue per instance). Validated the same way. Never retried |
 | `start()` | Resolves once the broker is reachable, the topology is declared and consuming started. Rejects (and closes the bus) when the broker refuses a channel setup, e.g. a queue that exists with other arguments; a setup cut off by a dropped connection waits for the reconnect |
-| `publish(key, payload, {messageId?})` | Typed by `EventMap`; persistent unless the key is a broadcast. Rejects a payload that fails `EVENT_SCHEMAS` (its consumer would park it) and on confirm timeout |
+| `publish(key, payload, {messageId?})` | Typed by `EventMap`; persistent unless the key is a broadcast. Rejects a payload that fails `EVENT_SCHEMAS` (its consumer would park it) with a `NonRetryableError`, and on confirm timeout |
 | `publishRaw(key, payload, opts)` | Untyped, for the outbox relay |
 | `isConnected()` | For readiness checks: the connection is up and the publishing and consuming channels are open and set up |
 | `close()` / `onModuleDestroy()` | Graceful shutdown: stops consuming, waits up to 5 s for deliveries in flight, then closes the channels and the connection |

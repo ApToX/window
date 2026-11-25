@@ -15,7 +15,7 @@ import {
   scanResultSchema,
   toScanReceivedEvent,
 } from '@window/contracts';
-import { MessageBus } from '@window/messaging';
+import { MessageBus, NonRetryableError } from '@window/messaging';
 import { ZodValidationPipe } from '../validation/zod-validation.pipe.js';
 
 @Controller('scan-results')
@@ -41,6 +41,9 @@ export class ScanResultsController {
         messageId: scanReceivedMessageId(scanReceived.scanId),
       });
     } catch (error) {
+      if (error instanceof NonRetryableError) {
+        throw error; // An event the schema refuses is a bug (500), not an outage to retry.
+      }
       this.logger.error(`Could not publish ${ROUTING_KEY.ScanReceived}`, String(error));
       throw new ServiceUnavailableException('Message broker unavailable, retry later');
     }
