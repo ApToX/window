@@ -52,7 +52,7 @@ rate limits answer `429` with `Retry-After`.
 
 | Method | Path | Handled by | Notes |
 | --- | --- | --- | --- |
-| `POST` | `/scan-results` | this service | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`. `503` = not queued, retry with the same `scanId` |
+| `POST` | `/scan-results` | this service | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`. `503` or `429` = not queued, retry with the same `scanId` (after `Retry-After` for `429`) |
 | `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager; `400` when `page × pageSize` > 1,000,000 |
 | `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `400` when `page × pageSize` > 1,000,000; `404` for an unknown endpoint |
 | `POST` | `/endpoints/:uuid/scan` | tcp-commander | `202 {commandId, alreadyPending}`. `504` = no answer in time, the scan may be queued: refresh |

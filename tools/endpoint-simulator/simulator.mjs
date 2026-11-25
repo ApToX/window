@@ -101,6 +101,7 @@ class SimulatedEndpoint {
     };
 
     for (let attempt = 1; ; attempt += 1) {
+      let retryAfterMs = 0;
       try {
         const response = await fetch(`${API_URL}/scan-results`, {
           method: 'POST',
@@ -113,16 +114,18 @@ class SimulatedEndpoint {
           );
           return;
         }
-        if (response.status < 500) {
+        // 429 (rate limit) is retried like 503, no sooner than Retry-After.
+        if (response.status < 500 && response.status !== 429) {
           this.log(`REST report rejected ${response.status}: ${await response.text()}`);
           return;
         }
+        retryAfterMs = Number(response.headers.get('retry-after') ?? 0) * 1000 || 0;
         this.log(`REST report not accepted (${response.status}), retrying`);
       } catch (error) {
         this.log(`REST report failed (${error.cause?.code ?? error.message}), retrying`);
       }
       // Same scanId every time, so Window recognises a duplicate.
-      await sleep(Math.min(30_000, 1_000 * 2 ** attempt));
+      await sleep(Math.max(retryAfterMs, Math.min(30_000, 1_000 * 2 ** attempt)));
     }
   }
 

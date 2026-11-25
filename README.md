@@ -138,7 +138,7 @@ All routes are served by api-gateway under `/api`.
 
 | Method                | Path                           | Purpose                                                                                                  |
 | --------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `POST`                | `/scan-results`                | An endpoint reports a scan: `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202`, or `503` (retry with the same `scanId`) |
+| `POST`                | `/scan-results`                | An endpoint reports a scan: `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202`, or `503` / `429` (retry with the same `scanId`, after `Retry-After` for `429`) |
 | `GET`                 | `/endpoints`                   | Paginated, sortable endpoint list                                                                        |
 | `GET`                 | `/endpoints/:uuid/threats`     | Threats of the endpoint's last scan, with elimination status                                             |
 | `POST`                | `/endpoints/:uuid/scan`        | Queue an on-demand `scan` command → `202 {commandId, alreadyPending}`                                    |
