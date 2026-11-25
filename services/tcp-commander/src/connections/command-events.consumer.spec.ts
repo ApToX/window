@@ -1,4 +1,5 @@
 import { CommunicationType, QUEUE, ROUTING_KEY, type ScanReceivedEvent } from '@window/contracts';
+import { NonRetryableError } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
 import type { CommandsRepository } from '../commands/commands.repository.js';
 import { CommandEventsConsumer } from './command-events.consumer.js';
@@ -65,5 +66,40 @@ describe('CommandEventsConsumer', () => {
     await bus.deliver(ROUTING_KEY.ScanReceived, report);
 
     expect(commands.completeCommand).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['bad data', '22P02'],
+    ['a constraint violation', '23505'],
+  ])('parks a message whose write fails with %s instead of retrying it', async (_case, code) => {
+    const permanent = Object.assign(new Error('permanent'), { code });
+    commands.saveCommand.mockRejectedValue(permanent);
+    commands.completeCommand.mockRejectedValue(permanent);
+
+    await expect(
+      bus.deliver(ROUTING_KEY.ThreatsDetected, {
+        commandId: COMMAND,
+        scanId: SCAN,
+        endpointUuid: ENDPOINT,
+        hashes: [HASH],
+      }),
+    ).rejects.toBeInstanceOf(NonRetryableError);
+    await expect(
+      bus.deliver(ROUTING_KEY.ScanReceived, { ...report, commandId: COMMAND }),
+    ).rejects.toBeInstanceOf(NonRetryableError);
+  });
+
+  it('lets an outage be retried', async () => {
+    const outage = Object.assign(new Error('restarting'), { code: '57P01' });
+    commands.saveCommand.mockRejectedValue(outage);
+
+    await expect(
+      bus.deliver(ROUTING_KEY.ThreatsDetected, {
+        commandId: COMMAND,
+        scanId: SCAN,
+        endpointUuid: ENDPOINT,
+        hashes: [HASH],
+      }),
+    ).rejects.toBe(outage);
   });
 });
