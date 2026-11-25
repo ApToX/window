@@ -7,7 +7,6 @@ import { type ConnectionHandlers, EndpointConnection } from './endpoint-connecti
 class FakeSocket extends EventEmitter {
   destroyed = false;
   writable = true;
-  writableLength = 0;
   paused = false;
   idleTimeoutMs = 0;
   setKeepAlive = vi.fn();
@@ -22,7 +21,7 @@ class FakeSocket extends EventEmitter {
 }
 
 const logger = { warn: vi.fn(), error: vi.fn() } as unknown as Logger;
-const limits = { helloTimeoutMs: 10_000, idleTimeoutMs: 0 };
+const limits = { helloTimeoutMs: 10_000, idleTimeoutMs: 0, stallTimeoutMs: 30_000 };
 
 function open(
   onLine: ConnectionHandlers['onLine'],
@@ -68,15 +67,39 @@ describe('EndpointConnection', () => {
     expect(socket.pause).toHaveBeenCalled();
   });
 
-  it('drops a device that keeps sending bad frames without reading the errors', async () => {
+  it('destroys a connection whose reply is not written out within the stall timeout', async () => {
+    vi.useFakeTimers();
+    const { socket, connection } = open((connection) => connection.reject('bad frame'));
+    connection.helloReceived();
+    socket.emit('data', Buffer.from('x\n'));
+
+    await vi.advanceTimersByTimeAsync(limits.stallTimeoutMs - 1);
+    expect(socket.destroy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+
+  it('keeps a connection whose tasks finish in time', async () => {
+    vi.useFakeTimers();
     const { socket, connection } = open(() => Promise.resolve());
-    socket.writableLength = 64 * 1024 + 1;
+    connection.helloReceived();
+    socket.emit('data', Buffer.from('{}\n'));
+
+    await vi.advanceTimersByTimeAsync(limits.stallTimeoutMs * 2);
+
+    expect(socket.destroy).not.toHaveBeenCalled();
+  });
+
+  it('skips rejecting frames once the socket is gone', async () => {
+    const { socket, connection } = open(() => Promise.resolve());
+    socket.destroyed = true;
+    vi.mocked(logger.warn).mockClear();
 
     await connection.reject('bad frame');
 
     expect(socket.write).not.toHaveBeenCalled();
-
-    expect(socket.destroy).toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('keeps reading while only a few frames wait', () => {

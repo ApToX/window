@@ -35,6 +35,7 @@ const config: TcpCommanderConfig = {
   helloTimeoutMs: 10_000,
   idleTimeoutMs: 0,
   maxConnections: 100,
+  stallTimeoutMs: 30_000,
 };
 
 /** A fake endpoint device speaking the newline-delimited JSON protocol. */

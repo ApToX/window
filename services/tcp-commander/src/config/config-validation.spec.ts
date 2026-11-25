@@ -20,6 +20,7 @@ describe('tcpCommanderConfig validation', () => {
       helloTimeoutMs: 10_000,
       idleTimeoutMs: 0,
       maxConnections: 10_000,
+      stallTimeoutMs: 30_000,
     });
   });
 });

@@ -14,6 +14,7 @@ const envSchema = z.object({
   // 0 turns it off: the protocol has no heartbeat, so a healthy endpoint may be silent for hours.
   TCP_IDLE_TIMEOUT_MS: z.coerce.number().int().min(0).default(0),
   TCP_MAX_CONNECTIONS: positiveInt.default(10_000),
+  TCP_STALL_TIMEOUT_MS: positiveInt.default(30_000),
   COMMAND_SWEEP_INTERVAL_MS: positiveInt.default(5_000),
   COMMAND_RESEND_AFTER_MS: positiveInt.default(60_000),
   PRESENCE_INTERVAL_MS: positiveInt.default(30_000),
@@ -55,6 +56,8 @@ export const tcpCommanderConfig = registerAs('tcpCommander', () => {
     idleTimeoutMs: env.TCP_IDLE_TIMEOUT_MS,
     /** Open TCP connections, with or without `hello`, above which new ones are refused. */
     maxConnections: env.TCP_MAX_CONNECTIONS,
+    /** A connection whose frame handling or write takes longer than this is closed. */
+    stallTimeoutMs: env.TCP_STALL_TIMEOUT_MS,
   };
 });
 

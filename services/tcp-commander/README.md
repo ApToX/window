@@ -38,6 +38,7 @@ the deepest module first, so an endpoint can never report before Window can publ
 | `RABBITMQ_URL` | `amqp://localhost:5672` | Broker |
 | `TCP_HELLO_TIMEOUT_MS` | `10000` | A connection that has not said `hello` by then is closed |
 | `TCP_IDLE_TIMEOUT_MS` | `0` (off) | A connection that sends and receives nothing for this long is closed. Off by default: the protocol has no heartbeat, so a healthy endpoint can be silent for hours; TCP keep-alive already closes connections to dead devices |
+| `TCP_STALL_TIMEOUT_MS` | `30000` | A connection whose handling of one frame (or delivery of due commands), including its writes, takes longer is closed: it catches a device that stopped reading |
 | `TCP_MAX_CONNECTIONS` | `10000` | Open connections (with or without `hello`) above which new ones are refused |
 | `COMMAND_SWEEP_INTERVAL_MS` | `5000` | How often open commands of connected endpoints are re-checked |
 | `COMMAND_RESEND_AFTER_MS` | `60000` | A sent, unanswered command is sent again after this |
@@ -137,9 +138,10 @@ promise chain in `EndpointConnection`, so replies and commands never interleave.
 received is handled even if the endpoint hangs up meanwhile; only the reply is skipped, and the
 endpoint resends anything it saw no `ack` for. While more than 32 tasks wait, the socket stops
 reading (TCP backpressure) until half of them are done; an `error` reply counts until it is
-written, and a device that left more than `MAX_FRAME_BYTES` of replies unread is dropped. A second
-`hello` for the same endpoint on this instance replaces the older socket, which is destroyed, so a
-device whose old socket is half-open gets back in at once. Endpoints are not authenticated, so
+written. A task that takes longer than `TCP_STALL_TIMEOUT_MS` (a device that stopped reading, so
+a write never completes, or a stuck dependency) closes the connection. A second `hello` for the
+same endpoint on this instance replaces the older socket, which is destroyed, so a device whose old
+socket is half-open gets back in at once. Endpoints are not authenticated, so
 anyone who knows a UUID can take over its connection (a known limitation, see
 `docs/requirements.md`). A `hello` sent while another `hello` of the same endpoint is being
 registered on this instance is refused with
@@ -149,10 +151,11 @@ while its `hello` is being registered is announced as disconnected and never reg
 
 **Connection limits.** A connection with no `hello` within `TCP_HELLO_TIMEOUT_MS` is destroyed, the
 server accepts at most `TCP_MAX_CONNECTIONS`, and `TCP_IDLE_TIMEOUT_MS` (off by default) closes
-silent ones; time spent paused by backpressure does not count as silence. Shutdown destroys every
-accepted socket, including ones that never said `hello`. `TCP_MAX_CONNECTIONS` counts sockets that
-have not said `hello` yet and is not per client, so one host opening a socket every few ms can
-fill it and lock real devices out; a per-address limit is a follow-up.
+silent ones; time spent paused by backpressure does not count as silence (the stall timeout covers
+that). Shutdown destroys every accepted socket, including ones that never said `hello`.
+`TCP_MAX_CONNECTIONS` counts sockets that have not said `hello` yet and is not per client, so one
+host opening a socket every few ms can fill it and lock real devices out; a per-address limit is a
+follow-up.
 
 **Ack after confirm.** A `terminate_result` or `scan_result` is answered `ack` only after the
 broker has confirmed the event. Its `commandId`, if any, must name a command of this endpoint of
