@@ -20,11 +20,10 @@ export const MAX_SCAN_HASHES = 10_000;
 
 /**
  * ISO-8601 date-time with an explicit `Z` or `±hh:mm` offset. Endpoints must send one: without an
- * offset, `Date.parse` reads the time in the server's local timezone. Hours stop at 23 (no `T24:00`)
- * and year 0000 is refused (Postgres has no year 0).
+ * offset, `Date.parse` reads the time in the server's local timezone. Hours stop at 23 (no `T24:00`).
  */
 const ISO_DATE_TIME_WITH_OFFSET =
-  /^(?!0000)\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/i;
+  /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/i;
 
 /** How far ahead an endpoint may say it will contact Window next; a later time would keep it Active. */
 export const MAX_NEXT_EXPECTED_DAYS = 30;
@@ -38,12 +37,15 @@ export const hashSchema = z
   .regex(HASH_PATTERN, { error: 'must be a hex hash of 32, 40, 56, 64, 96 or 128 characters' })
   .toLowerCase();
 
+const FIRST_STORABLE_TIME = Date.parse('0001-01-01T00:00:00Z');
+
 /**
  * `Date.parse` rolls an impossible day over (`2026-02-30` is 2 March), so the calendar day must
  * survive a round trip. Runs only on a string that matched ISO_DATE_TIME_WITH_OFFSET.
  */
 function isRealDate(value: string): boolean {
-  if (Number.isNaN(Date.parse(value))) {
+  // Postgres has no year 0, so the UTC time (after the offset) must be in year 1 or later.
+  if (!(Date.parse(value) >= FIRST_STORABLE_TIME)) {
     return false;
   }
   const calendarDay = value.slice(0, 10);

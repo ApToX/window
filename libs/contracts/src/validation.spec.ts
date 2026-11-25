@@ -28,7 +28,8 @@ describe('isoDateTimeSchema', () => {
     ['2026-11-02T10:60:00Z', 'must be an ISO-8601 date with a timezone offset'],
     ['2026-11-02T10:00:60Z', 'must be an ISO-8601 date with a timezone offset'],
     ['2026-11-02T10:00:00+24:00', 'must be an ISO-8601 date with a timezone offset'],
-    ['0000-01-01T00:00:00Z', 'must be an ISO-8601 date with a timezone offset'],
+    ['0000-01-01T00:00:00Z', 'must be a valid date'],
+    ['0001-01-01T00:00:00+01:00', 'must be a valid date'],
     ['garbage', 'must be an ISO-8601 date with a timezone offset'],
   ])('rejects %s with exactly one message', (input, message) => {
     const result = isoDateTimeSchema.safeParse(input);

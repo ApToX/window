@@ -145,7 +145,7 @@ team lead are in [architecture.md § 13](architecture.md#13-points-for-discussio
    56, 64, 96 or 128 characters (MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512), case-insensitive;
    at most 10,000 hashes per report. `nextExpectedAt` is at most 30 days ahead
    (`MAX_NEXT_EXPECTED_DAYS`), so a far-future date cannot keep an endpoint active forever; a past
-   date is accepted (the endpoint is simply overdue). Hours run 00–23 and year 0000 is refused.
+   date is accepted (the endpoint is simply overdue). Hours run 00–23, and a date before year 1 (in UTC) is refused.
 2. **Inactivity threshold.** _Assumed:_ one global setting (`INACTIVE_AFTER_MS`), not per endpoint.
 3. **Scan for a UUID Window has never seen.** _Assumed:_ accepted and kept until that endpoint
    connects. Should it be refused?
