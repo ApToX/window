@@ -12,7 +12,6 @@ export class ApiError extends Error {
   }
 }
 
-/** The server may still have acted on the request. */
 export class RequestTimeoutError extends Error {
   constructor() {
     super('the server did not answer in time');
