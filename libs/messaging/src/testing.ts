@@ -1,13 +1,12 @@
-import {
-  EVENT_SCHEMAS,
-  type EventMap,
-  issueMessages,
-  type Queue,
-  type RoutingKey,
-} from '@window/contracts';
+import type { EventMap, Queue, RoutingKey } from '@window/contracts';
 import type { MessageHandler } from './dispatcher.js';
 import type { MessageBus, PublishOptions } from './message-bus.js';
-import { assertBroadcast, assertSubscribed, validated } from './registration.js';
+import {
+  assertBroadcast,
+  assertSubscribed,
+  assertValidPayload,
+  validated,
+} from './registration.js';
 
 export interface PublishedMessage {
   routingKey: RoutingKey;
@@ -42,24 +41,17 @@ export class FakeMessageBus implements BusSurface {
     this.broadcastHandlers.set(routingKey, validated(routingKey, handler));
   }
 
-  /**
-   * Records the message. Stricter than the real bus: an invalid payload throws, because its
-   * consumer would park it.
-   */
+  /** Records the message. An invalid payload throws, as on the real bus. */
   async publish<K extends RoutingKey>(
     routingKey: K,
     payload: EventMap[K],
     options?: PublishOptions,
   ): Promise<void> {
-    const result = EVENT_SCHEMAS[routingKey].safeParse(payload);
-    if (!result.success) {
-      const problems = issueMessages(result.error).join('; ');
-      throw new Error(`Published an invalid ${routingKey} payload: ${problems}`);
-    }
+    assertValidPayload(routingKey, payload);
     this.published.push({ routingKey, payload, options });
   }
 
-  /** Runs the handler registered for the key, as the bus does for one delivery. */
+  /** Runs the handler registered for the key on the payload sent as JSON, as the bus does. */
   async deliver<K extends RoutingKey>(
     routingKey: K,
     payload: EventMap[K],
@@ -69,7 +61,7 @@ export class FakeMessageBus implements BusSurface {
     if (!handler) {
       throw new Error(`No handler registered for ${routingKey}`);
     }
-    await handler(payload, { routingKey, attempt });
+    await handler(JSON.parse(JSON.stringify(payload)), { routingKey, attempt });
   }
 
   /** The payloads published under one routing key, in order. */
