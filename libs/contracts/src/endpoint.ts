@@ -76,10 +76,9 @@ export interface PageQuery {
   pageSize: number;
 }
 
-/** Largest `pageSize` of the endpoint list and of an endpoint's threats (state-manager). */
+/** Also caps the page size of an endpoint's threats. */
 export const MAX_ENDPOINT_PAGE_SIZE = 100;
 
-/** Largest `pageSize` of the malicious hash list (hash-analyzer). */
 export const MAX_MALICIOUS_HASH_PAGE_SIZE = 500;
 
 /** A page of the endpoint list, sorted by one field. */
@@ -96,7 +95,6 @@ export interface Page<T> {
   pageSize: number;
 }
 
-/** Longest description of a known-malicious hash, checked by hash-analyzer and the UI. */
 export const MAX_HASH_DESCRIPTION_LENGTH = 500;
 
 /** An entry of the dynamic known-malicious hash list. */

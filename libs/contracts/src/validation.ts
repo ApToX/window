@@ -73,8 +73,8 @@ export const isoDateTimeSchema = z
   .transform((value) => new Date(value).toISOString());
 
 /**
- * `nextExpectedAt` of a report or TCP frame. A later time is clamped to MAX_NEXT_EXPECTED_DAYS
- * ahead rather than refused, so the report, hello or elimination result is not lost over it.
+ * A later time is clamped to MAX_NEXT_EXPECTED_DAYS ahead rather than refused, so the report,
+ * hello or elimination result is not lost over it.
  */
 export const nextExpectedAtSchema = isoDateTimeSchema.transform((value) => {
   const latest = Date.now() + MAX_NEXT_EXPECTED_DAYS * 24 * 60 * 60 * 1000;

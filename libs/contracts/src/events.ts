@@ -104,7 +104,7 @@ export interface HashesUpdatedEvent {
 // hash stored before HASH_PATTERN was narrowed still be delivered.
 const hashListSchema = z.array(storedHashSchema).max(MAX_SCAN_HASHES);
 
-/** Most connections one `connections.present` lists; tcp-commander splits a larger set over several events. */
+/** tcp-commander splits a larger set over several `connections.present` events. */
 export const MAX_PRESENT_CONNECTIONS = 10_000;
 
 /**
