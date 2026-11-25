@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import amqp, { type AmqpConnectionManager, type ChannelWrapper } from 'amqp-connection-manager';
-import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
+import type { Channel, ConfirmChannel, ConsumeMessage } from 'amqplib';
 import {
   BROADCAST_KEYS,
   EXCHANGE,
@@ -17,7 +17,12 @@ import {
   type MessageHandler,
   RETRY_COUNT_HEADER,
 } from './dispatcher.js';
-import { assertBroadcast, assertSubscribed, validated } from './registration.js';
+import {
+  assertBroadcast,
+  assertSubscribed,
+  assertValidPayload,
+  validated,
+} from './registration.js';
 import { declareTopology, retryQueue } from './topology.js';
 
 export interface MessageBusOptions {
@@ -39,6 +44,9 @@ export interface MessageBusOptions {
   logger?: BusLogger;
 }
 
+/** How long `close` waits for deliveries in flight; the broker redelivers what is left. */
+const SHUTDOWN_DRAIN_MS = 5_000;
+
 export interface PublishOptions {
   /** Stable id so consumers and logs can recognise a redelivered message. */
   messageId?: string;
@@ -58,6 +66,9 @@ export class MessageBus {
   private readonly handlers = new Map<string, MessageHandler>();
   private readonly broadcastHandlers = new Map<string, MessageHandler>();
   private readonly logger: BusLogger;
+  private readonly dispatchers: Dispatcher[] = [];
+  /** Channels not open and set up: before the first connect, and from a close to the next connect. */
+  private readonly channelsDown = new Set<string>();
 
   constructor(private readonly options: MessageBusOptions) {
     this.logger = options.logger ?? console;
@@ -88,22 +99,31 @@ export class MessageBus {
     });
     this.connection = connection;
 
-    this.publisher = connection.createChannel({
-      confirm: true,
-      publishTimeout: this.options.publishTimeoutMs ?? 5_000,
-      setup: (channel: ConfirmChannel) => declareTopology(channel, SUBSCRIPTIONS),
-    });
-    await this.publisher.waitForConnect();
+    try {
+      this.publisher = connection.createChannel({
+        confirm: true,
+        publishTimeout: this.options.publishTimeoutMs ?? 5_000,
+        setup: (channel: ConfirmChannel) => declareTopology(channel, SUBSCRIPTIONS),
+      });
+      await this.watch(this.publisher, 'publisher');
+      await this.connected(this.publisher, 'publisher');
 
-    const hasHandlers = this.handlers.size > 0 || this.broadcastHandlers.size > 0;
-    if (!hasHandlers) {
-      return;
+      const hasHandlers = this.handlers.size > 0 || this.broadcastHandlers.size > 0;
+      if (!hasHandlers) {
+        return;
+      }
+
+      const consumer = connection.createChannel({ confirm: false });
+      this.consumer = consumer;
+      const consumerName = `consumer of ${this.options.queue ?? 'broadcasts'}`;
+      await this.watch(consumer, consumerName);
+      await this.consumeWorkQueue(consumer);
+      await this.consumeBroadcasts(consumer);
+      await this.connected(consumer, consumerName);
+    } catch (error) {
+      await this.close();
+      throw error;
     }
-
-    const consumer = connection.createChannel({ confirm: false });
-    this.consumer = consumer;
-    await this.consumeWorkQueue(consumer);
-    await this.consumeBroadcasts(consumer);
   }
 
   /** Publishes and resolves once the broker confirmed the message; rejects on timeout. */
@@ -112,6 +132,8 @@ export class MessageBus {
     payload: EventMap[K],
     options: PublishOptions = {},
   ): Promise<void> {
+    // Its consumer would park it; failing here shows the bug to the producer instead.
+    assertValidPayload(routingKey, payload);
     await this.publishRaw(routingKey, payload, options);
   }
 
@@ -141,15 +163,22 @@ export class MessageBus {
     });
   }
 
-  /** True while the connection to RabbitMQ is up; for readiness checks. */
+  /** True while the connection to RabbitMQ and its channels are up; for readiness checks. */
   isConnected(): boolean {
-    return this.connection?.isConnected() ?? false;
+    return (this.connection?.isConnected() ?? false) && this.channelsDown.size === 0;
   }
 
+  /** Stops consuming, waits for deliveries in flight, then closes every channel and the connection. */
   async close(): Promise<void> {
-    await this.consumer?.close();
-    await this.publisher?.close();
-    await this.connection?.close();
+    try {
+      await this.consumer?.cancelAll();
+      await this.drain();
+    } catch (error) {
+      this.logger.warn(`Could not stop consuming cleanly: ${String(error)}`);
+    } finally {
+      // Closes the channels too.
+      await this.connection?.close();
+    }
   }
 
   /** Lets Nest close the connection on shutdown when the bus is registered as a provider. */
@@ -171,6 +200,7 @@ export class MessageBus {
       this.logger,
       this.options.isDependencyOutage,
     );
+    this.dispatchers.push(dispatcher);
     await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
       prefetch: this.prefetch(),
     });
@@ -196,7 +226,10 @@ export class MessageBus {
       this.broadcastHandlers,
       0,
       this.logger,
+      undefined,
+      true,
     );
+    this.dispatchers.push(dispatcher);
     await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
       prefetch: this.prefetch(),
     });
@@ -216,14 +249,64 @@ export class MessageBus {
     }
 
     const properties = message.properties;
+    // x- headers belong to the broker (x-death, x-delivery-count); on the copy they would only
+    // grow with every retry.
+    const headers = Object.fromEntries(
+      Object.entries(properties.headers ?? {}).filter(([name]) => !name.startsWith('x-')),
+    );
     await this.publisher.sendToQueue(retryQueue(this.options.queue), message.content, {
       persistent: true,
       contentType: properties.contentType,
-      type: properties.type,
+      // The dispatcher falls back to the routing key, and the copy is routed by queue name.
+      type: properties.type ?? message.fields.routingKey,
       messageId: properties.messageId,
       timestamp: properties.timestamp,
-      headers: { ...properties.headers, [RETRY_COUNT_HEADER]: attempt },
+      headers: { ...headers, [RETRY_COUNT_HEADER]: attempt },
     });
+  }
+
+  /**
+   * Logs the wrapper's errors (a failed setup, such as a queue declared with other arguments),
+   * which would otherwise be unhandled 'error' events, and tracks for readiness whether its channel
+   * is open and set up. A channel the broker closes needs no reopening here: amqplib escalates the
+   * unhandled channel error to the connection, and amqp-connection-manager reconnects.
+   */
+  private async watch(wrapper: ChannelWrapper, name: string): Promise<void> {
+    this.channelsDown.add(name);
+    wrapper.on('error', (error: unknown) => {
+      this.logger.error(`RabbitMQ ${name} channel failed: ${String(error)}`);
+    });
+    // Emitted once every setup ran and the consumers resumed on the new channel.
+    wrapper.on('connect', () => this.channelsDown.delete(name));
+    await wrapper.addSetup((channel: Channel) => {
+      channel.once('close', () => this.channelsDown.add(name));
+    });
+  }
+
+  /** Waits for the wrapper's channel, failing instead of hanging when its setup fails. */
+  private connected(wrapper: ChannelWrapper, name: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const fail = (error: unknown) => {
+        reject(new Error(`RabbitMQ ${name} channel setup failed: ${String(error)}`));
+      };
+      wrapper.once('error', fail);
+      wrapper.waitForConnect().then(() => {
+        wrapper.off('error', fail);
+        resolve();
+      }, reject);
+    });
+  }
+
+  private async drain(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), SHUTDOWN_DRAIN_MS);
+    });
+    const settled = Promise.all(this.dispatchers.map((d) => d.idle())).then(() => false);
+    if (await Promise.race([settled, timedOut])) {
+      this.logger.warn('Closing with deliveries still in flight; the broker will redeliver them');
+    }
+    clearTimeout(timer);
   }
 
   private prefetch(): number {

@@ -27,6 +27,15 @@ export function assertBroadcast(routingKey: RoutingKey): void {
   }
 }
 
+/** Throws unless the payload matches its routing key's schema; for publishing. */
+export function assertValidPayload(routingKey: RoutingKey, payload: unknown): void {
+  const result = EVENT_SCHEMAS[routingKey].safeParse(payload);
+  if (!result.success) {
+    const problems = issueMessages(result.error).join('; ');
+    throw new Error(`Published an invalid ${routingKey} payload: ${problems}`);
+  }
+}
+
 /**
  * Checks the payload against its routing key's schema before the handler runs. A payload that
  * does not match never will, so it is parked at once instead of retried.
