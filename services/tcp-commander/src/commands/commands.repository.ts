@@ -102,7 +102,7 @@ export class CommandsRepository {
 
   /**
    * The endpoint's open commands that are due: never sent, or sent longer ago than
-   * `resendAfterMs` (all sent ones when 0, e.g. on reconnect).
+   * `resendAfterMs` (all sent ones when 0, e.g. on reconnect). A corrupt one is closed unsent.
    */
   async findDueCommands(endpointUuid: string, resendAfterMs: number): Promise<Command[]> {
     const dueResult = await this.db.query<CommandRow>(
@@ -114,7 +114,24 @@ export class CommandsRepository {
         ORDER BY created_at`,
       [endpointUuid, resendAfterMs],
     );
-    return dueResult.rows.flatMap((row) => this.toCommand(row) ?? []);
+    const dueCommands: Command[] = [];
+    const corruptIds: string[] = [];
+    for (const row of dueResult.rows) {
+      const command = this.toCommand(row);
+      if (command) {
+        dueCommands.push(command);
+      } else {
+        corruptIds.push(row.id);
+      }
+    }
+    if (corruptIds.length > 0) {
+      // Otherwise every sweep would find, and log, them again.
+      await this.db.query(
+        `UPDATE commander.commands SET completed_at = now() WHERE id = ANY($1::uuid[])`,
+        [corruptIds],
+      );
+    }
+    return dueCommands;
   }
 
   /** The endpoint's command with that id, answered or not; undefined if it has none. */
@@ -156,7 +173,7 @@ export class CommandsRepository {
       !Array.isArray(hashes) ||
       !hashes.every((hash): hash is string => typeof hash === 'string')
     ) {
-      this.logger.error(`Command ${row.id} has a corrupt payload; it is not sent`);
+      this.logger.error(`Command ${row.id} has a corrupt payload`);
       return undefined;
     }
     return {

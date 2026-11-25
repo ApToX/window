@@ -31,7 +31,7 @@ describe('CommandsRepository', () => {
     expect(attempts).toBe(3);
   });
 
-  it('skips and logs a stored terminate command whose payload is corrupt', async () => {
+  it('closes, once and with a log, a stored terminate command whose payload is corrupt', async () => {
     const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const good = {
       id: 'a',
@@ -39,25 +39,27 @@ describe('CommandsRepository', () => {
       type: 'terminate',
       payload: { scanId: SCAN, hashes: [] },
     };
-    const commands = repositoryOn({
-      query: vi.fn().mockResolvedValue({
-        rows: [
-          { id: 'b', endpoint_uuid: ENDPOINT, type: 'terminate', payload: {} },
-          { id: 'c', endpoint_uuid: ENDPOINT, type: 'terminate', payload: { scanId: SCAN } },
-          {
-            id: 'd',
-            endpoint_uuid: ENDPOINT,
-            type: 'terminate',
-            payload: { scanId: SCAN, hashes: [1] },
-          },
-          good,
-        ],
-      }),
+    const query = vi.fn().mockResolvedValue({
+      rows: [
+        { id: 'b', endpoint_uuid: ENDPOINT, type: 'terminate', payload: {} },
+        { id: 'c', endpoint_uuid: ENDPOINT, type: 'terminate', payload: { scanId: SCAN } },
+        {
+          id: 'd',
+          endpoint_uuid: ENDPOINT,
+          type: 'terminate',
+          payload: { scanId: SCAN, hashes: [1] },
+        },
+        good,
+      ],
     });
+    const commands = repositoryOn({ query });
 
     expect(await commands.findDueCommands(ENDPOINT, 0)).toEqual([
       { id: 'a', endpointUuid: ENDPOINT, type: 'terminate', scanId: SCAN, hashes: [] },
     ]);
     expect(logged).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('SET completed_at = now()'), [
+      ['b', 'c', 'd'],
+    ]);
   });
 });
