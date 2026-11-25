@@ -50,7 +50,7 @@ sends `hello` first. Types live in `libs/contracts/src/tcp.ts`; parsing and vali
 
 | Direction | Frame | Notes |
 | --- | --- | --- |
-| endpoint → Window | `{"type":"hello","endpointUuid","nextExpectedAt?"}` | Must be first and only once |
+| endpoint → Window | `{"type":"hello","endpointUuid","nextExpectedAt?"}` | Must be first and only once. In every frame, a `nextExpectedAt` more than 30 days ahead is clamped to 30 days |
 | Window → endpoint | `{"type":"welcome"}` | After `endpoint.connected` is confirmed by the broker |
 | Window → endpoint | `{"type":"scan","commandId"}` | Answer over REST: `POST /api/scan-results` with this `commandId` |
 | Window → endpoint | `{"type":"terminate","commandId","scanId","hashes"}` | Answer with `terminate_result` |

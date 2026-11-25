@@ -254,33 +254,37 @@ describe('EndpointConnectionsService', () => {
     );
   });
 
-  it('splits the announcement so no event lists more than MAX_PRESENT_CONNECTIONS', async () => {
-    const held = (server as unknown as { connections: Map<string, { id: string }> }).connections;
-    for (let i = 0; i <= MAX_PRESENT_CONNECTIONS; i++) {
-      held.set(`endpoint-${i}`, { id: `connection-${i}` });
-    }
+  describe('with more connections than one announcement may list', () => {
+    let held: Map<string, { id: string }>;
+    const announcedSizes = () =>
+      publish.mock.calls
+        .filter(([key]) => key === ROUTING_KEY.ConnectionsPresent)
+        .map(([, event]) => (event as ConnectionsPresentEvent).connections.length);
 
-    await server.announcePresence();
+    beforeEach(() => {
+      held = (server as unknown as { connections: Map<string, { id: string }> }).connections;
+      for (let i = 0; i <= MAX_PRESENT_CONNECTIONS; i++) {
+        held.set(`endpoint-${i}`, { id: `connection-${i}` });
+      }
+    });
 
-    const announced = publish.mock.calls
-      .filter(([key]) => key === ROUTING_KEY.ConnectionsPresent)
-      .map(([, event]) => (event as ConnectionsPresentEvent).connections.length);
-    held.clear();
-    expect(announced).toEqual([MAX_PRESENT_CONNECTIONS, 1]);
-  });
+    afterEach(() => {
+      held.clear();
+    });
 
-  it('still announces the other chunks when one fails', async () => {
-    const held = (server as unknown as { connections: Map<string, { id: string }> }).connections;
-    for (let i = 0; i <= MAX_PRESENT_CONNECTIONS; i++) {
-      held.set(`endpoint-${i}`, { id: `connection-${i}` });
-    }
-    publish.mockRejectedValueOnce(new Error('confirm timeout'));
+    it('splits the announcement so no event lists more than MAX_PRESENT_CONNECTIONS', async () => {
+      await server.announcePresence();
 
-    await server.announcePresence();
+      expect(announcedSizes()).toEqual([MAX_PRESENT_CONNECTIONS, 1]);
+    });
 
-    const announced = publish.mock.calls.filter(([key]) => key === ROUTING_KEY.ConnectionsPresent);
-    held.clear();
-    expect(announced).toHaveLength(2);
+    it('still announces the other chunks when one fails', async () => {
+      publish.mockRejectedValueOnce(new Error('confirm timeout'));
+
+      await server.announcePresence();
+
+      expect(announcedSizes()).toEqual([MAX_PRESENT_CONNECTIONS, 1]);
+    });
   });
 
   it('pushes a requested scan to a connected endpoint right away', async () => {
