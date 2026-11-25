@@ -76,7 +76,7 @@ export class EndpointConnection {
   private pendingTasks = 0;
   private readonly helloDeadline: NodeJS.Timeout;
 
-  /** Stops the hello deadline: the connection's hello was registered. */
+  /** Stops the hello deadline: the connection said hello in time. */
   helloReceived(): void {
     clearTimeout(this.helloDeadline);
   }

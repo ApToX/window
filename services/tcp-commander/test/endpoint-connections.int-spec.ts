@@ -424,6 +424,29 @@ describe('EndpointConnectionsService', () => {
     socket.destroy();
   });
 
+  it('keeps a connection that said hello in time even if registering it outlasts the deadline', async () => {
+    const strictServer = new EndpointConnectionsService(
+      { ...config, helloTimeoutMs: 300 },
+      store,
+      server['bus'],
+    );
+    const strictPort = await strictServer.listen(0);
+    try {
+      let register!: () => void;
+      publish.mockImplementationOnce(() => new Promise<void>((resolve) => (register = resolve)));
+      endpoint = await TestEndpoint.connect(strictPort);
+      endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      register();
+
+      expect(await endpoint.next()).toEqual({ type: 'welcome' });
+    } finally {
+      await strictServer.onModuleDestroy();
+    }
+  });
+
   it('answers a terminate result with the scan of the stored command, and refuses a mismatch', async () => {
     await saveTerminate();
     const device = await hello();

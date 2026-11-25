@@ -137,11 +137,11 @@ promise chain in `EndpointConnection`, so replies and commands never interleave.
 received is handled even if the endpoint hangs up meanwhile; only the reply is skipped, and the
 endpoint resends anything it saw no `ack` for. While more than 32 tasks wait, the socket stops
 reading (TCP backpressure) until half of them are done. A second `hello` for the same endpoint
-replaces the older socket, which is destroyed, so a device whose old socket is half-open gets back
+on this instance replaces the older socket, which is destroyed, so a device whose old socket is half-open gets back
 in at once. Endpoints are not authenticated, so anyone who knows a UUID can take over its
 connection (a known limitation, see `docs/requirements.md`). A `hello` sent while another `hello`
 of the same endpoint is being registered on this instance is refused with
-`error "Endpoint already connected"`. A refused connection is destroyed 1 s after its `error`
+`error "Endpoint is already connecting, connect again later"`. A refused connection is destroyed 1 s after its `error`
 frame, even if the device never closes its side. An endpoint that hangs up while its `hello` is
 being registered is announced as disconnected and never registered.
 

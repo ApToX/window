@@ -178,10 +178,12 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     const endpointUuid = frame.endpointUuid;
     // Two hellos racing would both register and the later one would win at random.
     if (this.registering.has(endpointUuid)) {
-      connection.rejectAndClose('Endpoint already connected');
+      connection.rejectAndClose('Endpoint is already connecting, connect again later');
       return;
     }
 
+    // Said in time; a slow broker confirm must not count against the deadline.
+    connection.helloReceived();
     this.registering.add(endpointUuid);
     const connectedAt = new Date();
     try {
@@ -207,7 +209,6 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
 
     // Set even if the socket closed meanwhile: reports it sent before closing still count.
     connection.endpointUuid = endpointUuid;
-    connection.helloReceived();
     if (connection.closed) {
       // Its close event already ran without an endpoint to announce, so announce it here.
       void this.announceDisconnect(connection, endpointUuid);
