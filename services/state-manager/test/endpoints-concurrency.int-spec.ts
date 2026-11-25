@@ -20,10 +20,6 @@ describe.skipIf(!POSTGRES_SERVER_URL)('EndpointsService on a real Postgres', () 
     await drop();
   });
 
-  /**
-   * The database as the service sees it, except that a write commits from another session right
-   * after the service's first read, and every later read waits for that write.
-   */
   function writeAfterFirstRead(write: string): Database {
     let firstRead = true;
     let written = (): void => undefined;
