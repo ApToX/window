@@ -269,6 +269,20 @@ describe('EndpointConnectionsService', () => {
     expect(announced).toEqual([MAX_PRESENT_CONNECTIONS, 1]);
   });
 
+  it('still announces the other chunks when one fails', async () => {
+    const held = (server as unknown as { connections: Map<string, { id: string }> }).connections;
+    for (let i = 0; i <= MAX_PRESENT_CONNECTIONS; i++) {
+      held.set(`endpoint-${i}`, { id: `connection-${i}` });
+    }
+    publish.mockRejectedValueOnce(new Error('confirm timeout'));
+
+    await server.announcePresence();
+
+    const announced = publish.mock.calls.filter(([key]) => key === ROUTING_KEY.ConnectionsPresent);
+    held.clear();
+    expect(announced).toHaveLength(2);
+  });
+
   it('pushes a requested scan to a connected endpoint right away', async () => {
     const device = await hello();
 
