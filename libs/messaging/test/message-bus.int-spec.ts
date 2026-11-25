@@ -86,28 +86,26 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
     const poison = event();
     await publisher.publish(ROUTING_KEY.ScanReceived, poison);
 
-    const connection = await amqplib.connect(url!);
-    const channel = await connection.createChannel();
-    let parked: amqplib.GetMessage | false = false;
-    for (let i = 0; i < 50 && !parked; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      parked = await channel.get(parkingQueue(QUEUE.StateManager), { noAck: true });
-    }
-    await connection.close();
-
-    expect(parked && JSON.parse(parked.content.toString()).scanId).toBe(poison.scanId);
+    expect(await waitForParked(poison.scanId)).toBe(true);
   }, 20_000);
 
+  /**
+   * Takes this test's message out of the parking queue, which other runs or a dev stack may share:
+   * any other message stays unacknowledged, so closing the connection puts it back.
+   */
   async function waitForParked(scanId: string): Promise<boolean> {
     const connection = await amqplib.connect(url!);
     const channel = await connection.createChannel();
     try {
       for (let i = 0; i < 150; i += 1) {
-        const parked = await channel.get(parkingQueue(QUEUE.StateManager), { noAck: true });
+        const parked = await channel.get(parkingQueue(QUEUE.StateManager));
         if (parked && JSON.parse(parked.content.toString()).scanId === scanId) {
+          channel.ack(parked);
           return true;
         }
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (!parked) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
       }
       return false;
     } finally {
@@ -164,13 +162,13 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
   }, 30_000);
 
   it('delivers a broadcast to every instance and drops one a handler failed', async () => {
-    const received: string[] = [];
-    const bothReceived = new Promise<void>((resolve) => {
+    const received: Record<string, string[]> = { a: [], b: [] };
+    const allReceived = new Promise<void>((resolve) => {
       for (const name of ['a', 'b']) {
         const bus = new MessageBus({ url: url!, queue: QUEUE.HashAnalyzer, logger: silent });
-        bus.onBroadcast(ROUTING_KEY.HashesUpdated, () => {
-          received.push(name);
-          if (received.length === 2) {
+        bus.onBroadcast(ROUTING_KEY.HashesUpdated, ({ changedAt }) => {
+          received[name]!.push(changedAt);
+          if (received.a!.length >= 2 && received.b!.length >= 2) {
             resolve();
           }
           if (name === 'b') {
@@ -182,12 +180,14 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
     });
     await Promise.all(others.map((bus) => bus.start()));
 
-    await publisher.publish(ROUTING_KEY.HashesUpdated, { changedAt: new Date().toISOString() });
-    await bothReceived;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    const first = new Date(Date.now() - 1_000).toISOString();
+    const second = new Date().toISOString();
+    await publisher.publish(ROUTING_KEY.HashesUpdated, { changedAt: first });
+    await publisher.publish(ROUTING_KEY.HashesUpdated, { changedAt: second });
+    await allReceived;
 
-    // The failed copy is neither redelivered nor retried.
-    expect(received.sort()).toEqual(['a', 'b']);
+    // A redelivered first copy would reach b before the second one, which follows it in b's queue.
+    expect(received).toEqual({ a: [first, second], b: [first, second] });
   }, 20_000);
 
   it('resumes consuming after its channel is closed by a channel-level error', async () => {
