@@ -3,12 +3,27 @@ import { Test } from '@nestjs/testing';
 import { OutboxRelay } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { AppModule } from '../src/app.module.js';
-import { stateManagerConfig } from '../src/config/state-manager.config.js';
 import { DATABASE } from '../src/database/database.constants.js';
 
 describe('shutdown order', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('stops the relay before closing the bus, and the bus before the database', async () => {
     const events: string[] = [];
+    // The real MessageBus and OutboxRelay providers, so their real dependencies order the
+    // teardown; only connecting and relaying are stubbed.
+    vi.spyOn(MessageBus.prototype, 'start').mockResolvedValue(undefined);
+    vi.spyOn(MessageBus.prototype, 'onModuleDestroy').mockImplementation(async () => {
+      events.push('bus.close');
+    });
+    vi.spyOn(OutboxRelay.prototype, 'start').mockReturnValue(undefined);
+    vi.spyOn(OutboxRelay.prototype, 'onModuleDestroy').mockImplementation(async () => {
+      events.push('relay.stop:begin');
+      await delay(20);
+      events.push('relay.stop:end');
+    });
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(DATABASE)
       .useValue({
@@ -17,32 +32,6 @@ describe('shutdown order', () => {
         onModuleDestroy: async () => {
           events.push('db.close');
         },
-      })
-      // Same dependencies as the real factories: Nest orders teardown by them.
-      .overrideProvider(MessageBus)
-      .useFactory({
-        inject: [stateManagerConfig.KEY],
-        factory: () => ({
-          on: vi.fn(),
-          start: vi.fn(),
-          isConnected: () => true,
-          onModuleDestroy: async () => {
-            events.push('bus.close');
-          },
-        }),
-      })
-      .overrideProvider(OutboxRelay)
-      .useFactory({
-        inject: [DATABASE, MessageBus],
-        factory: () => ({
-          start: vi.fn(),
-          nudge: vi.fn(),
-          onModuleDestroy: async () => {
-            events.push('relay.stop:begin');
-            await delay(20);
-            events.push('relay.stop:end');
-          },
-        }),
       })
       .compile();
     const app = moduleRef.createNestApplication({ logger: false });
