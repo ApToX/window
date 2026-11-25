@@ -50,7 +50,9 @@ export class UpstreamClient {
   ): Promise<{ response: Response; bodyText: string }> {
     const timeout = AbortSignal.timeout(this.config.upstreamTimeoutMs);
     const clientGone = client ? abortedWhenGone(client) : undefined;
-    let statusArrived = false;
+    // A write whose status arrived ran upstream, even if its body then breaks off.
+    const isWrite = (options.method ?? 'GET') !== 'GET';
+    let writeAnswered = false;
 
     try {
       const response = await fetch(new URL(path, baseUrl), {
@@ -62,7 +64,7 @@ export class UpstreamClient {
               { 'content-type': 'application/json', ...options.headers },
         signal: clientGone ? AbortSignal.any([timeout, clientGone]) : timeout,
       });
-      statusArrived = true;
+      writeAnswered = isWrite;
       // Read here: the timeout and client abort also cover a body that stops arriving.
       return { response, bodyText: await response.text() };
     } catch (error) {
@@ -71,9 +73,9 @@ export class UpstreamClient {
         this.logger.warn(`${baseUrl}${path} aborted: the client went away`);
         throw new BadGatewayException('Client closed the request');
       }
-      // No answer in time, or the answer broke off after its status: a write may have committed
-      // upstream, so this is not "unavailable".
-      if (statusArrived || (error instanceof Error && error.name === 'TimeoutError')) {
+      // No answer in time, or a write's answer broke off after its status: a write may have
+      // committed upstream, so this is not "unavailable".
+      if (writeAnswered || (error instanceof Error && error.name === 'TimeoutError')) {
         this.logger.error(`${baseUrl}${path} did not answer in full`, stack);
         throw new GatewayTimeoutException(
           'Upstream service did not answer in full; the outcome is unknown, refresh to check',

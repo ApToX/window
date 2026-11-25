@@ -104,6 +104,18 @@ describe('UpstreamClient', () => {
     expect((error as HttpException).message).toMatch(/outcome is unknown.*refresh/i);
   });
 
+  it('answers 502 when a read breaks off after its status: nothing changed upstream', async () => {
+    const dropped = new ReadableStream(
+      { pull: (controller) => controller.error(new TypeError('terminated')) },
+      { highWaterMark: 0 },
+    );
+    fetchMock.mockResolvedValue(new Response(dropped, { status: 200 }));
+
+    await expect(client.request('http://sm', '/endpoints')).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
+  });
+
   it('logs the stack trace of a failed request', async () => {
     const failure = new TypeError('fetch failed');
     fetchMock.mockRejectedValue(failure);
