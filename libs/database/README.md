@@ -53,13 +53,14 @@ const db = await createInProcessDatabase(); // same Database interface, in proce
 | --- | --- |
 | `Database`, `Queryable`, `QueryResult` | The slice of Postgres the services use: `query`, `transaction`, `close` |
 | `PgDatabase(url, {maxConnections = 10, connectTimeoutMs = 10_000, queryTimeoutMs = 30_000, logger = console})` (any `Pick<Console, 'warn'>`, e.g. Nest's `Logger`; `queryTimeoutMs: 0` turns the timeouts off, for migrations) | `pg.Pool` implementation. `transaction` runs BEGIN, COMMIT or ROLLBACK on one client; a connection Postgres drops is logged and discarded, never a crash, and a transaction it breaks rejects with the server's own error (e.g. `57P01`). A statement running longer than `queryTimeoutMs` is cancelled by the server (`statement_timeout`, SQLSTATE `57014`); a server that does not answer at all fails the query 5 s later (`query_timeout`, `Query read timeout`), and that connection is destroyed rather than rolled back. Both count as unavailable. A `tx` used after its transaction ended throws. `close()` may be called more than once |
-| `migrate(db, schema, migrations, {lockTimeoutMs = 20_000})` | Applies pending migrations; returns the ids it applied. Throws if ids are not strictly increasing, or after waiting `lockTimeoutMs` for another instance's migration. Runs with `statement_timeout` off; the services migrate on their own one-connection `PgDatabase` with `queryTimeoutMs: 0` |
+| `migrate(db, schema, migrations, {lockTimeoutMs = 20_000, tableLockTimeoutMs = 60_000})` | Applies pending migrations; returns the ids it applied. Throws if ids are not strictly increasing, after waiting `lockTimeoutMs` for another instance's migration, or when a migration statement waits `tableLockTimeoutMs` for a table lock (`55P03`; a DDL statement waiting for its lock would queue every query on that table). Runs with `statement_timeout` off; the services migrate on their own one-connection `PgDatabase` with `queryTimeoutMs: 0` |
 | `Migration` | `{id, sql}`. The id sorts, and is never renamed once shipped |
 | `outboxMigration(schema)` | Creates `<schema>.outbox` (id `000-outbox`) |
 | `enqueue(tx, schema, routingKey, payload, messageId?)` | Writes an outbox row in the caller's transaction. A payload JSON cannot represent (`undefined`, a function) throws `TypeError` |
 | `OutboxRelay(db, schema, publish, {intervalMs, batchSize, retentionMs, publishTimeoutMs, logger})` | Defaults: 1000 ms, 100 rows, 24 h, 10 s. `publish` must settle; a publish still pending after `publishTimeoutMs` fails its row, which is retried |
 | `isPermanentDbError(error)` (`errors.ts`) | True for SQLSTATE classes 22 (data) and 23 (constraint), including inside `cause` or `AggregateError`. Consumers park these |
 | `isDbUnavailable(error)` (`errors.ts`) | True when Postgres is down, restarting, full or unreachable (class 08 except 08P01, class 53 except 53200 and 53400, 57014 (our `statement_timeout`), 57P01–57P03, network errors, node-postgres' uncoded connection errors), including inside `cause` or `AggregateError`. Passed to `MessageBus` as `isDependencyOutage` (ADR-009) |
+| `isQueryReadTimeout(error)` (`errors.ts`) | True for node-postgres' client-side `Query read timeout`, also when wrapped |
 | `assertIdentifier(name)` | Guards schema names, which are interpolated into SQL |
 | `createInProcessDatabase()` (`/testing`) | PGlite-backed `Database` |
 | `createServerDatabase(url)`, `POSTGRES_SERVER_URL` (`/testing`) | `{db, drop}`: a throwaway database on a real Postgres, for concurrency tests PGlite cannot run (one connection) |
@@ -123,7 +124,8 @@ acknowledging, because they have no data write that must be atomic with the even
   sends them again: up to 100 duplicates, harmless to idempotent consumers but extra load on a
   broker that is already slow.
 - **Purge deletes in chunks** of 10 batches (1000 rows) per `DELETE`, walking the primary key, so a large backlog of
-  published rows is not removed in one long statement.
+  published rows is not removed in one long statement. A pass deletes at most 10 chunks so publishing is not held up;
+  what is left is purged on the next pass.
 - **The partial index on `published_at IS NULL`** keeps the claim query cheap however many published
   rows are waiting to be purged.
 - **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): state-manager nudges after writes that enqueue

@@ -49,6 +49,15 @@ export function isDbUnavailable(error: unknown): boolean {
   return matchesOrWrapsMatch(error, isUnavailableError, new WeakSet());
 }
 
+/** node-postgres' client-side `query_timeout`: the statement may still occupy the connection. */
+export function isQueryReadTimeout(error: unknown): boolean {
+  return matchesOrWrapsMatch(
+    error,
+    (candidate) => messageOf(candidate) === 'Query read timeout',
+    new WeakSet(),
+  );
+}
+
 /**
  * Checks the error, then the errors it wraps. `alreadyChecked` stops a cycle of `cause`s; it is
  * created per call by the exported checks, so `errors.some(isDbUnavailable)` stays safe.

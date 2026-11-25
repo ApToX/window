@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { isQueryReadTimeout } from './errors.js';
 
 export interface QueryResult<T> {
   rows: T[];
@@ -39,6 +40,9 @@ export class PgDatabase implements Database {
   constructor(connectionString: string, options: PgDatabaseOptions = {}) {
     const logger = options.logger ?? console;
     const queryTimeoutMs = options.queryTimeoutMs ?? 30_000;
+    if (!Number.isSafeInteger(queryTimeoutMs) || queryTimeoutMs < 0) {
+      throw new RangeError(`queryTimeoutMs must be a non-negative integer, got ${queryTimeoutMs}`);
+    }
     this.pool = new pg.Pool({
       connectionString,
       max: options.maxConnections ?? 10,
@@ -116,10 +120,6 @@ export class PgDatabase implements Database {
   async onModuleDestroy(): Promise<void> {
     await this.close();
   }
-}
-
-function isQueryReadTimeout(error: unknown): boolean {
-  return error instanceof Error && error.message === 'Query read timeout';
 }
 
 /** Returns false when the rollback itself failed, e.g. because the connection is gone. */

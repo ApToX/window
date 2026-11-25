@@ -78,6 +78,9 @@ const PURGES_PER_RETENTION_PERIOD = 24;
 /** A purge deletes at most this many batches' worth of rows per statement. */
 const PURGE_CHUNK_BATCHES = 10;
 
+/** A pass deletes at most this many chunks, so purging a backlog does not hold up publishing. */
+const PURGE_CHUNKS_PER_PASS = 10;
+
 /**
  * Moves committed outbox rows to RabbitMQ.
  *
@@ -109,6 +112,11 @@ export class OutboxRelay {
     this.batchSize = options.batchSize ?? 100;
     this.retentionMs = options.retentionMs ?? 24 * 60 * 60 * 1000;
     this.publishTimeoutMs = options.publishTimeoutMs ?? 10_000;
+    if (!Number.isSafeInteger(this.publishTimeoutMs) || this.publishTimeoutMs < 1) {
+      throw new RangeError(
+        `publishTimeoutMs must be a positive integer, got ${this.publishTimeoutMs}`,
+      );
+    }
   }
 
   start(): void {
@@ -226,8 +234,7 @@ export class OutboxRelay {
     // earlier chunks deleted.
     const chunkSize = this.batchSize * PURGE_CHUNK_BATCHES;
     let afterId = '0';
-    let deletedCount: number;
-    do {
+    for (let chunk = 0; chunk < PURGE_CHUNKS_PER_PASS; chunk += 1) {
       const result = await this.db.query<{ count: number; last_id: string | null }>(
         `WITH purged AS (
            DELETE FROM ${this.schema}.outbox
@@ -240,9 +247,13 @@ export class OutboxRelay {
          SELECT count(*)::int AS count, max(id)::text AS last_id FROM purged`,
         [this.retentionMs, chunkSize, afterId],
       );
-      deletedCount = result.rows[0].count;
+      if (result.rows[0].count < chunkSize) {
+        return;
+      }
       afterId = result.rows[0].last_id ?? afterId;
-    } while (deletedCount === chunkSize);
+    }
+    // More may be left: purge again on the next pass instead of after a whole purge interval.
+    this.lastPurgeAt = 0;
   }
 
   private async publishWithTimeout(

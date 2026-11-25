@@ -45,6 +45,12 @@ describe('PgDatabase query timeout', () => {
     await db.close();
   });
 
+  it.each([-1, 1.5, Number.NaN])('refuses queryTimeoutMs %s', (queryTimeoutMs) => {
+    expect(() => new PgDatabase('postgres://nobody@127.0.0.1:1/none', { queryTimeoutMs })).toThrow(
+      RangeError,
+    );
+  });
+
   it('destroys the connection after a client-side timeout instead of queueing a ROLLBACK', async () => {
     const statements: string[] = [];
     const release = vi.fn();
@@ -56,6 +62,9 @@ describe('PgDatabase query timeout', () => {
         statements.push(sql);
         if (sql === 'SELECT stuck') {
           throw new Error('Query read timeout');
+        }
+        if (sql === 'SELECT wrapped') {
+          throw new Error('handler failed', { cause: new Error('Query read timeout') });
         }
         return { rows: [], rowCount: 0 };
       }),
@@ -70,6 +79,13 @@ describe('PgDatabase query timeout', () => {
     // The stuck statement still occupies the connection: a ROLLBACK would wait behind it.
     expect(statements).toEqual(['BEGIN', 'SELECT stuck']);
     expect(release).toHaveBeenCalledWith(true);
+
+    // Also when the handler wrapped the timeout in its own error.
+    statements.length = 0;
+    await expect(db.transaction((tx) => tx.query('SELECT wrapped'))).rejects.toThrow(
+      'handler failed',
+    );
+    expect(statements).toEqual(['BEGIN', 'SELECT wrapped']);
     await db.close();
   });
 });

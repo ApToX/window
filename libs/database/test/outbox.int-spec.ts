@@ -161,6 +161,29 @@ describe('outbox', () => {
     expect(remaining.rows[0].count).toBe('1');
   });
 
+  it.each([0, -1, 1.5])('refuses publishTimeoutMs %s', (publishTimeoutMs) => {
+    expect(() => new OutboxRelay(db, 'svc', vi.fn(), { publishTimeoutMs })).toThrow(RangeError);
+  });
+
+  it('purges at most 10 chunks per pass, so publishing is not held up, and goes on next pass', async () => {
+    await db.query(
+      `INSERT INTO svc.outbox (message_id, routing_key, payload, published_at)
+       SELECT gen_random_uuid(), 'scan.persisted', '{}', now() - interval '1 hour'
+         FROM generate_series(1, 105)`,
+    );
+    const relay = new OutboxRelay(db, 'svc', vi.fn(), { batchSize: 1, retentionMs: 1 });
+    const remaining = async () =>
+      (await db.query<{ count: string }>('SELECT count(*)::text AS count FROM svc.outbox')).rows[0]
+        .count;
+
+    // Chunks of 10 rows (10 x batchSize): one pass deletes 100.
+    await relay.drain();
+    expect(await remaining()).toBe('5');
+
+    await relay.drain();
+    expect(await remaining()).toBe('0');
+  });
+
   it('refuses a payload JSON cannot represent, naming the routing key', async () => {
     await expect(enqueue(db, 'svc', 'scan.persisted', undefined)).rejects.toThrow(
       new TypeError('Outbox payload for scan.persisted is not JSON-serializable'),

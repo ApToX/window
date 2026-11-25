@@ -64,6 +64,33 @@ describe.skipIf(!POSTGRES_SERVER_URL)('PgDatabase and migrate on a real Postgres
     await expect(migrate(db, 'svc', [], { lockTimeoutMs: 50 })).resolves.toEqual([]);
   });
 
+  it('fails a migration stuck behind a table lock instead of queueing every query behind it', async () => {
+    await db.query('CREATE SCHEMA svc; CREATE TABLE svc.t (id int)');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const runtimeQuery = db.transaction(async (tx) => {
+      await tx.query('SELECT * FROM svc.t');
+      locked();
+      await held;
+    });
+    await isLocked;
+
+    const alter = [{ id: '001-alter', sql: 'ALTER TABLE svc.t ADD COLUMN x int' }];
+    try {
+      await expect(migrate(db, 'svc', alter, { tableLockTimeoutMs: 50 })).rejects.toMatchObject({
+        code: '55P03',
+      });
+    } finally {
+      release();
+      await runtimeQuery;
+    }
+    await expect(migrate(db, 'svc', alter, { tableLockTimeoutMs: 50 })).resolves.toEqual([
+      '001-alter',
+    ]);
+  });
+
   it('rolls back a transaction whose work throws, and keeps the pool usable', async () => {
     await db.query('CREATE TABLE t (id int)');
 

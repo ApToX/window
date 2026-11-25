@@ -9,6 +9,12 @@ export interface Migration {
 export interface MigrateOptions {
   /** How long to wait for another instance that is migrating the same schema. Default 20 s. */
   lockTimeoutMs?: number;
+  /**
+   * How long one migration statement may wait for a table lock, e.g. one a running instance holds.
+   * Default 60 s: a DDL statement waiting for its lock queues every later query on that table, so
+   * it fails (and the service restarts) instead of stalling the runtime indefinitely.
+   */
+  tableLockTimeoutMs?: number;
 }
 
 /** SQLSTATE lock_not_available, raised when `lock_timeout` expires. */
@@ -28,16 +34,17 @@ export async function migrate(
 ): Promise<string[]> {
   assertIdentifier(schema);
   assertStrictlyIncreasingIds(migrations);
-  const lockTimeoutMs = options.lockTimeoutMs ?? 20_000;
-  if (!Number.isSafeInteger(lockTimeoutMs) || lockTimeoutMs < 1) {
-    throw new RangeError(`lockTimeoutMs must be a positive integer, got ${lockTimeoutMs}`);
-  }
+  const lockTimeoutMs = positiveInteger('lockTimeoutMs', options.lockTimeoutMs ?? 20_000);
+  const tableLockTimeoutMs = positiveInteger(
+    'tableLockTimeoutMs',
+    options.tableLockTimeoutMs ?? 60_000,
+  );
 
   return db.transaction(async (tx) => {
     // A migration (an index build on a large table) may outlast the statement timeout meant for
     // runtime queries. Pass a PgDatabase with `queryTimeoutMs: 0` to lift the client-side one too.
     await tx.query('SET LOCAL statement_timeout = 0');
-    // SET cannot take parameters; lockTimeoutMs was checked to be an integer above.
+    // SET cannot take parameters; both timeouts were checked to be integers above.
     await tx.query(`SET LOCAL lock_timeout = ${lockTimeoutMs}`);
     try {
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`migrate:${schema}`]);
@@ -50,8 +57,7 @@ export async function migrate(
       }
       throw error;
     }
-    // The limit is for waiting on another instance, not for the migrations themselves.
-    await tx.query('SET LOCAL lock_timeout TO DEFAULT');
+    await tx.query(`SET LOCAL lock_timeout = ${tableLockTimeoutMs}`);
     await tx.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
     await tx.query(
       `CREATE TABLE IF NOT EXISTS ${schema}.schema_migrations (
@@ -79,6 +85,13 @@ export async function migrate(
     }
     return appliedNowIds;
   });
+}
+
+function positiveInteger(name: string, value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(`${name} must be a positive integer, got ${value}`);
+  }
+  return value;
 }
 
 /** Out-of-order or duplicate ids would apply migrations in a different order on each database. */
