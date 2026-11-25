@@ -10,6 +10,10 @@ const envSchema = z.object({
   TCP_PORT: port.default(4000),
   DATABASE_URL: text.default('postgres://window:window@localhost:5432/window'),
   RABBITMQ_URL: text.default('amqp://localhost:5672'),
+  TCP_HELLO_TIMEOUT_MS: positiveInt.default(10_000),
+  // 0 turns it off: the protocol has no heartbeat, so a healthy endpoint may be silent for hours.
+  TCP_IDLE_TIMEOUT_MS: z.coerce.number().int().min(0).default(0),
+  TCP_MAX_CONNECTIONS: positiveInt.default(10_000),
   COMMAND_SWEEP_INTERVAL_MS: positiveInt.default(5_000),
   COMMAND_RESEND_AFTER_MS: positiveInt.default(60_000),
   PRESENCE_INTERVAL_MS: positiveInt.default(30_000),
@@ -19,7 +23,12 @@ const envSchema = z.object({
 
 /** Runtime settings, read once from the environment; an invalid value stops the service at boot. */
 export const tcpCommanderConfig = registerAs('tcpCommander', () => {
-  const env = envSchema.parse(process.env);
+  const env = envSchema
+    .refine((env) => env.PRESENCE_LEASE_MS > env.PRESENCE_INTERVAL_MS, {
+      error: 'PRESENCE_LEASE_MS must be longer than PRESENCE_INTERVAL_MS',
+      path: ['PRESENCE_LEASE_MS'],
+    })
+    .parse(process.env);
   return {
     /** HTTP port: health checks and scan requests. */
     port: env.PORT,
@@ -40,6 +49,12 @@ export const tcpCommanderConfig = registerAs('tcpCommander', () => {
     presenceLeaseMs: env.PRESENCE_LEASE_MS,
     /** Longest accepted frame; a longer line closes the connection. */
     maxFrameBytes: env.MAX_FRAME_BYTES,
+    /** A connection that has not said `hello` within this time is closed. */
+    helloTimeoutMs: env.TCP_HELLO_TIMEOUT_MS,
+    /** A connection that sends nothing for this long is closed; 0 (the default) never closes it. */
+    idleTimeoutMs: env.TCP_IDLE_TIMEOUT_MS,
+    /** Open TCP connections, with or without `hello`, above which new ones are refused. */
+    maxConnections: env.TCP_MAX_CONNECTIONS,
   };
 });
 

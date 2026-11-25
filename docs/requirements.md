@@ -150,7 +150,9 @@ team lead are in [architecture.md § 13](architecture.md#13-points-for-discussio
    `failed`; no separate "sent" status and no automatic retry of a failed elimination. `terminate`
    is delivered at least once, so endpoints must de-duplicate by `commandId`.
 5. **Security.** No authentication of endpoints (REST/TCP) or UI users, and no TLS. Is this in
-   scope?
+   scope? Meanwhile a TCP `hello` for an endpoint that is already connected is refused rather than
+   replacing the live connection, so knowing a UUID is not enough to take over a connected
+   endpoint's commands (it still is for one that is not connected).
 6. **Who may edit the malicious list,** and is there a feed to import?
 7. **Retention.** Scans and threats are kept indefinitely; published outbox rows are purged after
    24 h. Required retention?

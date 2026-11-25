@@ -11,6 +11,16 @@ export interface ConnectionHandlers {
   onClose(connection: EndpointConnection): void;
 }
 
+export interface ConnectionLimits {
+  /** The connection is destroyed unless `helloReceived` is called within this time. */
+  helloTimeoutMs: number;
+  /** The connection is destroyed after this long without traffic; 0 never destroys it. */
+  idleTimeoutMs: number;
+}
+
+/** Above this many waiting tasks the socket stops reading; it reads again at half of it. */
+const MAX_PENDING_TASKS = 32;
+
 /** One endpoint device's TCP connection: its identity, its socket, its framing and task queue. */
 export class EndpointConnection {
   /** Distinguishes this connection from the endpoint's earlier and later ones in events. */
@@ -25,6 +35,7 @@ export class EndpointConnection {
     private readonly logger: Logger,
     maxFrameBytes: number,
     handlers: ConnectionHandlers,
+    limits: ConnectionLimits,
   ) {
     socket.setKeepAlive(true, 30_000);
     socket.setNoDelay(true);
@@ -44,6 +55,27 @@ export class EndpointConnection {
     });
     socket.on('error', (error) => logger.warn(`Socket error: ${error.message}`));
     socket.on('close', () => handlers.onClose(this));
+
+    this.helloDeadline = setTimeout(() => {
+      logger.warn(`No hello within ${limits.helloTimeoutMs} ms, closing the connection`);
+      this.destroy();
+    }, limits.helloTimeoutMs).unref();
+    if (limits.idleTimeoutMs > 0) {
+      socket.setTimeout(limits.idleTimeoutMs);
+      socket.on('timeout', () => {
+        logger.warn(`${this.endpointUuid ?? 'Unidentified'} idle for ${limits.idleTimeoutMs} ms`);
+        this.destroy();
+      });
+    }
+  }
+
+  /** Tasks queued by `runInOrder` and not finished yet. */
+  private pendingTasks = 0;
+  private readonly helloDeadline: NodeJS.Timeout;
+
+  /** Stops the hello deadline: the connection said hello, which may still be refused. */
+  helloReceived(): void {
+    clearTimeout(this.helloDeadline);
   }
 
   /** True once the socket is gone: its `close` event has run or is about to. */
@@ -56,9 +88,18 @@ export class EndpointConnection {
    * A failed task is logged and does not stop the ones queued after it.
    */
   runInOrder(task: () => Promise<void>): void {
+    // Backpressure: a device sending faster than its frames are handled is not read meanwhile.
+    if (++this.pendingTasks > MAX_PENDING_TASKS) {
+      this.socket.pause();
+    }
     this.taskQueue = this.taskQueue
       .then(task)
-      .catch((error: unknown) => this.logger.error('Connection task failed', String(error)));
+      .catch((error: unknown) => this.logger.error('Connection task failed', String(error)))
+      .finally(() => {
+        if (--this.pendingTasks <= MAX_PENDING_TASKS / 2 && this.socket.isPaused()) {
+          this.socket.resume();
+        }
+      });
   }
 
   /** Resolves false instead of throwing when the connection can no longer be written to. */

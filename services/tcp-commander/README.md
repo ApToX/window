@@ -36,16 +36,20 @@ the deepest module first, so an endpoint can never report before Window can publ
 | `TCP_PORT` | `4000` | Port endpoints connect to |
 | `DATABASE_URL` | `postgres://window:window@localhost:5432/window` | Postgres |
 | `RABBITMQ_URL` | `amqp://localhost:5672` | Broker |
+| `TCP_HELLO_TIMEOUT_MS` | `10000` | A connection that has not said `hello` by then is closed |
+| `TCP_IDLE_TIMEOUT_MS` | `0` (off) | A connection that sends and receives nothing for this long is closed. Off by default: the protocol has no heartbeat, so a healthy endpoint can be silent for hours; TCP keep-alive already closes connections to dead devices |
+| `TCP_MAX_CONNECTIONS` | `10000` | Open connections (with or without `hello`) above which new ones are refused |
 | `COMMAND_SWEEP_INTERVAL_MS` | `5000` | How often open commands of connected endpoints are re-checked |
 | `COMMAND_RESEND_AFTER_MS` | `60000` | A sent, unanswered command is sent again after this |
 | `PRESENCE_INTERVAL_MS` | `30000` | How often held connections are announced (`connections.present`) |
-| `PRESENCE_LEASE_MS` | `90000` | How long a connection counts as open after an announcement |
+| `PRESENCE_LEASE_MS` | `90000` | How long a connection counts as open after an announcement; must be longer than `PRESENCE_INTERVAL_MS` (checked at boot) |
 | `MAX_FRAME_BYTES` | `1048576` | Longest accepted frame; a longer one closes the connection |
 
 ## TCP protocol
 
 Newline-delimited JSON, one object per line. The endpoint dials in, so it can sit behind NAT, and
-sends `hello` first. Types live in `libs/contracts/src/tcp.ts`; parsing and validation live in
+sends `hello` first. The frame types and the zod schema of endpoint frames (`endpointFrameSchema`)
+live in `libs/contracts/src/tcp.ts`; framing and parsing live in
 `src/connections/endpoint-protocol.ts`.
 
 | Direction | Frame | Notes |
@@ -69,7 +73,7 @@ Called by api-gateway only.
 | --- | --- | --- |
 | `POST` | `/endpoints/:uuid/scan` | Stores a `scan` command, or returns the open one → `202 {commandId, alreadyPending}`. Also works for an endpoint that is offline or has never been seen |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
-| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable; the Compose health check uses it |
+| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable, or `SELECT 1` takes over 2 s; the Compose health check uses it |
 
 ## Messaging
 
@@ -131,12 +135,23 @@ events of an older connection change nothing.
 **Per-connection ordering.** Frames and deliveries of one connection run one after another, on a
 promise chain in `EndpointConnection`, so replies and commands never interleave. A frame already
 received is handled even if the endpoint hangs up meanwhile; only the reply is skipped, and the
-endpoint resends anything it saw no `ack` for. A second `hello` for the same endpoint replaces the
-older socket, which is destroyed. An endpoint that hangs up while its `hello` is being registered
-is announced as disconnected and never registered.
+endpoint resends anything it saw no `ack` for. While more than 32 tasks wait, the socket stops
+reading (TCP backpressure) until half of them are done. A `hello` for an endpoint that already has
+a live connection on this instance, or whose `hello` is being registered, is refused with
+`error "Endpoint already connected"` and closed; the first connection is kept. Endpoints are not
+authenticated, so this stops anyone who knows a UUID from taking over the connection; a device
+whose old connection is half-open gets in once TCP keep-alive closed it. An endpoint that hangs up
+while its `hello` is being registered is announced as disconnected and never registered.
+
+**Connection limits.** A connection with no `hello` within `TCP_HELLO_TIMEOUT_MS` is destroyed, the
+server accepts at most `TCP_MAX_CONNECTIONS`, and `TCP_IDLE_TIMEOUT_MS` (off by default) closes
+silent ones. Shutdown destroys every accepted socket, including ones that never said `hello`.
 
 **Ack after confirm.** A `terminate_result` or `scan_result` is answered `ack` only after the
-broker has confirmed the event. If the confirm does not come, the endpoint gets
+broker has confirmed the event. A `terminate_result` is published with the `scanId` of the stored
+`terminate` command; one whose command is not a `terminate` of this endpoint, or whose `scanId`
+differs, gets an `error` frame and is not published. A stored command whose payload is corrupt is
+logged and never sent. If the confirm does not come, the endpoint gets
 `error {ref, "send it again later"}` and resends.
 
 **Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks (including a UTF-8
@@ -145,7 +160,7 @@ longer than `MAX_FRAME_BYTES` closes the connection. A zod schema per frame type
 normalizes UUIDs (RFC 9562, as on REST), hashes (32–128 hex) and dates (lowercase, ISO-8601 with a
 required timezone offset) before anything is published. The field schemas come from
 `@window/contracts`, and `scan_result` reuses the REST report's fields, so both channels apply the
-same rules, including the 10,000-hash limit per report. A rejected frame gets one short `error`
+same rules, including the 10,000-hash limit per report (and per `terminate_result`). A rejected frame gets one short `error`
 message naming the first problem only (`hashes.0 must be a 32-128 character hex hash`). Any frame
 other than `hello` sent before `hello` closes the connection.
 Sockets use TCP keep-alive (30 s) and `noDelay`.
@@ -192,5 +207,5 @@ npm test -w services/tcp-commander
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.spec.ts` | Frame decoding and validation, command consumer, scan request delivery rules |
-| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, one open scan per endpoint (also under concurrent requests) |
+| Unit | `src/**/*.spec.ts` | Frame decoding and validation, connection backpressure and timeouts, config validation, command consumer, scan request delivery rules |
+| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, refusing a second `hello`, `terminate_result` checked against its command, one queued delivery per connection, shutdown with a socket that never said `hello`, one open scan per endpoint (also under concurrent requests) |

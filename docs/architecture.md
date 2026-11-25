@@ -365,8 +365,10 @@ sequenceDiagram
 
 Each event names its connection, so a late or repeated event of an older connection changes
 nothing: a reconnect replaces the connection id, and a disconnect clears it, so a presence event
-still in flight cannot revive it. When an endpoint reconnects before its old socket timed out,
-tcp-commander closes the old socket. A frame longer than `MAX_FRAME_BYTES` (1 MiB) closes the
+still in flight cannot revive it. A `hello` for an endpoint whose connection on that instance is
+still open is refused and the old connection kept, since endpoints are not authenticated; a device
+whose old socket is half-open gets in once TCP keep-alive closed it. A connection with no `hello`
+within 10 s is closed, and each instance accepts at most `TCP_MAX_CONNECTIONS`. A frame longer than `MAX_FRAME_BYTES` (1 MiB) closes the
 connection.
 
 ### 5.5 Failure handling: retry, then park
