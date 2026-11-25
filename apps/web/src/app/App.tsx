@@ -26,25 +26,30 @@ const PAGES: Record<PageId, Page> = {
   hashes: { tab: 'Malicious hashes', Component: MaliciousHashesPage },
 };
 
-/** The page named by the address hash, so Back, reload and links open the right one. */
-function pageFromHash(): PageId {
-  const id = window.location.hash.slice(1);
+function pathOf(page: PageId): string {
+  return page === 'home' ? '/' : `/${page}`;
+}
+
+function pageFromPath(): PageId {
+  const id = window.location.pathname.slice(1);
   return Object.hasOwn(PAGES, id) ? (id as PageId) : 'home';
 }
 
 export function App() {
-  const [page, setPage] = useState(pageFromHash);
+  const [page, setPage] = useState(pageFromPath);
   const { Component } = PAGES[page];
 
   useEffect(() => {
-    const follow = () => setPage(pageFromHash());
-    window.addEventListener('hashchange', follow);
-    return () => window.removeEventListener('hashchange', follow);
+    const follow = () => setPage(pageFromPath());
+    window.addEventListener('popstate', follow);
+    return () => window.removeEventListener('popstate', follow);
   }, []);
 
   function navigate(next: PageId): void {
     setPage(next);
-    window.location.hash = next;
+    if (window.location.pathname !== pathOf(next)) {
+      window.history.pushState(null, '', pathOf(next));
+    }
   }
 
   return (

@@ -28,8 +28,8 @@ proxies `/api` to `API_URL` (default `http://localhost:3000`). In Docker, nginx 
 inline styles for Emotion; no framing; `nosniff`; no referrer) and cache headers: fingerprinted
 `/assets/` are immutable, everything else is revalidated so a deploy is picked up.
 
-The current page is kept in the address hash (`#endpoints`, `#hashes`), so Back, reload and links
-open it.
+Each page has its own path (`/endpoints`, `/hashes`; the History API, no router library), so
+Back, reload and links open it. nginx and Vite serve `index.html` for these paths.
 
 ## Architecture
 
