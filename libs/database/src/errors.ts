@@ -4,12 +4,13 @@
  */
 
 const UNAVAILABLE_CODES = new Set([
-  // Postgres SQLSTATEs: the server is out of resources, shutting down or restarting. Not 53400
-  // (configuration_limit_exceeded): work that exceeds a configured limit does so on every retry.
+  // Postgres SQLSTATEs: the server is out of resources, overloaded, shutting down or restarting.
+  // Not 53400 (configuration_limit_exceeded) nor 53200 (out_of_memory): one oversized message can
+  // cause those on every retry, and it must be parked instead of retried forever.
   '53000', // insufficient_resources
   '53100', // disk_full
-  '53200', // out_of_memory
   '53300', // too_many_connections
+  '57014', // query_canceled: our statement_timeout, i.e. a saturated server (see ADR-009)
   '57P01', // admin_shutdown
   '57P02', // crash_shutdown
   '57P03', // cannot_connect_now

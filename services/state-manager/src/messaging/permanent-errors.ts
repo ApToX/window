@@ -1,4 +1,4 @@
-import { isPermanentDbError } from '@window/database';
+import { isDbUnavailable, isPermanentDbError } from '@window/database';
 import { NonRetryableError } from '@window/messaging';
 
 /**
@@ -9,7 +9,8 @@ export async function parkOnPermanentDbError<T>(work: () => Promise<T>): Promise
   try {
     return await work();
   } catch (error) {
-    if (isPermanentDbError(error)) {
+    // An outage wins: the message must wait for the database, not be parked.
+    if (isPermanentDbError(error) && !isDbUnavailable(error)) {
       throw new NonRetryableError(String((error as Error).message));
     }
     throw error;
