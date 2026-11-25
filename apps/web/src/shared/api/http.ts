@@ -32,7 +32,6 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   const data = await readJson(response);
   if (response.status === 429) {
-    // The gateway's per-address write limit; Retry-After says when the window ends.
     const seconds = response.headers.get('retry-after') ?? '';
     const when = /^\d+$/.test(seconds) ? `in ${seconds} s` : 'shortly';
     throw new ApiError(429, `too many requests right now, try again ${when}`);

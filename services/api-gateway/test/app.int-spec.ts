@@ -6,7 +6,6 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { gatewayConfig, type GatewayConfig } from '../src/config/gateway.config.js';
 
-/** Boots the real module graph, as main.ts does, with only the broker replaced. */
 describe('AppModule', () => {
   let app: NestExpressApplication;
   let started = false;

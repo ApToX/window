@@ -76,7 +76,6 @@ export class Traffic {
   }
 }
 
-/** The gateway's Retry-After (a 429) in ms, else `fallback`. */
 function retryAfterMs(response, fallback) {
   return Number(response?.headers.get('retry-after')) * 1000 || fallback;
 }

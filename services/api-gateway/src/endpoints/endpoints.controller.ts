@@ -21,7 +21,6 @@ import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
 import { UpstreamClient, withQuery } from '../upstream/upstream.client.js';
 import { ZodValidationPipe } from '../validation/zod-validation.pipe.js';
 
-/** Validates and lowercases the endpoint UUID, the same for every route. */
 const endpointUuidPipe = new ZodValidationPipe(uuidSchema);
 
 /**

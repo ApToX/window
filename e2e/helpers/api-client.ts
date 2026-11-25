@@ -9,7 +9,6 @@ import type {
 } from '@window/contracts';
 import { inMinutes } from './time';
 
-/** Sends a write again, after Retry-After, while the gateway's rate limit refuses it (429). */
 export async function retryWhileRateLimited(
   send: () => Promise<APIResponse>,
 ): Promise<APIResponse> {

@@ -16,12 +16,6 @@ export class UpstreamClient {
 
   constructor(@Inject(gatewayConfig.KEY) private readonly config: GatewayConfig) {}
 
-  /**
-   * Returns the upstream JSON body. An upstream error is relayed with its own status and body;
-   * an unreachable service or a non-JSON answer becomes 502, no full answer in time 504. With the
-   * client's response, the upstream request is aborted when the client goes away, and
-   * Retry-After is copied onto it.
-   */
   async request<T>(
     baseUrl: string,
     path: string,
@@ -102,7 +96,6 @@ export class UpstreamClient {
   }
 }
 
-/** Aborts once the client closed the connection before its response was sent. */
 function abortedWhenGone(client: ClientResponse): AbortSignal {
   const controller = new AbortController();
   client.once('close', () => {

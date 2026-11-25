@@ -3,9 +3,7 @@ import type { RequestHandler } from 'express';
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
- * Allows each client address `limit` writes per fixed window, then answers 429 with Retry-After
- * until the window ends. Reads are never counted; a limit of 0 turns it off. Counts reset for
- * every address at once, so memory holds one window's addresses at most.
+ * Counts reset for every address at once, so memory holds one window's addresses at most.
  *
  * shortcut: counts are per process, so N gateway replicas allow N times the limit; move it to the
  * load balancer or a shared store when the gateway is scaled out.

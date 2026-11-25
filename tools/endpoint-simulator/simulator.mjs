@@ -114,7 +114,7 @@ class SimulatedEndpoint {
           );
           return;
         }
-        // 429 (rate limit) is retried like 503, no sooner than Retry-After.
+        // A 429 is the gateway's rate limit: transient, like a 503.
         if (response.status < 500 && response.status !== 429) {
           this.log(`REST report rejected ${response.status}: ${await response.text()}`);
           return;

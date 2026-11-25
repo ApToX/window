@@ -15,7 +15,6 @@ const origin = z
     (url) => new URL(url).href === `${new URL(url).origin}/`,
     'must be an origin without a path, query, fragment or credentials',
   );
-/** Express `trust proxy`: true/false, a hop count, or addresses and ranges (`loopback, 10.0.0.0/8`). */
 const trustProxy = text.transform((value): boolean | number | string => {
   if (value === 'true' || value === 'false') {
     return value === 'true';
@@ -53,19 +52,13 @@ export const gatewayConfig = registerAs('gateway', () => {
     webOrigin: env.WEB_ORIGIN,
     /** How long a request waits for the broker to confirm before answering 503. */
     publishTimeoutMs: env.PUBLISH_TIMEOUT_MS,
-    /** How long a UI request waits for the upstream service before answering 504. */
     upstreamTimeoutMs: env.UPSTREAM_TIMEOUT_MS,
-    /**
-     * Express `trust proxy`: which proxies' X-Forwarded-For names the client address that rate
-     * limits count by. Unset trusts none, so every client behind one proxy shares its address.
-     */
+    /** Unset trusts no proxy, so every client behind one proxy shares its rate limit. */
     trustProxy: env.TRUST_PROXY,
     /** Writes allowed per client address and window; 0 turns a limit off. */
     rateLimit: {
       windowMs: env.RATE_LIMIT_WINDOW_MS,
-      /** POST /api/scan-results. */
       scanResults: env.SCAN_RESULTS_RATE_LIMIT,
-      /** Scan requests and malicious-list changes from the UI. */
       uiWrites: env.UI_WRITE_RATE_LIMIT,
     },
   };
