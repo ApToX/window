@@ -20,16 +20,12 @@ export interface Database extends Queryable {
 export interface PgDatabaseOptions {
   maxConnections?: number;
   connectTimeoutMs?: number;
-  /**
-   * Longest a statement may run: the server cancels it (SQLSTATE 57014), and a server that does
-   * not answer at all fails the query shortly after (`Query read timeout`). Default 30 s; 0 turns
-   * both off (for migrations).
-   */
+  /** 0 turns the timeouts off, for migrations that may run long. */
   queryTimeoutMs?: number;
   logger?: Pick<Console, 'warn'>;
 }
 
-/** Client-side backstop after the server-side `statement_timeout`, for a server that went silent. */
+// For a server that went silent and answers neither the query nor its `statement_timeout`.
 const QUERY_READ_TIMEOUT_GRACE_MS = 5_000;
 
 /** `Database` over a `pg` connection pool. */
@@ -113,7 +109,7 @@ export class PgDatabase implements Database {
     }
   }
 
-  /** Ends the pool; safe to call again (pg throws on a second `end()`). */
+  // pg throws on a second `end()`.
   close(): Promise<void> {
     this.closing ??= this.pool.end();
     return this.closing;
@@ -138,7 +134,7 @@ function toQueryResult<T>(result: pg.QueryResult): QueryResult<T> {
   return { rows: result.rows as T[], rowCount: result.rowCount ?? 0 };
 }
 
-/** At most 63 bytes: Postgres silently truncates longer names. */
+// Postgres silently truncates names longer than 63 bytes.
 const SQL_IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** Guards schema names, which are interpolated into SQL because they cannot be parameters. */

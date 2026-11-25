@@ -34,8 +34,7 @@ const UNCODED_UNAVAILABLE_MESSAGE =
 
 /**
  * True for errors that fail the same way on every retry: bad data (SQLSTATE class 22) and
- * constraint violations (class 23), including inside `cause` or `AggregateError`. Consumers park
- * such messages at once.
+ * constraint violations (class 23). Consumers park such messages at once.
  */
 export function isPermanentDbError(error: unknown): boolean {
   return matchesOrWrapsMatch(error, isPermanentError, new WeakSet());
@@ -49,7 +48,7 @@ export function isDbUnavailable(error: unknown): boolean {
   return matchesOrWrapsMatch(error, isUnavailableError, new WeakSet());
 }
 
-/** node-postgres' client-side `query_timeout`: the statement may still occupy the connection. */
+// After a client-side `query_timeout` the statement may still occupy the connection.
 export function isQueryReadTimeout(error: unknown): boolean {
   return matchesOrWrapsMatch(
     error,

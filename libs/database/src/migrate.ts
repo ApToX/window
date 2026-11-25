@@ -7,21 +7,15 @@ export interface Migration {
 }
 
 export interface MigrateOptions {
-  /**
-   * How long to wait for another instance that is migrating the same schema. Default 10 min: the
-   * waiter holds no table locks, and giving up early only crash-loops it behind a long migration.
-   */
+  // Default 10 min: the waiter holds no table locks, and giving up early only crash-loops it
+  // behind a long migration.
   lockTimeoutMs?: number;
-  /**
-   * How long one migration statement may wait for a table lock, e.g. one a running instance holds.
-   * Default 15 s, below the runtime's 30 s statement timeout: a DDL statement waiting for its lock
-   * queues every later query on that table, so it fails (the service restarts and retries) before
-   * those queries time out.
-   */
+  // Default 15 s, below the runtime's 30 s statement timeout: a DDL statement waiting for its lock
+  // queues every later query on that table, so it fails (the service restarts and retries) before
+  // those queries time out.
   tableLockTimeoutMs?: number;
 }
 
-/** SQLSTATE lock_not_available, raised when `lock_timeout` expires. */
 const LOCK_NOT_AVAILABLE = '55P03';
 
 /**

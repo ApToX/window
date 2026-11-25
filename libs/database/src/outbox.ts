@@ -57,10 +57,7 @@ export interface OutboxRelayOptions {
   batchSize?: number;
   /** How long published rows are kept for troubleshooting before they are deleted. */
   retentionMs?: number;
-  /**
-   * How long one publish may take before its row counts as failed and is retried later. A backstop
-   * for a `Publish` without its own timeout; keep it above that timeout when there is one.
-   */
+  // A backstop for a `Publish` without its own timeout; keep it above that timeout if it has one.
   publishTimeoutMs?: number;
   logger?: { warn(message: string): void };
 }
@@ -75,10 +72,9 @@ interface OutboxRow {
 /** Published rows are purged at most this many times per retention period. */
 const PURGES_PER_RETENTION_PERIOD = 24;
 
-/** A purge deletes at most this many batches' worth of rows per statement. */
 const PURGE_CHUNK_BATCHES = 10;
 
-/** A pass deletes at most this many chunks, so purging a backlog does not hold up publishing. */
+// Bounded so purging a backlog does not hold up publishing.
 const PURGE_CHUNKS_PER_PASS = 10;
 
 /**

@@ -80,7 +80,6 @@ describe('PgDatabase query timeout', () => {
     expect(statements).toEqual(['BEGIN', 'SELECT stuck']);
     expect(release).toHaveBeenCalledWith(true);
 
-    // Also when the handler wrapped the timeout in its own error.
     statements.length = 0;
     await expect(db.transaction((tx) => tx.query('SELECT wrapped'))).rejects.toThrow(
       'handler failed',
