@@ -193,7 +193,8 @@ class SimulatedEndpoint {
         this.accepted.set(body.scanId, malicious);
         return;
       }
-      if (response && response.status < 500) {
+      // 429: the gateway's rate limit, retried like an outage.
+      if (response && response.status < 500 && response.status !== 429) {
         throw new Error(`report refused with ${response.status}: ${await response.text()}`);
       }
       this.traffic.stats.retries += 1;
