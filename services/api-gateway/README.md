@@ -43,7 +43,7 @@ when it does not answer in time.
 | `SCAN_RESULTS_RATE_LIMIT` | `600` | `POST /scan-results` per client address per window, then `429` with `Retry-After`; `0` = off |
 | `UI_WRITE_RATE_LIMIT` | `120` | UI writes (`POST`/`DELETE` under `/endpoints` and `/malicious-hashes`) per client address per window; `0` = off |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window |
-| `TRUST_PROXY` | unset | Express `trust proxy`: proxies whose `X-Forwarded-For` names the client (Compose: `uniquelocal`, for nginx). Unset, clients behind one proxy share its limit |
+| `TRUST_PROXY` | unset | Express `trust proxy`: proxies whose `X-Forwarded-For` names the client. Unset, clients behind one proxy share its limit. Trust only addresses no client can connect from: a range such as `uniquelocal` lets any client in it pick its own address and skip the limits |
 
 ## API
 
