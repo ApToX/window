@@ -116,6 +116,13 @@ describe('EndpointConnectionsService', () => {
     return endpoint;
   }
 
+  async function openCommands(): Promise<number> {
+    const { rows } = await db.query<{ open: number }>(
+      'SELECT count(*)::int AS open FROM commander.commands WHERE completed_at IS NULL',
+    );
+    return rows[0].open;
+  }
+
   async function saveTerminate(): Promise<void> {
     await store.saveCommand({
       id: COMMAND,
@@ -124,13 +131,6 @@ describe('EndpointConnectionsService', () => {
       scanId: SCAN,
       hashes: [HASH],
     });
-  }
-
-  async function openCommands(): Promise<number> {
-    const { rows } = await db.query<{ open: number }>(
-      'SELECT count(*)::int AS open FROM commander.commands WHERE completed_at IS NULL',
-    );
-    return rows[0].open;
   }
 
   it('delivers a command stored while the endpoint was offline once it says hello', async () => {

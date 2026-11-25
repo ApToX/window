@@ -41,8 +41,8 @@ the deepest module first, so an endpoint can never report before Window can publ
 | `TCP_MAX_CONNECTIONS` | `10000` | Open connections (with or without `hello`) above which new ones are refused |
 | `COMMAND_SWEEP_INTERVAL_MS` | `5000` | How often open commands of connected endpoints are re-checked |
 | `COMMAND_RESEND_AFTER_MS` | `60000` | A sent, unanswered command is sent again after this |
-| `PRESENCE_INTERVAL_MS` | `30000` | How often held connections are announced (`connections.present`) |
-| `PRESENCE_LEASE_MS` | `90000` | How long a connection counts as open after an announcement; must be longer than `PRESENCE_INTERVAL_MS` (checked at boot) |
+| `PRESENCE_INTERVAL_MS` | `30000` | How often held connections are announced (`connections.present`); must be shorter than `PRESENCE_LEASE_MS` (checked at boot) |
+| `PRESENCE_LEASE_MS` | `90000` | How long a connection counts as open after an announcement |
 | `MAX_FRAME_BYTES` | `1048576` | Longest accepted frame; a longer one closes the connection |
 
 ## TCP protocol
