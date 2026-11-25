@@ -7,6 +7,9 @@ describe('isDbUnavailable', () => {
     ['administrator shutdown (restart)', pgError('57P01')],
     ['server starting up', pgError('57P03')],
     ['too many connections', pgError('53300')],
+    ['insufficient resources', pgError('53000')],
+    ['disk full', pgError('53100')],
+    ['out of memory', pgError('53200')],
     ['connection exception', pgError('08006')],
     ['connection refused', pgError('ECONNREFUSED')],
     ['host gone', pgError('ENOTFOUND')],
@@ -17,6 +20,10 @@ describe('isDbUnavailable', () => {
     ],
     ['dropped socket', new Error('Connection terminated unexpectedly')],
     ['pool connect timeout', new Error('timeout exceeded when trying to connect')],
+    [
+      'a server that stopped answering (client-side query timeout)',
+      new Error('Query read timeout'),
+    ],
     [
       'a client broken by a dropped connection',
       new Error('Client has encountered a connection error and is not queryable'),
@@ -38,6 +45,7 @@ describe('isDbUnavailable', () => {
     ['bad data', pgError('22P02')],
     ['constraint violation', pgError('23505')],
     ['protocol violation (a bug, not an outage)', pgError('08P01')],
+    ['a configured limit this work exceeds every time', pgError('53400')],
     ['unrelated 55000', pgError('55000', 'currval of sequence "s" is not yet defined')],
     ['a client closed by our own code', new Error('Client was closed and is not queryable')],
     ['syntax error', pgError('42601')],
@@ -66,6 +74,12 @@ describe('isPermanentDbError', () => {
     ['bad data', pgError('22P02'), true],
     ['constraint violation', pgError('23505'), true],
     ['outage', pgError('57P01'), false],
+    [
+      'a wrapped constraint violation',
+      new Error('insert failed', { cause: pgError('23505') }),
+      true,
+    ],
+    ['one of several errors', new AggregateError([new Error('x'), pgError('22P02')], ''), true],
     ['not an error', null, false],
   ])('%s -> %s', (_case, error, expected) => {
     expect(isPermanentDbError(error)).toBe(expected);
