@@ -8,7 +8,7 @@ import {
 } from '@window/contracts';
 import { type Database, migrate, type OutboxRelay } from '@window/database';
 import { createInProcessDatabase } from '@window/database/testing';
-import type { MessageBus, MessageHandler } from '@window/messaging';
+import { type MessageBus, type MessageHandler, NonRetryableError } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
 import type { TcpCommanderConfig } from '../src/config/tcp-commander.config.js';
@@ -406,6 +406,39 @@ describe('EndpointConnectionsService', () => {
     });
 
     expect(await device.next()).toMatchObject({ type: 'error', ref: COMMAND });
+  });
+
+  it('refuses for good, without a ref, a report the broker can never take', async () => {
+    await saveTerminate();
+    const device = await hello();
+    await device.next(); // the terminate command
+    publish.mockRejectedValue(new NonRetryableError('payload fails its schema'));
+
+    device.send({
+      type: 'terminate_result',
+      commandId: COMMAND,
+      scanId: SCAN,
+      results: [{ hash: HASH, status: 'eliminated' }],
+    });
+
+    expect(await device.next()).toEqual({
+      type: 'error',
+      message: 'Not accepted: invalid terminate_result',
+    });
+    expect(await openCommands()).toBe(1);
+  });
+
+  it('refuses for good a hello the broker can never take', async () => {
+    publish.mockRejectedValue(new NonRetryableError('payload fails its schema'));
+    endpoint = await TestEndpoint.connect(port);
+
+    endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
+
+    expect(await endpoint.next()).toEqual({
+      type: 'error',
+      message: 'Not accepted: invalid hello',
+    });
+    await endpoint.closed();
   });
 
   it('refuses reports before hello', async () => {

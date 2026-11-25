@@ -164,7 +164,9 @@ the matching kind (`scan` or `terminate`), and a `terminate_result` must carry t
 `terminate`; otherwise it gets an `error` frame and is not published. A scan report over REST
 closes only a `scan` command. A stored command whose payload is corrupt is logged and closed
 unsent, with `failed_reason` set (its threats stay `pending`). If the confirm does not come, the
-endpoint gets `error {ref, "send it again later"}` and resends.
+endpoint gets `error {ref, "send it again later"}` and resends. An event the bus refuses for good
+(`NonRetryableError`, e.g. it fails its schema) gets `error` without `ref` instead, and a `hello`
+is closed with `"Not accepted: invalid hello"`, so the endpoint does not resend it forever.
 
 **Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks (including a UTF-8
 character split between two chunks) and splits chunks that hold several frames. A partial line

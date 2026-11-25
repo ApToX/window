@@ -14,7 +14,7 @@ import {
   scanReceivedMessageId,
   toScanReceivedEvent,
 } from '@window/contracts';
-import { MessageBus } from '@window/messaging';
+import { MessageBus, NonRetryableError } from '@window/messaging';
 import { CommandsRepository, toCommandFrame } from '../commands/commands.repository.js';
 import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
 import { EndpointConnection } from './endpoint-connection.js';
@@ -201,7 +201,12 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       );
     } catch (error) {
       this.logger.error(`Could not register the connection of ${endpointUuid}`, String(error));
-      connection.rejectAndClose('Not accepted, connect again later');
+      // A NonRetryableError (e.g. the event fails its schema) would fail again on every retry.
+      connection.rejectAndClose(
+        error instanceof NonRetryableError
+          ? 'Not accepted: invalid hello'
+          : 'Not accepted, connect again later',
+      );
       return;
     } finally {
       this.registering.delete(endpointUuid);
@@ -267,6 +272,11 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       await connection.send({ type: 'ack', ref: ackRef });
     } catch (error) {
       this.logger.error(`Could not accept ${frame.type} from ${endpointUuid}`, String(error));
+      if (error instanceof NonRetryableError) {
+        // Resending it would fail the same way, so no `ref`: the protocol's "invalid frame" reply.
+        await connection.reject(`Not accepted: invalid ${frame.type}`);
+        return;
+      }
       await connection.send({
         type: 'error',
         ref: ackRef,
