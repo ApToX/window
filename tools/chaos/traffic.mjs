@@ -67,10 +67,18 @@ export class Traffic {
           this.stats.scanRequests += 1;
           break;
         }
-        await sleep(1_000);
+        if (response?.status === 429) {
+          this.stats.rateLimited += 1;
+        }
+        await sleep(retryAfterMs(response, 1_000));
       }
     }
   }
+}
+
+/** The gateway's Retry-After (a 429) in ms, else `fallback`. */
+function retryAfterMs(response, fallback) {
+  return Number(response?.headers.get('retry-after')) * 1000 || fallback;
 }
 
 class SimulatedEndpoint {
@@ -203,7 +211,7 @@ class SimulatedEndpoint {
       if (response?.status === 429) {
         // The gateway's rate limit, not a fault: wait as long as it asks.
         this.traffic.stats.rateLimited += 1;
-        await sleep(Number(response.headers.get('retry-after')) * 1000 || delay);
+        await sleep(Math.min(retryAfterMs(response, delay), this.traffic.giveUpAt - Date.now()));
         continue;
       }
       if (response && response.status < 500) {
