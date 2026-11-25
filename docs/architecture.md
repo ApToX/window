@@ -161,7 +161,7 @@ api-gateway, none on the internal services):
 - `GET /health/live`: liveness. Checks no dependency, so a Postgres or RabbitMQ outage never
   restarts the process.
 - `GET /health/ready`: readiness, `200` or `503` with terminus' `{status, info, error, details}`
-  body. Checks `database` (`SELECT 1`) and `rabbitmq` (bus connected); api-gateway has no database
+  body. Checks `database` (`SELECT 1`) and `rabbitmq` (bus connected, its channels open); api-gateway has no database
   and checks only `rabbitmq`. Upstream services are not checked, so one service that is down does
   not make the gateway unready; it fails just its own proxied reads with `502`. Compose health
   checks use the readiness endpoints.

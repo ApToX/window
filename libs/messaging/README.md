@@ -64,11 +64,11 @@ publish-only service (api-gateway) omits `queue`.
 | `new MessageBus({url, queue?, prefetch?, maxRetries?, publishTimeoutMs?, logger?})` | Defaults: prefetch 20, maxRetries 10, publishTimeoutMs 5000 |
 | `on(routingKey, handler)` | Work-queue handler. Throws if the queue is not subscribed to the key in `SUBSCRIPTIONS`. The handler gets the payload parsed by `EVENT_SCHEMAS[routingKey]`; an invalid payload is parked |
 | `onBroadcast(routingKey, handler)` | Every instance receives it (one exclusive, auto-delete queue per instance). Validated the same way. Never retried |
-| `start()` | Resolves once the broker is reachable and the topology is declared |
-| `publish(key, payload, {messageId?})` | Typed by `EventMap`; persistent unless the key is a broadcast. Rejects on confirm timeout |
+| `start()` | Resolves once the broker is reachable, the topology is declared and consuming started. Rejects (and closes the bus) when a channel setup fails, e.g. a queue that exists with other arguments |
+| `publish(key, payload, {messageId?})` | Typed by `EventMap`; persistent unless the key is a broadcast. Rejects a payload that fails `EVENT_SCHEMAS` (its consumer would park it) and on confirm timeout |
 | `publishRaw(key, payload, opts)` | Untyped, for the outbox relay |
-| `isConnected()` | For readiness checks |
-| `close()` / `onModuleDestroy()` | Graceful shutdown |
+| `isConnected()` | For readiness checks: the connection is up and the publishing and consuming channels are open and set up |
+| `close()` / `onModuleDestroy()` | Graceful shutdown: stops consuming, waits up to 5 s for deliveries in flight, then closes the channels and the connection |
 | `NonRetryableError` | Throw it to park a message at once |
 | `retryQueue(q)`, `parkingQueue(q)`, `RETRY_DELAY_MS`, `RETRY_COUNT_HEADER` | Topology helpers |
 
@@ -92,7 +92,7 @@ vi.spyOn(bus, 'publish').mockRejectedValue(new Error('publish timeout')); // sim
 | File | Role |
 | --- | --- |
 | `src/topology.ts` | `declareTopology`: exchanges, and per work queue `Q` the queues `Q`, `Q.retry` and `Q.parking`. Idempotent |
-| `src/dispatcher.ts` | `Dispatcher`: settles one delivery as `acked`, `retried`, `parked` or `requeued`. Pure logic over a `DeliveryChannel` interface, unit-tested without a broker |
+| `src/dispatcher.ts` | `Dispatcher`: settles one delivery as `acked`, `retried`, `parked`, `requeued` or (broadcasts) `dropped`. Never rejects: an unexpected failure requeues the message. Pure logic over a `DeliveryChannel` interface, unit-tested without a broker |
 | `src/message-bus.ts` | `MessageBus`: connection, confirm channel for publishing, consumer channel, broadcast queues, retry publishing |
 | `src/registration.ts` | Internal rules shared with `FakeMessageBus`: `assertSubscribed`, `assertBroadcast`, and `validated`, which wraps each handler with its payload schema |
 | `src/testing.ts` | `FakeMessageBus` (export `@window/messaging/testing`) |
@@ -121,8 +121,8 @@ requires for it), so a message moving between queues survives a broker crash.
 | --- | --- |
 | Handler resolves | `ack` |
 | Handler throws, attempt < 10, or `isDependencyOutage(error)` (a dependency is down; the count is not increased) | Copy to `Q.retry` with `x-window-retry-count + 1`, wait for the confirm, **then** `ack` the original. A crash in between duplicates the message but never loses it |
-| The retry copy cannot be confirmed (broker gone) | `nack` with requeue: the original stays in `Q` |
-| `NonRetryableError`, retries exhausted, body not JSON, payload not matching its schema, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
+| The retry copy cannot be confirmed (broker gone) | `nack` with requeue after `RETRY_DELAY_MS`: the original stays in `Q`. Requeued at once it would loop and use up `x-delivery-limit` |
+| `NonRetryableError`, retries exhausted, body over 4 MiB or not JSON, payload not matching its schema, or no handler for the type | `nack` without requeue, which dead-letters it to `Q.parking` |
 
 `NonRetryableError` is recognised by a `Symbol.for` brand, not by prototype, so it still parks when
 two copies of this package end up loaded.
@@ -131,12 +131,16 @@ two copies of this package end up loaded.
 incompatible producer version, so retrying cannot help and it is parked. Schemas ignore unknown
 fields, so a producer may add an optional field before its consumers are deployed.
 
+**Channel errors.** When the broker closes a channel (a failed declare, an unknown delivery tag),
+amqplib escalates the error to the connection, so amqp-connection-manager reconnects and reopens
+every channel; the integration test covers it. Until then `isConnected()` is false.
+
 **Publishing** uses a confirm channel. `publish` resolves only once the message is on disk, and
 rejects after `publishTimeoutMs`. Messages carry `type` (= routing key), `messageId`,
 `contentType: application/json` and a timestamp. Callers pass a stable `messageId` derived from
 business ids, so logs and consumers can recognise a redelivery.
 
-**Broadcasts** (`hashes.updated`) are non-persistent and never retried. They are hints, and losing
+**Broadcasts** (`hashes.updated`) are non-persistent and never retried; a failed one is dropped (its queue has no parking queue). They are hints, and losing
 one only delays a periodic refresh.
 
 ## Performance
