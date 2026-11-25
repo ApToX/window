@@ -125,11 +125,19 @@ export class CommandsRepository {
       }
     }
     if (corruptIds.length > 0) {
-      // Otherwise every sweep would find, and log, them again.
-      await this.db.query(
-        `UPDATE commander.commands SET completed_at = now() WHERE id = ANY($1::uuid[])`,
-        [corruptIds],
-      );
+      // Otherwise every sweep would find, and log, them again; a failure here waits for the next.
+      await this.db
+        .query(
+          `UPDATE commander.commands SET completed_at = now(), failed_reason = 'corrupt payload'
+            WHERE id = ANY($1::uuid[])`,
+          [corruptIds],
+        )
+        .catch((error: unknown) =>
+          this.logger.error(
+            `Could not close corrupt commands ${corruptIds.join(', ')}`,
+            String(error),
+          ),
+        );
     }
     return dueCommands;
   }

@@ -162,8 +162,8 @@ broker has confirmed the event. Its `commandId`, if any, must name a command of 
 the matching kind (`scan` or `terminate`), and a `terminate_result` must carry the `scanId` of its
 `terminate`; otherwise it gets an `error` frame and is not published. A scan report over REST
 closes only a `scan` command. A stored command whose payload is corrupt is logged and closed
-unsent. If the confirm does not come, the endpoint gets
-`error {ref, "send it again later"}` and resends.
+unsent, with `failed_reason` set (its threats stay `pending`). If the confirm does not come, the
+endpoint gets `error {ref, "send it again later"}` and resends.
 
 **Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks (including a UTF-8
 character split between two chunks) and splits chunks that hold several frames. A partial line
@@ -182,7 +182,7 @@ Schema `commander`, migrated by `src/database/migrations.ts`.
 
 | Table | Key | Columns | Indexes |
 | --- | --- | --- | --- |
-| `commands` | `id` = `commandId` | `endpoint_uuid`, `type` (`scan`/`terminate`), `payload jsonb` (`{scanId, hashes}` for terminate), `created_at`, `sent_at`, `send_count`, `completed_at` | open commands `(endpoint_uuid, created_at) WHERE completed_at IS NULL`; unique open scan per endpoint |
+| `commands` | `id` = `commandId` | `endpoint_uuid`, `type` (`scan`/`terminate`), `payload jsonb` (`{scanId, hashes}` for terminate), `created_at`, `sent_at`, `send_count`, `completed_at`, `failed_reason` (closed without an answer) | open commands `(endpoint_uuid, created_at) WHERE completed_at IS NULL`; unique open scan per endpoint |
 | `outbox` | `id` | unpublished `scan.requested` events, published by `OutboxRelay` | unpublished rows |
 | `schema_migrations` | `id` | `applied_at` | |
 

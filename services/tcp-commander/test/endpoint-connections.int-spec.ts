@@ -529,6 +529,21 @@ describe('EndpointConnectionsService', () => {
     );
   });
 
+  it('closes a corrupt stored terminate as failed, not as answered', async () => {
+    await db.query(
+      `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
+       VALUES ($1, $2, 'terminate', '{}'::jsonb)`,
+      [COMMAND, ENDPOINT],
+    );
+
+    expect(await store.findDueCommands(ENDPOINT, 0)).toEqual([]);
+
+    const { rows } = await db.query<{ failed_reason: string | null }>(
+      'SELECT failed_reason FROM commander.commands WHERE completed_at IS NOT NULL',
+    );
+    expect(rows).toEqual([{ failed_reason: 'corrupt payload' }]);
+  });
+
   it('queues at most one delivery per connection while the database is slow', async () => {
     await hello();
     let release!: () => void;

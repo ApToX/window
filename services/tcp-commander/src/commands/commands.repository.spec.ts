@@ -58,8 +58,26 @@ describe('CommandsRepository', () => {
       { id: 'a', endpointUuid: ENDPOINT, type: 'terminate', scanId: SCAN, hashes: [] },
     ]);
     expect(logged).toHaveBeenCalledTimes(3);
-    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('SET completed_at = now()'), [
-      ['b', 'c', 'd'],
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining("failed_reason = 'corrupt payload'"),
+      [['b', 'c', 'd']],
+    );
+  });
+
+  it('still returns the due commands when closing corrupt ones fails', async () => {
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({
+        rows: [
+          { id: 'b', endpoint_uuid: ENDPOINT, type: 'terminate', payload: {} },
+          { id: 'a', endpoint_uuid: ENDPOINT, type: 'scan', payload: {} },
+        ],
+      })
+      .mockRejectedValueOnce(new Error('database down'));
+
+    expect(await repositoryOn({ query }).findDueCommands(ENDPOINT, 0)).toEqual([
+      { id: 'a', endpointUuid: ENDPOINT, type: 'scan' },
     ]);
   });
 });
