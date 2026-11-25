@@ -4,7 +4,6 @@ import { type EventMap, ROUTING_KEY, type RoutingKey } from './messaging.js';
 import type { EliminationResult } from './scan.js';
 import { hashSchema, isoDateTimeSchema, uuidSchema } from './validation.js';
 
-/** One hash of an `elimination.reported` event: the endpoint's final outcome for it. */
 export const eliminationResultSchema = z.object({
   hash: hashSchema,
   status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),

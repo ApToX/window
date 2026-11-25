@@ -3,7 +3,6 @@ import type { Socket } from 'node:net';
 import type { Logger } from '@nestjs/common';
 import { type ConnectionHandlers, EndpointConnection } from './endpoint-connection.js';
 
-/** Just enough of a `net.Socket` for the connection's flow control and timers. */
 class FakeSocket extends EventEmitter {
   destroyed = false;
   writable = true;

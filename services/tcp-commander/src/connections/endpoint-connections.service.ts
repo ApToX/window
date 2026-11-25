@@ -41,11 +41,9 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   private readonly logger = new Logger(EndpointConnectionsService.name);
   /** The connection this instance holds for each endpoint, keyed by endpoint uuid. */
   private readonly connections = new Map<string, EndpointConnection>();
-  /** Every accepted connection, with or without `hello`, so shutdown can close them all. */
+  /** With or without `hello`, so shutdown can close them all. */
   private readonly openConnections = new Set<EndpointConnection>();
-  /** Endpoints whose `hello` is being registered; a second `hello` meanwhile is refused. */
   private readonly registering = new Set<string>();
-  /** Connections with a delivery queued but not started; it will read every due command. */
   private readonly deliveryQueued = new WeakSet<EndpointConnection>();
   private server?: Server;
   private sweepTimer?: NodeJS.Timeout;

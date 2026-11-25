@@ -21,7 +21,7 @@ interface CommandRow {
   payload: { scanId?: unknown; hashes?: unknown } | null;
 }
 
-/** Tries to queue a scan before giving up; each retry means the open scan was answered meanwhile. */
+// Each retry means the open scan was answered meanwhile.
 const OPEN_SCAN_ATTEMPTS = 3;
 
 /**
@@ -142,7 +142,6 @@ export class CommandsRepository {
     return dueCommands;
   }
 
-  /** The endpoint's command with that id, answered or not; undefined if it has none. */
   async findCommand(commandId: string, endpointUuid: string): Promise<Command | undefined> {
     const commandResult = await this.db.query<CommandRow>(
       `SELECT id::text AS id, endpoint_uuid::text AS endpoint_uuid, type, payload
@@ -161,7 +160,6 @@ export class CommandsRepository {
     );
   }
 
-  /** Closes a command once its endpoint answered; only that endpoint, with that kind of answer. */
   async completeCommand(
     commandId: string,
     endpointUuid: string,
@@ -174,7 +172,6 @@ export class CommandsRepository {
     );
   }
 
-  /** Undefined, and logged, for a terminate row whose payload is corrupt: it is never sent. */
   private toCommand(row: CommandRow): Command | undefined {
     if (row.type === 'scan') {
       return { id: row.id, endpointUuid: row.endpoint_uuid, type: 'scan' };

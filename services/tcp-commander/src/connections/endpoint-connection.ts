@@ -12,15 +12,11 @@ export interface ConnectionHandlers {
 }
 
 export interface ConnectionLimits {
-  /** The connection is destroyed unless `helloReceived` is called within this time. */
   helloTimeoutMs: number;
-  /** The connection is destroyed after this long without traffic; 0 never destroys it. */
   idleTimeoutMs: number;
-  /** The connection is destroyed when a write is not taken by the device within this time. */
   stallTimeoutMs: number;
 }
 
-/** Above this many waiting tasks the socket stops reading; it reads again at half of it. */
 const MAX_PENDING_TASKS = 32;
 
 /** One endpoint device's TCP connection: its identity, its socket, its framing and task queue. */
@@ -80,11 +76,9 @@ export class EndpointConnection {
     }
   }
 
-  /** Tasks queued by `runInOrder` and not finished yet. */
   private pendingTasks = 0;
   private readonly helloDeadline: NodeJS.Timeout;
 
-  /** Stops the hello deadline: the connection said hello in time. */
   helloReceived(): void {
     clearTimeout(this.helloDeadline);
   }
@@ -114,9 +108,8 @@ export class EndpointConnection {
   }
 
   /**
-   * Resolves false instead of throwing when the connection can no longer be written to. A write the
-   * device does not take within the stall timeout (it stopped reading) destroys the socket, which
-   * fails the write, so the task waiting on it ends and the connection's slot is freed.
+   * A write the device does not take within the stall timeout (it stopped reading) destroys the
+   * socket, which fails the write, so the task waiting on it ends and the connection's slot is freed.
    */
   send(frame: WindowFrame): Promise<boolean> {
     if (this.socket.destroyed || !this.socket.writable) {
@@ -136,11 +129,7 @@ export class EndpointConnection {
     });
   }
 
-  /**
-   * Answers a frame Window will not take with an `error` frame; the connection stays open.
-   * Resolves once written, so a device that does not read its errors is paused by backpressure.
-   * Does nothing once the socket is gone.
-   */
+  /** Resolves once written, so a device that does not read its errors is paused by backpressure. */
   async reject(message: string): Promise<void> {
     if (this.closed) {
       return;
@@ -149,7 +138,7 @@ export class EndpointConnection {
     await this.send({ type: 'error', message });
   }
 
-  /** Like `reject`, then closes it: destroyed after 1 s, as `end()` waits for the device's FIN. */
+  /** Destroyed after 1 s, as `end()` waits for the device's FIN. */
   rejectAndClose(message: string): void {
     void this.reject(message);
     this.socket.end();

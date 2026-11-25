@@ -9,15 +9,8 @@ import { isoDateTimeSchema, MAX_SCAN_HASHES, scanResultSchema, uuidSchema } from
  * JSON object terminated by `\n` (newline-delimited JSON).
  */
 
-/**
- * Frames sent by an endpoint device, validated and normalised. Unlike the REST body, unknown
- * fields are ignored (z.object, not z.strictObject).
- *
- * - `hello` comes first and only once.
- * - `scan_result` has the REST report's fields except `endpointUuid`, known from `hello`. Its
- *   `commandId` is set when it answers a `scan` command, absent for a report sent on its own.
- * - `terminate_result` answers a `terminate` command: one final outcome per hash.
- */
+// Unlike the REST body, unknown fields are ignored (z.object, not z.strictObject). A
+// `scan_result` has no `commandId` when the endpoint sends it on its own.
 export const endpointFrameSchema = z.discriminatedUnion(
   'type',
   [
@@ -43,7 +36,6 @@ export const endpointFrameSchema = z.discriminatedUnion(
   { error: 'Unknown frame type' },
 );
 
-/** A frame sent by an endpoint device, as `endpointFrameSchema` returns it. */
 export type EndpointFrame = z.output<typeof endpointFrameSchema>;
 
 /** Frames sent by Window. */

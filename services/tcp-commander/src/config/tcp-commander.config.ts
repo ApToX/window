@@ -52,13 +52,9 @@ export const tcpCommanderConfig = registerAs('tcpCommander', () => {
     presenceLeaseMs: env.PRESENCE_LEASE_MS,
     /** Longest accepted frame; a longer line closes the connection. */
     maxFrameBytes: env.MAX_FRAME_BYTES,
-    /** A connection that has not said `hello` within this time is closed. */
     helloTimeoutMs: env.TCP_HELLO_TIMEOUT_MS,
-    /** A connection that sends nothing for this long is closed; 0 (the default) never closes it. */
     idleTimeoutMs: env.TCP_IDLE_TIMEOUT_MS,
-    /** Open TCP connections, with or without `hello`, above which new ones are refused. */
     maxConnections: env.TCP_MAX_CONNECTIONS,
-    /** A connection whose write the device does not take within this time is closed. */
     stallTimeoutMs: env.TCP_STALL_TIMEOUT_MS,
   };
 });
