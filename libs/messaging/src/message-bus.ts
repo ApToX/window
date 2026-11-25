@@ -172,9 +172,11 @@ export class MessageBus {
   async close(): Promise<void> {
     try {
       await this.consumer?.cancelAll();
-      await this.drain();
     } catch (error) {
       this.logger.warn(`Could not stop consuming cleanly: ${String(error)}`);
+    }
+    try {
+      await this.drain();
     } finally {
       // Closes the channels too.
       await this.connection?.close();
@@ -283,13 +285,19 @@ export class MessageBus {
     });
   }
 
-  /** Waits for the wrapper's channel, failing instead of hanging when its setup fails. */
+  /**
+   * Waits for the wrapper's channel, failing instead of hanging when the broker refuses its setup
+   * (an AMQP reply code, such as 406 for a queue declared with other arguments). Any other error,
+   * such as a declare cut off by a dropped connection, clears on the next reconnect.
+   */
   private connected(wrapper: ChannelWrapper, name: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const fail = (error: unknown) => {
-        reject(new Error(`RabbitMQ ${name} channel setup failed: ${String(error)}`));
+        if (typeof (error as { code?: unknown } | undefined)?.code === 'number') {
+          reject(new Error(`RabbitMQ ${name} channel setup failed: ${String(error)}`));
+        }
       };
-      wrapper.once('error', fail);
+      wrapper.on('error', fail);
       wrapper.waitForConnect().then(() => {
         wrapper.off('error', fail);
         resolve();

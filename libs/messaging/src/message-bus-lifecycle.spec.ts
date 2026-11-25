@@ -183,6 +183,24 @@ describe('MessageBus.start', () => {
     expect(connection.close).toHaveBeenCalled();
   });
 
+  it('keeps waiting through a setup error that a reconnect clears', async () => {
+    // amqplib rejects a declare in flight with a plain Error when the connection drops.
+    setupError = new Error('Channel ended, no reply will be forthcoming');
+    const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger });
+
+    let settled = false;
+    void bus.start().then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await vi.waitFor(() => expect(logger.error).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(settled).toBe(false);
+    expect(connection.close).not.toHaveBeenCalled();
+  });
+
   it('logs a channel error raised after start instead of crashing on it', async () => {
     const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger });
@@ -231,6 +249,25 @@ describe('MessageBus.close', () => {
     await closing;
 
     expect(order).toEqual(['cancel', 'ack', 'close']);
+  });
+
+  it('still waits for deliveries in flight when cancelling the consumers fails', async () => {
+    const order: string[] = [];
+    let finish!: () => void;
+    const { bus, consumer } = await startConsumer(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    consumer.cancelAll.mockRejectedValue(new Error('Channel closed'));
+    consumer.ack.mockImplementation(() => order.push('ack'));
+    connection.close.mockImplementation(async () => void order.push('close'));
+    consumer.deliver(delivery());
+
+    const closing = bus.close();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    finish();
+    await closing;
+
+    expect(order).toEqual(['ack', 'close']);
   });
 
   it('closes the connection even when cancelling the consumers fails', async () => {
