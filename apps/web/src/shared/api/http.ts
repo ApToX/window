@@ -1,5 +1,5 @@
 const BASE_URL = '/api';
-const TIMEOUT_MS = 15_000;
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 /** A non-2xx API response, carrying the server's validation or error message. */
 export class ApiError extends Error {
@@ -42,12 +42,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
-        : AbortSignal.timeout(TIMEOUT_MS),
+        ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     data = await readJson(response);
   } catch (error) {
-    // The caller's own abort (a cancelled query) stays an AbortError.
+    // Only the timeout is mapped; any other error is rethrown as is.
     throw error instanceof DOMException && error.name === 'TimeoutError'
       ? new RequestTimeoutError()
       : error;

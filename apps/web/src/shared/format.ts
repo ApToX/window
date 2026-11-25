@@ -17,7 +17,7 @@ export function formatDateTime(time: string | number): string {
 
 /** "3 minutes ago", "in 2 hours". */
 export function formatRelative(iso: string, now = Date.now()): string {
-  // Truncated, so a time less than a second ahead (useNow's clock lags up to 1 s) reads "now".
+  // Clamp future timestamps to "now" when they are less than one second ahead.
   const seconds = Math.trunc((new Date(iso).getTime() - now) / 1000);
   const [unit, size] = UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? ['second', 1];
   return relative.format(Math.round(seconds / size), unit);

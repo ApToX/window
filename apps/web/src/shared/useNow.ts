@@ -4,7 +4,6 @@ const TICK_MS = 30_000;
 /** How long one reading of the clock is reused, so React sees a stable snapshot. */
 const RESOLUTION_MS = 1_000;
 
-// One timer for every component that shows a time relative to now, running while any is mounted.
 const listeners = new Set<() => void>();
 let now = Date.now();
 let timer: ReturnType<typeof setInterval> | undefined;

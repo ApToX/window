@@ -40,7 +40,6 @@ export function CopyButton({ value, label }: CopyButtonProps) {
           )}
         </IconButton>
       </LazyTooltip>
-      {/* Always rendered, so screen readers announce the result when it appears. */}
       <Box component="span" role="status" sx={visuallyHidden}>
         {result}
       </Box>

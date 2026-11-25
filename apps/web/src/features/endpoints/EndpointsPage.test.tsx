@@ -131,8 +131,17 @@ describe('EndpointsPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(HASH)).toBeInTheDocument();
     expect(within(dialog).getByText('Eliminated')).toBeInTheDocument();
-    // A paragraph is not allowed inside a heading.
-    const title = within(dialog).getByRole('heading', { name: /Detected threats/ });
+  });
+
+  it('names the endpoint in the dialog title without a paragraph inside the heading', async () => {
+    mockEndpointsApi();
+    const { user } = renderWithProviders(<EndpointsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Show 1 threat' }));
+
+    const title = within(await screen.findByRole('dialog')).getByRole('heading', {
+      name: /Detected threats/,
+    });
     expect(title).toHaveTextContent(UUID);
     expect(title.querySelector('p')).toBeNull();
   });

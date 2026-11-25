@@ -26,7 +26,6 @@ export function ConfirmDialog({
   onClose,
 }: ConfirmDialogProps) {
   return (
-    // Stays open while its action runs, so the outcome is seen where it was asked for.
     <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth>
       <DialogTitle>{title}</DialogTitle>
       <DialogContent>
