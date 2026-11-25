@@ -126,7 +126,8 @@ demo hashes. The endpoint simulator uses the same five, so its reports produce t
   unchanged list too. At 1M hashes a read takes 5–9 s, and building the `Set` blocks the event loop
   for 2–11 s, pausing verdicts and HTTP meanwhile. An add or delete then outlasts api-gateway's 10 s
   timeout: the change commits, but the UI gets `502`. Verdicts stay correct, and no message is
-  lost.
+  lost. The read also runs under `PgDatabase`'s 30 s query timeout (`queryTimeoutMs`); a list large
+  enough to exceed it fails every reload, so raise the timeout before that size (a follow-up).
 - **Next steps** (no decision yet, [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12): a version number checked before each read
   (makes the timer nearly free), the version in the broadcast, answering a change without waiting
   for the reload, a bulk import endpoint, an incremental change log. Beyond a few million hashes:

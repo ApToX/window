@@ -7,12 +7,16 @@ export interface Migration {
 }
 
 export interface MigrateOptions {
-  /** How long to wait for another instance that is migrating the same schema. Default 20 s. */
+  /**
+   * How long to wait for another instance that is migrating the same schema. Default 10 min: the
+   * waiter holds no table locks, and giving up early only crash-loops it behind a long migration.
+   */
   lockTimeoutMs?: number;
   /**
    * How long one migration statement may wait for a table lock, e.g. one a running instance holds.
-   * Default 60 s: a DDL statement waiting for its lock queues every later query on that table, so
-   * it fails (and the service restarts) instead of stalling the runtime indefinitely.
+   * Default 15 s, below the runtime's 30 s statement timeout: a DDL statement waiting for its lock
+   * queues every later query on that table, so it fails (the service restarts and retries) before
+   * those queries time out.
    */
   tableLockTimeoutMs?: number;
 }
@@ -34,10 +38,10 @@ export async function migrate(
 ): Promise<string[]> {
   assertIdentifier(schema);
   assertStrictlyIncreasingIds(migrations);
-  const lockTimeoutMs = positiveInteger('lockTimeoutMs', options.lockTimeoutMs ?? 20_000);
+  const lockTimeoutMs = positiveInteger('lockTimeoutMs', options.lockTimeoutMs ?? 600_000);
   const tableLockTimeoutMs = positiveInteger(
     'tableLockTimeoutMs',
-    options.tableLockTimeoutMs ?? 60_000,
+    options.tableLockTimeoutMs ?? 15_000,
   );
 
   return db.transaction(async (tx) => {
