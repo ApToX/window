@@ -19,20 +19,33 @@ export interface Database extends Queryable {
 export interface PgDatabaseOptions {
   maxConnections?: number;
   connectTimeoutMs?: number;
+  /**
+   * Longest a statement may run: the server cancels it (SQLSTATE 57014), and a server that does
+   * not answer at all fails the query shortly after (`Query read timeout`). Default 30 s.
+   */
+  queryTimeoutMs?: number;
   logger?: Pick<Console, 'warn'>;
 }
+
+/** Client-side backstop after the server-side `statement_timeout`, for a server that went silent. */
+const QUERY_READ_TIMEOUT_GRACE_MS = 5_000;
 
 /** `Database` over a `pg` connection pool. */
 export class PgDatabase implements Database {
   private readonly pool: pg.Pool;
+  private closing?: Promise<void>;
 
   constructor(connectionString: string, options: PgDatabaseOptions = {}) {
     const logger = options.logger ?? console;
+    const queryTimeoutMs = options.queryTimeoutMs ?? 30_000;
     this.pool = new pg.Pool({
       connectionString,
       max: options.maxConnections ?? 10,
       // Without a limit, connecting to an unreachable host waits for the OS TCP timeout (minutes).
       connectionTimeoutMillis: options.connectTimeoutMs ?? 10_000,
+      // A stuck query must not hold a connection (and its locks) forever.
+      statement_timeout: queryTimeoutMs,
+      query_timeout: queryTimeoutMs + QUERY_READ_TIMEOUT_GRACE_MS,
     });
     // An idle connection the server dropped (a Postgres restart) is discarded by the pool and the
     // next query opens a new one. Without a listener, this event crashes the process.
@@ -60,8 +73,13 @@ export class PgDatabase implements Database {
     };
     client.on('error', rememberConnectionError);
 
+    // Once released, the connection may serve someone else's transaction: a leaked `tx` must not.
+    let finished = false;
     const tx: Queryable = {
       query: async <R>(sql: string, params?: unknown[]) => {
+        if (finished) {
+          throw new Error('Cannot query: the transaction already ended');
+        }
         const result = await client.query(sql, params);
         return toQueryResult<R>(result);
       },
@@ -77,6 +95,7 @@ export class PgDatabase implements Database {
       rolledBack = await rollbackQuietly(client);
       throw connectionError ?? error;
     } finally {
+      finished = true;
       client.off('error', rememberConnectionError);
       // A connection that broke, or whose transaction may still be open, must not be reused:
       // `release(true)` destroys it instead of returning it to the pool.
@@ -85,8 +104,10 @@ export class PgDatabase implements Database {
     }
   }
 
-  async close(): Promise<void> {
-    await this.pool.end();
+  /** Ends the pool; safe to call again (pg throws on a second `end()`). */
+  close(): Promise<void> {
+    this.closing ??= this.pool.end();
+    return this.closing;
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -108,7 +129,8 @@ function toQueryResult<T>(result: pg.QueryResult): QueryResult<T> {
   return { rows: result.rows as T[], rowCount: result.rowCount ?? 0 };
 }
 
-const SQL_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
+/** At most 63 bytes: Postgres silently truncates longer names. */
+const SQL_IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** Guards schema names, which are interpolated into SQL because they cannot be parameters. */
 export function assertIdentifier(name: string): string {
