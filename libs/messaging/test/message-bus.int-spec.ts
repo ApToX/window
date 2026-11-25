@@ -90,8 +90,8 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
   }, 20_000);
 
   /**
-   * Takes this test's message out of the parking queue, which other runs or a dev stack may share:
-   * any other message stays unacknowledged, so closing the connection puts it back.
+   * Other runs or a dev stack may share the parking queue: any other message stays
+   * unacknowledged, so closing the connection puts it back.
    */
   async function waitForParked(scanId: string): Promise<boolean> {
     const connection = await amqplib.connect(url!);

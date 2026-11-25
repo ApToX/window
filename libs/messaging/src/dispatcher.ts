@@ -25,8 +25,8 @@ export class NonRetryableError extends Error {
 export const RETRY_COUNT_HEADER = 'x-window-retry-count';
 
 /**
- * Largest body parsed; a bigger one is parked unread. Twice the biggest valid event (api-gateway
- * accepts 2 MB bodies), so only a broken or hostile producer reaches it.
+ * Twice the biggest valid event (api-gateway accepts 2 MB bodies), so only a broken or hostile
+ * producer reaches it.
  */
 export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
@@ -56,7 +56,6 @@ export interface DeliveryChannel {
   retry(message: ConsumeMessage, attempt: number): Promise<void>;
 }
 
-/** `dropped`: a broadcast that failed; its queue has no parking queue, so rejecting discards it. */
 export type Outcome = 'acked' | 'retried' | 'parked' | 'requeued' | 'dropped';
 
 /**
@@ -74,13 +73,12 @@ export class Dispatcher {
     logger: BusLogger,
     /** Failures that mean a dependency is down: retried without using up `maxRetries`. */
     private readonly isDependencyOutage: (error: unknown) => boolean = () => false,
-    /** For broadcast queues, which have no parking queue: a failure is dropped, not parked. */
+    /** Broadcast queues have no parking queue, so rejecting a failure discards it. */
     private readonly dropFailures = false,
   ) {
     this.logger = neverThrowing(logger);
   }
 
-  /** Settles the delivery. Never rejects: an unexpected failure requeues the message. */
   dispatch(message: ConsumeMessage): Promise<Outcome> {
     const outcome = this.settle(message).catch((error: unknown) => {
       this.logger.error(`Could not settle ${labelOf(message)}; requeueing it`, String(error));
@@ -96,7 +94,6 @@ export class Dispatcher {
     return outcome;
   }
 
-  /** Resolves once every delivery dispatched so far has settled; for a graceful shutdown. */
   async idle(): Promise<void> {
     await Promise.all(this.inFlight);
   }
@@ -162,8 +159,8 @@ export class Dispatcher {
     try {
       await this.channel.retry(message, nextAttempt);
     } catch (retryError) {
-      // The broker refused or did not confirm the copy; leave the original where it is. Requeued at
-      // once it would be redelivered at once, a hot loop that uses up x-delivery-limit.
+      // Requeued at once, the original would be redelivered at once: a hot loop that uses up
+      // x-delivery-limit.
       this.logger.error(`${label}: could not schedule a retry`, String(retryError));
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
       this.channel.nack(message, false, true);
@@ -208,7 +205,7 @@ function labelOf(message: ConsumeMessage): string {
   return `${routingKey} ${message.properties.messageId ?? ''}`.trim();
 }
 
-/** A logger that cannot throw, so logging never stops a delivery from being settled. */
+/** Logging must never stop a delivery from being settled. */
 function neverThrowing(logger: BusLogger): BusLogger {
   const guard =
     (write: (message: string, trace?: string) => void) => (message: string, trace?: string) => {

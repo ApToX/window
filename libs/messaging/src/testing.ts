@@ -41,7 +41,6 @@ export class FakeMessageBus implements BusSurface {
     this.broadcastHandlers.set(routingKey, validated(routingKey, handler));
   }
 
-  /** Records the message. An invalid payload throws, as on the real bus. */
   async publish<K extends RoutingKey>(
     routingKey: K,
     payload: EventMap[K],
@@ -51,7 +50,7 @@ export class FakeMessageBus implements BusSurface {
     this.published.push({ routingKey, payload, options });
   }
 
-  /** Runs the handler registered for the key on the payload sent as JSON, as the bus does. */
+  /** Through JSON, as on the real bus: serialization can change what the schema sees. */
   async deliver<K extends RoutingKey>(
     routingKey: K,
     payload: EventMap[K],

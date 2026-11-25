@@ -44,7 +44,7 @@ export interface MessageBusOptions {
   logger?: BusLogger;
 }
 
-/** How long `close` waits for deliveries in flight; the broker redelivers what is left. */
+/** The broker redelivers whatever is still in flight after this. */
 const SHUTDOWN_DRAIN_MS = 5_000;
 
 export interface PublishOptions {
@@ -67,7 +67,6 @@ export class MessageBus {
   private readonly broadcastHandlers = new Map<string, MessageHandler>();
   private readonly logger: BusLogger;
   private readonly dispatchers: Dispatcher[] = [];
-  /** Channels not open and set up: before the first connect, and from a close to the next connect. */
   private readonly channelsDown = new Set<string>();
 
   constructor(private readonly options: MessageBusOptions) {
@@ -166,12 +165,10 @@ export class MessageBus {
     });
   }
 
-  /** True while the connection to RabbitMQ and its channels are up; for readiness checks. */
   isConnected(): boolean {
     return (this.connection?.isConnected() ?? false) && this.channelsDown.size === 0;
   }
 
-  /** Stops consuming, waits for deliveries in flight, then closes every channel and the connection. */
   async close(): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     // One limit for both steps: cancelling hangs on a half-open connection until the heartbeat fails.
@@ -273,10 +270,10 @@ export class MessageBus {
   }
 
   /**
-   * Logs the wrapper's errors (a failed setup, such as a queue declared with other arguments),
-   * which would otherwise be unhandled 'error' events, and tracks for readiness whether its channel
-   * is open and set up. A channel the broker closes needs no reopening here: amqplib escalates the
-   * unhandled channel error to the connection, and amqp-connection-manager reconnects.
+   * Unlistened, the wrapper's errors (a failed setup, such as a queue declared with other
+   * arguments) would be unhandled 'error' events. A channel the broker closes needs no reopening
+   * here: amqplib escalates the unhandled channel error to the connection, and
+   * amqp-connection-manager reconnects.
    */
   private async watch(wrapper: ChannelWrapper, name: string): Promise<void> {
     this.channelsDown.add(name);
@@ -291,9 +288,9 @@ export class MessageBus {
   }
 
   /**
-   * Waits for the wrapper's channel and fails on any setup error (a broker reply such as 406 for a
-   * queue declared with other arguments, or a client-side throw, after which the library still
-   * connects), except one caused by the connection dropping: the reconnect clears that.
+   * Watches 'error' because the library still connects after a failed setup (a 406 for a queue
+   * declared with other arguments, or a client-side throw). An error from the connection dropping
+   * is ignored: the reconnect clears it.
    */
   private connected(wrapper: ChannelWrapper, name: string): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -311,7 +308,6 @@ export class MessageBus {
     });
   }
 
-  /** Cancels the consumers, then waits for every delivery in flight to settle. */
   private async stopConsuming(): Promise<void> {
     try {
       await this.consumer?.cancelAll();
@@ -341,7 +337,6 @@ function isBrokerHeader(name: string): boolean {
   );
 }
 
-/** amqplib's errors for a call cut off by a closing channel or connection. */
 function isCutOffByDisconnect(error: unknown): boolean {
   const { name, message } = (error ?? {}) as { name?: unknown; message?: unknown };
   return (

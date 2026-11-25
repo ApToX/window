@@ -28,9 +28,8 @@ export function assertBroadcast(routingKey: RoutingKey): void {
 }
 
 /**
- * Throws unless the payload matches its routing key's schema; for publishing. A
- * `NonRetryableError`: the bug is in the producer, so a handler parks at once and a caller can tell
- * it from a broker outage.
+ * A `NonRetryableError`: the bug is in the producer, so a handler parks at once and a caller can
+ * tell it from a broker outage.
  */
 export function assertValidPayload(routingKey: RoutingKey, payload: unknown): void {
   const result = EVENT_SCHEMAS[routingKey].safeParse(payload);

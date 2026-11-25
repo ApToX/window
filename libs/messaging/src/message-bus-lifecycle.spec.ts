@@ -4,14 +4,12 @@ import { EVENT_SCHEMAS, QUEUE, ROUTING_KEY, type ScanAnalyzedEvent } from '@wind
 import { type BusLogger, NonRetryableError, RETRY_COUNT_HEADER } from './dispatcher.js';
 import { MessageBus } from './message-bus.js';
 
-/** An amqplib channel: 'close' when the broker or the client closes it. */
 class FakeChannel extends EventEmitter {
   assertExchange = vi.fn(async () => {});
   assertQueue = vi.fn(async () => {});
   bindQueue = vi.fn(async () => {});
 }
 
-/** amqp-connection-manager's ChannelWrapper, driven by hand. */
 class FakeWrapper extends EventEmitter {
   channel?: FakeChannel;
   readonly setups: ((channel: FakeChannel) => unknown)[] = [];
@@ -45,9 +43,8 @@ class FakeWrapper extends EventEmitter {
   }
 
   /**
-   * Opens a channel like a (re)connect: every setup runs on it. A failed setup emits 'error'; like
-   * the library, it then emits 'connect' anyway unless the error closed the channel (a broker reply
-   * code, or the connection dropping).
+   * Like the library, a failed setup emits 'error' and then 'connect' anyway, unless the error
+   * closed the channel (a broker reply code, or the connection dropping).
    */
   async waitForConnect(): Promise<void> {
     if (this.channel) {
