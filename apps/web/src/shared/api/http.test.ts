@@ -39,4 +39,19 @@ describe('request', () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 400, message: 'hash must match; too long' });
   });
+
+  it('says when to try again after the rate limit refused a change', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json(
+        { statusCode: 429, message: 'Too many requests, retry later' },
+        { status: 429, headers: { 'retry-after': '42' } },
+      ),
+    );
+
+    const error = await request('/things', { method: 'POST' }).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      status: 429,
+      message: 'too many changes right now, try again in 42 s',
+    });
+  });
 });
