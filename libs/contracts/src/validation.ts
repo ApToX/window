@@ -25,7 +25,7 @@ export const MAX_SCAN_HASHES = 10_000;
 const ISO_DATE_TIME_WITH_OFFSET =
   /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/i;
 
-/** How far ahead an endpoint may say it will contact Window next; a later time would keep it Active. */
+/** How far ahead `nextExpectedAt` may be; a later time is clamped to it, so it cannot keep an endpoint Active. */
 export const MAX_NEXT_EXPECTED_DAYS = 30;
 
 /** An RFC 9562 UUID, lowercased. */
