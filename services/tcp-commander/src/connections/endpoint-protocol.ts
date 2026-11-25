@@ -2,9 +2,9 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
-  hashSchema,
   nextExpectedAtSchema,
   scanResultSchema,
+  storedHashSchema,
   uuidSchema,
 } from '@window/contracts';
 import { z } from 'zod';
@@ -58,7 +58,8 @@ const endpointFrameSchema = z.discriminatedUnion(
       scanId: uuidSchema,
       results: z.array(
         z.object({
-          hash: hashSchema,
+          // A terminate may name a hash stored before HASH_PATTERN was narrowed.
+          hash: storedHashSchema,
           status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
         }),
       ),

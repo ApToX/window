@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HASH_PATTERN, normalizeHashes, type ScanResult } from './scan.js';
+import { HASH_PATTERN, normalizeHashes, type ScanResult, STORED_HASH_PATTERN } from './scan.js';
 
 /** One message per problem, prefixed with its field path (`hashes 0 must be …`), as the API returns them. */
 export function issueMessages(error: z.ZodError): string[] {
@@ -37,6 +37,12 @@ export const hashSchema = z
   .regex(HASH_PATTERN, { error: 'must be a hex hash of 32, 40, 56, 64, 96 or 128 characters' })
   .toLowerCase();
 
+/** A hash Window may already hold (STORED_HASH_PATTERN), lowercased. */
+export const storedHashSchema = z
+  .string()
+  .regex(STORED_HASH_PATTERN, { error: 'must be a 32-128 character hex hash' })
+  .toLowerCase();
+
 const FIRST_STORABLE_TIME = Date.parse('0001-01-01T00:00:00Z');
 
 /**
@@ -63,11 +69,14 @@ export const isoDateTimeSchema = z
   .refine(isRealDate, { error: 'must be a valid date' })
   .transform((value) => new Date(value).toISOString());
 
-/** `nextExpectedAt` of a report or TCP frame: a date at most MAX_NEXT_EXPECTED_DAYS ahead. */
-export const nextExpectedAtSchema = isoDateTimeSchema.refine(
-  (value) => Date.parse(value) <= Date.now() + MAX_NEXT_EXPECTED_DAYS * 24 * 60 * 60 * 1000,
-  { error: `must be at most ${MAX_NEXT_EXPECTED_DAYS} days ahead` },
-);
+/**
+ * `nextExpectedAt` of a report or TCP frame. A later time is clamped to MAX_NEXT_EXPECTED_DAYS
+ * ahead rather than refused, so the report, hello or elimination result is not lost over it.
+ */
+export const nextExpectedAtSchema = isoDateTimeSchema.transform((value) => {
+  const latest = Date.now() + MAX_NEXT_EXPECTED_DAYS * 24 * 60 * 60 * 1000;
+  return Date.parse(value) > latest ? new Date(latest).toISOString() : value;
+});
 
 /**
  * A scan report: the body of `POST /scan-results`, which rejects unknown fields. The TCP

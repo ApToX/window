@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CommunicationType, FINAL_ELIMINATION_STATUSES } from './endpoint.js';
 import { type EventMap, ROUTING_KEY, type RoutingKey } from './messaging.js';
 import type { EliminationResult } from './scan.js';
-import { hashSchema, isoDateTimeSchema, MAX_SCAN_HASHES, uuidSchema } from './validation.js';
+import { isoDateTimeSchema, MAX_SCAN_HASHES, storedHashSchema, uuidSchema } from './validation.js';
 
 /** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
 export interface ScanReceivedEvent {
@@ -100,8 +100,9 @@ export interface HashesUpdatedEvent {
   changedAt: string;
 }
 
-// Every hash list in an event comes from one scan report.
-const hashListSchema = z.array(hashSchema).max(MAX_SCAN_HASHES);
+// Every hash list in an event comes from one scan report. The loose pattern lets events about a
+// hash stored before HASH_PATTERN was narrowed still be delivered.
+const hashListSchema = z.array(storedHashSchema).max(MAX_SCAN_HASHES);
 
 /** Most connections one `connections.present` lists; tcp-commander splits a larger set over several events. */
 export const MAX_PRESENT_CONNECTIONS = 10_000;
@@ -146,7 +147,9 @@ export const EVENT_SCHEMAS = {
     commandId: uuidSchema,
     scanId: uuidSchema,
     endpointUuid: uuidSchema,
-    results: z.array(z.object({ hash: hashSchema, status: z.enum(FINAL_ELIMINATION_STATUSES) })),
+    results: z
+      .array(z.object({ hash: storedHashSchema, status: z.enum(FINAL_ELIMINATION_STATUSES) }))
+      .max(MAX_SCAN_HASHES),
     receivedAt: isoDateTimeSchema,
     nextExpectedAt: isoDateTimeSchema.optional(),
   }),

@@ -64,15 +64,10 @@ describe('scanResultSchema', () => {
       expect(result.success).toBe(true);
     });
 
-    it(`rejects a time more than ${MAX_NEXT_EXPECTED_DAYS} days ahead`, () => {
-      const result = scanResultSchema.safeParse({
-        ...report,
-        nextExpectedAt: '2026-12-02T10:00:01Z',
-      });
+    it(`clamps a time more than ${MAX_NEXT_EXPECTED_DAYS} days ahead to that bound`, () => {
+      const parsed = scanResultSchema.parse({ ...report, nextExpectedAt: '9999-12-31T00:00:00Z' });
 
-      expect(result.error?.issues.map((issue) => issue.message)).toEqual([
-        `must be at most ${MAX_NEXT_EXPECTED_DAYS} days ahead`,
-      ]);
+      expect(parsed.nextExpectedAt).toBe('2026-12-02T10:00:00.000Z');
     });
   });
 

@@ -40,6 +40,32 @@ describe('event payload limits', () => {
     expect(result.success).toBe(false);
   });
 
+  it('accepts a hash stored before only standard lengths were accepted', () => {
+    const result = EVENT_SCHEMAS[ROUTING_KEY.ThreatsDetected].safeParse({
+      commandId: uuid,
+      scanId: uuid,
+      endpointUuid: uuid,
+      hashes: ['a'.repeat(50)],
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects more elimination results than one scan report may carry', () => {
+    const result = EVENT_SCHEMAS[ROUTING_KEY.EliminationReported].safeParse({
+      commandId: uuid,
+      scanId: uuid,
+      endpointUuid: uuid,
+      results: Array.from({ length: MAX_SCAN_HASHES + 1 }, (_, i) => ({
+        hash: i.toString(16).padStart(32, '0'),
+        status: 'eliminated',
+      })),
+      receivedAt: at,
+    });
+
+    expect(result.success).toBe(false);
+  });
+
   it('rejects a connections.present listing more than MAX_PRESENT_CONNECTIONS', () => {
     const connection = { endpointUuid: uuid, connectionId: uuid };
 

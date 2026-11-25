@@ -29,11 +29,11 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 
 | File | Exports |
 | --- | --- |
-| `src/endpoint.ts` | `EndpointState` (active, unstable, inactive), `CommunicationType` (REST, TCP), `EliminationStatus` (pending, eliminated, failed); API models `EndpointSummary`, `Threat`, `MaliciousHash`, `ScanCommandResult`, `Page<T>`; `ENDPOINT_SORT_FIELDS`, `EndpointSortField`, `SortDirection`; limits shared by services and UI: `MAX_ENDPOINT_PAGE_SIZE` (100), `MAX_MALICIOUS_HASH_PAGE_SIZE` (500), `MAX_HASH_DESCRIPTION_LENGTH` (500) |
-| `src/scan.ts` | `ScanResult` (REST body), `EliminationResult`, `HASH_PATTERN`, `normalizeHashes`, `toScanReceivedEvent`, `scanReceivedMessageId` |
+| `src/endpoint.ts` | `EndpointState` (active, unstable, inactive), `CommunicationType` (REST, TCP), `EliminationStatus` (pending, eliminated, failed); API models `EndpointSummary`, `Threat`, `MaliciousHash`, `ScanCommandResult`, `Page<T>`; `ENDPOINT_SORT_FIELDS`, `EndpointSortField`, `SortDirection`; limits shared by the services: `MAX_ENDPOINT_PAGE_SIZE` (100), `MAX_MALICIOUS_HASH_PAGE_SIZE` (500), `MAX_HASH_DESCRIPTION_LENGTH` (500) |
+| `src/scan.ts` | `ScanResult` (REST body), `EliminationResult`, `HASH_PATTERN`, `STORED_HASH_PATTERN`, `normalizeHashes`, `toScanReceivedEvent`, `scanReceivedMessageId` |
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `EndpointFrame` (endpoint → Window), `WindowFrame` (Window → endpoint) |
-| `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema`, `isoDateTimeSchema`, `nextExpectedAtSchema` (at most `MAX_NEXT_EXPECTED_DAYS`, 30, ahead); `MAX_SCAN_HASHES` (10,000) |
+| `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema` (new hashes: `HASH_PATTERN`), `storedHashSchema` (any hash Window may hold, `STORED_HASH_PATTERN`; events and `terminate_result`), `isoDateTimeSchema`, `nextExpectedAtSchema` (clamped to `MAX_NEXT_EXPECTED_DAYS`, 30, ahead); `MAX_SCAN_HASHES` (10,000) |
 | `src/events.ts` | One payload interface per event (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`) next to `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it. Hash lists hold at most `MAX_SCAN_HASHES`; `connections.present` lists at most `MAX_PRESENT_CONNECTIONS` (10,000), tcp-commander splits a larger set |
 
 ## Messaging topology defined here

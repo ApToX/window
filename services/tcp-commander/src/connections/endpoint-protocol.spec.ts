@@ -71,6 +71,38 @@ describe('parseEndpointFrame', () => {
     ).toMatchObject({ nextExpectedAt: '2026-11-02T10:05:00.000Z' });
   });
 
+  it('clamps a next expected time more than 30 days ahead instead of refusing the frame', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-02T10:00:00Z') });
+    try {
+      expect(
+        parseEndpointFrame(
+          JSON.stringify({
+            type: 'hello',
+            endpointUuid: UUID,
+            nextExpectedAt: '9999-12-31T00:00:00Z',
+          }),
+        ),
+      ).toMatchObject({ nextExpectedAt: '2026-12-02T10:00:00.000Z' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('accepts a terminate result for a hash stored before only standard lengths were accepted', () => {
+    const legacy = 'a'.repeat(50);
+
+    expect(
+      parseEndpointFrame(
+        JSON.stringify({
+          type: 'terminate_result',
+          commandId: UUID,
+          scanId: UUID,
+          results: [{ hash: legacy, status: 'eliminated' }],
+        }),
+      ),
+    ).toMatchObject({ results: [{ hash: legacy, status: 'eliminated' }] });
+  });
+
   it.each([
     ['not json', 'not valid JSON'],
     [JSON.stringify({ type: 'hello', endpointUuid: 'nope' }), 'endpointUuid must be a UUID'],
@@ -102,10 +134,6 @@ describe('parseEndpointFrame', () => {
     [
       JSON.stringify({ type: 'hello', endpointUuid: UUID, nextExpectedAt: '2026-11-02T10:05:00' }),
       'timezone offset',
-    ],
-    [
-      JSON.stringify({ type: 'hello', endpointUuid: UUID, nextExpectedAt: '9999-12-31T00:00:00Z' }),
-      'nextExpectedAt must be at most 30 days ahead',
     ],
     [
       JSON.stringify({
