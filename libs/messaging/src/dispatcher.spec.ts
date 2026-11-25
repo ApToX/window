@@ -234,6 +234,28 @@ describe('Dispatcher', () => {
 
     await expect(dispatcher.dispatch(msg)).resolves.toBe('requeued');
     expect(channel.nack).toHaveBeenCalledWith(msg, false, true);
+    // The handler succeeded: a failed ack must not spend an attempt or queue a retry copy.
+    expect(channel.retry).not.toHaveBeenCalled();
+  });
+
+  it('requeues at once, not after the retry delay, when the ack after a retry copy fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const { channel, dispatcher } = setup(() => Promise.reject(new Error('db down')));
+      channel.ack.mockImplementation(() => {
+        throw new Error('Channel closed');
+      });
+      const msg = message('{}');
+
+      const outcome = dispatcher.dispatch(msg);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(channel.retry).toHaveBeenCalledTimes(1);
+      expect(channel.nack).toHaveBeenCalledWith(msg, false, true);
+      await expect(outcome).resolves.toBe('requeued');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reports when every delivery in flight has settled', async () => {

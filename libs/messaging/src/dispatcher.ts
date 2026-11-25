@@ -126,11 +126,12 @@ export class Dispatcher {
 
     try {
       await handler(payload, { routingKey, messageId: message.properties.messageId, attempt });
-      this.channel.ack(message);
-      return 'acked';
     } catch (error) {
       return this.settleFailedDelivery(message, label, attempt, error);
     }
+    // Outside the try: a failed ack is not a failed handler (dispatch requeues it).
+    this.channel.ack(message);
+    return 'acked';
   }
 
   /** Parks, retries, or (when even the retry cannot be scheduled) requeues a failed delivery. */
@@ -160,7 +161,6 @@ export class Dispatcher {
 
     try {
       await this.channel.retry(message, nextAttempt);
-      this.channel.ack(message);
     } catch (retryError) {
       // The broker refused or did not confirm the copy; leave the original where it is. Requeued at
       // once it would be redelivered at once, a hot loop that uses up x-delivery-limit.
@@ -169,6 +169,7 @@ export class Dispatcher {
       this.channel.nack(message, false, true);
       return 'requeued';
     }
+    this.channel.ack(message);
 
     if (isOutage) {
       this.logger.warn(
