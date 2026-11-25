@@ -2,6 +2,7 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
+  MAX_SCAN_HASHES,
   nextExpectedAtSchema,
   scanResultSchema,
   storedHashSchema,
@@ -56,13 +57,16 @@ const endpointFrameSchema = z.discriminatedUnion(
       type: z.literal('terminate_result'),
       commandId: uuidSchema,
       scanId: uuidSchema,
-      results: z.array(
-        z.object({
-          // A terminate may name a hash stored before HASH_PATTERN was narrowed.
-          hash: storedHashSchema,
-          status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
-        }),
-      ),
+      results: z
+        .array(
+          z.object({
+            // A terminate may name a hash stored before HASH_PATTERN was narrowed.
+            hash: storedHashSchema,
+            status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
+          }),
+        )
+        // elimination.reported holds at most this many, so refuse more here, not after the ack.
+        .max(MAX_SCAN_HASHES, { error: `must hold at most ${MAX_SCAN_HASHES} results` }),
       nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
   ],
