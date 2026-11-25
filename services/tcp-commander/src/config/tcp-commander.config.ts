@@ -56,7 +56,7 @@ export const tcpCommanderConfig = registerAs('tcpCommander', () => {
     idleTimeoutMs: env.TCP_IDLE_TIMEOUT_MS,
     /** Open TCP connections, with or without `hello`, above which new ones are refused. */
     maxConnections: env.TCP_MAX_CONNECTIONS,
-    /** A connection whose frame handling or write takes longer than this is closed. */
+    /** A connection whose write the device does not take within this time is closed. */
     stallTimeoutMs: env.TCP_STALL_TIMEOUT_MS,
   };
 });

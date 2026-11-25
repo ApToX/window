@@ -67,7 +67,7 @@ describe('EndpointConnection', () => {
     expect(socket.pause).toHaveBeenCalled();
   });
 
-  it('destroys a connection whose reply is not written out within the stall timeout', async () => {
+  it('destroys a connection whose write is not taken within the stall timeout', async () => {
     vi.useFakeTimers();
     const { socket, connection } = open((connection) => connection.reject('bad frame'));
     connection.helloReceived();
@@ -78,6 +78,17 @@ describe('EndpointConnection', () => {
     await vi.advanceTimersByTimeAsync(1);
 
     expect(socket.destroy).toHaveBeenCalled();
+  });
+
+  it('keeps a connection while its frame waits on a slow dependency, not on the device', async () => {
+    vi.useFakeTimers();
+    const { socket, connection } = open(() => new Promise<void>(() => undefined));
+    connection.helloReceived();
+    socket.emit('data', Buffer.from('{}\n'));
+
+    await vi.advanceTimersByTimeAsync(limits.stallTimeoutMs * 2);
+
+    expect(socket.destroy).not.toHaveBeenCalled();
   });
 
   it('keeps a connection whose tasks finish in time', async () => {

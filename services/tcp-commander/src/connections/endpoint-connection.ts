@@ -16,7 +16,7 @@ export interface ConnectionLimits {
   helloTimeoutMs: number;
   /** The connection is destroyed after this long without traffic; 0 never destroys it. */
   idleTimeoutMs: number;
-  /** The connection is destroyed when one task, with its writes, takes longer than this. */
+  /** The connection is destroyed when a write is not taken by the device within this time. */
   stallTimeoutMs: number;
 }
 
@@ -69,7 +69,7 @@ export class EndpointConnection {
       socket.setTimeout(limits.idleTimeoutMs);
       socket.on('timeout', () => {
         // Not reading because of backpressure is not the device's silence; the stall timeout
-        // reaps a queue that stays stuck.
+        // reaps a device that stopped reading.
         if (socket.isPaused()) {
           socket.setTimeout(limits.idleTimeoutMs);
           return;
@@ -104,7 +104,7 @@ export class EndpointConnection {
       this.socket.pause();
     }
     this.taskQueue = this.taskQueue
-      .then(() => this.withStallDeadline(task))
+      .then(task)
       .catch((error: unknown) => this.logger.error('Connection task failed', String(error)))
       .finally(() => {
         if (--this.pendingTasks <= MAX_PENDING_TASKS / 2 && this.socket.isPaused()) {
@@ -114,30 +114,25 @@ export class EndpointConnection {
   }
 
   /**
-   * Runs one task; destroys the socket if it takes longer than the stall timeout, e.g. a write to a
-   * device that stopped reading. Destroying fails the pending writes, so the queue moves on.
+   * Resolves false instead of throwing when the connection can no longer be written to. A write the
+   * device does not take within the stall timeout (it stopped reading) destroys the socket, which
+   * fails the write, so the task waiting on it ends and the connection's slot is freed.
    */
-  private async withStallDeadline(task: () => Promise<void>): Promise<void> {
-    const deadline = setTimeout(() => {
-      this.logger.warn(
-        `${this.endpointUuid ?? 'Unidentified'} stalled for ${this.limits.stallTimeoutMs} ms, closing the connection`,
-      );
-      this.destroy();
-    }, this.limits.stallTimeoutMs).unref();
-    try {
-      await task();
-    } finally {
-      clearTimeout(deadline);
-    }
-  }
-
-  /** Resolves false instead of throwing when the connection can no longer be written to. */
   send(frame: WindowFrame): Promise<boolean> {
     if (this.socket.destroyed || !this.socket.writable) {
       return Promise.resolve(false);
     }
+    const stall = setTimeout(() => {
+      this.logger.warn(
+        `${this.endpointUuid ?? 'Unidentified'} took no data for ${this.limits.stallTimeoutMs} ms, closing the connection`,
+      );
+      this.destroy();
+    }, this.limits.stallTimeoutMs).unref();
     return new Promise((resolve) => {
-      this.socket.write(`${JSON.stringify(frame)}\n`, (error) => resolve(!error));
+      this.socket.write(`${JSON.stringify(frame)}\n`, (error) => {
+        clearTimeout(stall);
+        resolve(!error);
+      });
     });
   }
 

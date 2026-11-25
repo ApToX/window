@@ -368,8 +368,9 @@ nothing: a reconnect replaces the connection id, and a disconnect clears it, so 
 still in flight cannot revive it. When an endpoint reconnects before its old socket timed out,
 tcp-commander closes the old socket; a `hello` while another `hello` of the same endpoint is being
 registered on that instance is refused. Endpoints are not authenticated, so this also lets anyone
-who knows a UUID take over the connection. A connection with no `hello` within 10 s is closed,
-and each instance accepts at most `TCP_MAX_CONNECTIONS`. A frame longer than `MAX_FRAME_BYTES`
+who knows a UUID take over the connection. A connection with no `hello` within 10 s is closed, one
+whose writes the device does not take within `TCP_STALL_TIMEOUT_MS` (30 s) is closed, and each
+instance accepts at most `TCP_MAX_CONNECTIONS`. A frame longer than `MAX_FRAME_BYTES`
 (1 MiB) closes the connection.
 
 ### 5.5 Failure handling: retry, then park
@@ -622,7 +623,8 @@ erDiagram
     timestamptz created_at
     timestamptz sent_at
     int send_count
-    timestamptz completed_at "set when the endpoint answers"
+    timestamptz completed_at "set when the endpoint answers, or a corrupt one is closed"
+    text failed_reason "why it was closed unanswered"
   }
 ```
 

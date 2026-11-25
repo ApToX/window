@@ -38,7 +38,7 @@ the deepest module first, so an endpoint can never report before Window can publ
 | `RABBITMQ_URL` | `amqp://localhost:5672` | Broker |
 | `TCP_HELLO_TIMEOUT_MS` | `10000` | A connection that has not said `hello` by then is closed |
 | `TCP_IDLE_TIMEOUT_MS` | `0` (off) | A connection that sends and receives nothing for this long is closed. Off by default: the protocol has no heartbeat, so a healthy endpoint can be silent for hours; TCP keep-alive already closes connections to dead devices |
-| `TCP_STALL_TIMEOUT_MS` | `30000` | A connection whose handling of one frame (or delivery of due commands), including its writes, takes longer is closed: it catches a device that stopped reading |
+| `TCP_STALL_TIMEOUT_MS` | `30000` | A write the device does not take within this time closes the connection: it catches a device that stopped reading. Waiting on Postgres or RabbitMQ does not count. A very slow link (under ~45 KB/s for a 10,000-hash `terminate`) needs a higher value |
 | `TCP_MAX_CONNECTIONS` | `10000` | Open connections (with or without `hello`) above which new ones are refused |
 | `COMMAND_SWEEP_INTERVAL_MS` | `5000` | How often open commands of connected endpoints are re-checked |
 | `COMMAND_RESEND_AFTER_MS` | `60000` | A sent, unanswered command is sent again after this |
@@ -115,7 +115,8 @@ src/
 ## Design
 
 **Commands are stored until answered** ([ADR-007](../../docs/adr/0007-commands-persisted-until-answered.md)). A command row is written before its RabbitMQ message
-is acknowledged, and it is closed (`completed_at`) only when that endpoint answers. Only the
+is acknowledged, and it is closed (`completed_at`) only when that endpoint answers, or, unsent and
+with `failed_reason`, when its stored payload is corrupt. Only the
 endpoint the command was sent to can close it. Open commands go out:
 
 1. on every `hello`, including the ones already sent, because they may have been lost with the
@@ -138,8 +139,8 @@ promise chain in `EndpointConnection`, so replies and commands never interleave.
 received is handled even if the endpoint hangs up meanwhile; only the reply is skipped, and the
 endpoint resends anything it saw no `ack` for. While more than 32 tasks wait, the socket stops
 reading (TCP backpressure) until half of them are done; an `error` reply counts until it is
-written. A task that takes longer than `TCP_STALL_TIMEOUT_MS` (a device that stopped reading, so
-a write never completes, or a stuck dependency) closes the connection. A second `hello` for the
+written. A write the device does not take within `TCP_STALL_TIMEOUT_MS` (it stopped reading)
+closes the connection; waiting on Postgres or RabbitMQ does not count. A second `hello` for the
 same endpoint on this instance replaces the older socket, which is destroyed, so a device whose old
 socket is half-open gets back in at once. Endpoints are not authenticated, so
 anyone who knows a UUID can take over its connection (a known limitation, see

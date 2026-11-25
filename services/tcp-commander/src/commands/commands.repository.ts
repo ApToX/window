@@ -129,7 +129,7 @@ export class CommandsRepository {
       await this.db
         .query(
           `UPDATE commander.commands SET completed_at = now(), failed_reason = 'corrupt payload'
-            WHERE id = ANY($1::uuid[])`,
+            WHERE id = ANY($1::uuid[]) AND completed_at IS NULL`,
           [corruptIds],
         )
         .catch((error: unknown) =>
