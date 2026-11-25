@@ -77,6 +77,18 @@ describe('UpstreamClient', () => {
     expect((error as HttpException).message).toMatch(/outcome is unknown.*refresh/i);
   });
 
+  it('answers 504 when the body stops arriving in time after the headers', async () => {
+    const stalled = new ReadableStream({
+      start: (controller) =>
+        controller.error(new DOMException('The operation timed out.', 'TimeoutError')),
+    });
+    fetchMock.mockResolvedValue(new Response(stalled, { status: 200 }));
+
+    await expect(client.request('http://ha', '/malicious-hashes')).rejects.toBeInstanceOf(
+      GatewayTimeoutException,
+    );
+  });
+
   it('logs the stack trace of a failed request', async () => {
     const failure = new TypeError('fetch failed');
     fetchMock.mockRejectedValue(failure);

@@ -31,14 +31,14 @@ export class UpstreamClient {
     options: RequestInit = {},
     client?: ClientResponse,
   ): Promise<T> {
-    const response = await this.send(baseUrl, path, options, client);
+    const { response, bodyText } = await this.send(baseUrl, path, options, client);
     for (const name of RELAYED_HEADERS) {
       const value = response.headers.get(name);
       if (value !== null) {
         client?.setHeader(name, value);
       }
     }
-    const body = await this.parseJsonBody(response, baseUrl, path);
+    const body = this.parseJsonBody(bodyText, response.status, baseUrl, path);
 
     if (!response.ok) {
       throw new HttpException(body ?? response.statusText, response.status);
@@ -51,12 +51,12 @@ export class UpstreamClient {
     path: string,
     options: RequestInit,
     client: ClientResponse | undefined,
-  ): Promise<Response> {
+  ): Promise<{ response: Response; bodyText: string }> {
     const timeout = AbortSignal.timeout(this.config.upstreamTimeoutMs);
     const clientGone = client ? abortedWhenGone(client) : undefined;
 
     try {
-      return await fetch(new URL(path, baseUrl), {
+      const response = await fetch(new URL(path, baseUrl), {
         ...options,
         headers:
           options.body === undefined
@@ -64,6 +64,8 @@ export class UpstreamClient {
             : { 'content-type': 'application/json', ...options.headers },
         signal: clientGone ? AbortSignal.any([timeout, clientGone]) : timeout,
       });
+      // Read here: the timeout and client abort also cover a body that stops arriving.
+      return { response, bodyText: await response.text() };
     } catch (error) {
       const stack = error instanceof Error ? error.stack : String(error);
       if (clientGone?.aborted) {
@@ -83,8 +85,7 @@ export class UpstreamClient {
   }
 
   /** Returns undefined for an empty body (e.g. 204). */
-  private async parseJsonBody(response: Response, baseUrl: string, path: string): Promise<unknown> {
-    const bodyText = await response.text();
+  private parseJsonBody(bodyText: string, status: number, baseUrl: string, path: string): unknown {
     if (bodyText === '') {
       return undefined;
     }
@@ -93,7 +94,7 @@ export class UpstreamClient {
       return JSON.parse(bodyText);
     } catch {
       // Not from the service itself, e.g. an HTML error page from a proxy in between.
-      this.logger.error(`${baseUrl}${path} answered ${response.status} with a non-JSON body`);
+      this.logger.error(`${baseUrl}${path} answered ${status} with a non-JSON body`);
       throw new BadGatewayException('Upstream service sent an invalid response');
     }
   }
