@@ -3,18 +3,20 @@ import { Test } from '@nestjs/testing';
 import { OutboxRelay } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { AppModule } from '../src/app.module.js';
+import { EndpointConnectionsService } from '../src/connections/endpoint-connections.service.js';
 import { DATABASE } from '../src/database/database.constants.js';
 
 describe('shutdown order', () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
   });
 
   it('stops the relay before closing the bus, and the bus before the database', async () => {
     const events: string[] = [];
-    // The endpoint server listens on bootstrap; keep it off the default port.
-    vi.stubEnv('TCP_PORT', String(40_000 + Math.floor(Math.random() * 20_000)));
+    // The endpoint server is not part of this order; it would otherwise bind TCP_PORT.
+    vi.spyOn(EndpointConnectionsService.prototype, 'onApplicationBootstrap').mockResolvedValue(
+      undefined,
+    );
     // The real MessageBus and OutboxRelay providers, so their real dependencies order the
     // teardown; only connecting and relaying are stubbed.
     vi.spyOn(MessageBus.prototype, 'start').mockResolvedValue(undefined);
