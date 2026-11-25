@@ -41,7 +41,7 @@ describe('CommandsRepository', () => {
     };
     const query = vi.fn().mockResolvedValue({
       rows: [
-        { id: 'b', endpoint_uuid: ENDPOINT, type: 'terminate', payload: {} },
+        { id: 'b', endpoint_uuid: ENDPOINT, type: 'terminate', payload: null },
         { id: 'c', endpoint_uuid: ENDPOINT, type: 'terminate', payload: { scanId: SCAN } },
         {
           id: 'd',

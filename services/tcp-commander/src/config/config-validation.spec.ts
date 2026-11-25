@@ -15,6 +15,18 @@ describe('tcpCommanderConfig validation', () => {
     expect(() => tcpCommanderConfig()).toThrow('PRESENCE_LEASE_MS');
   });
 
+  it.each([
+    'TCP_HELLO_TIMEOUT_MS',
+    'TCP_IDLE_TIMEOUT_MS',
+    'TCP_STALL_TIMEOUT_MS',
+    'COMMAND_SWEEP_INTERVAL_MS',
+    'PRESENCE_INTERVAL_MS',
+  ])('refuses a %s longer than a Node timer can wait', (name) => {
+    vi.stubEnv(name, '2147483648');
+
+    expect(() => tcpCommanderConfig()).toThrow(name);
+  });
+
   it('has connection limits by default, and no idle timeout', () => {
     expect(tcpCommanderConfig()).toMatchObject({
       helloTimeoutMs: 10_000,

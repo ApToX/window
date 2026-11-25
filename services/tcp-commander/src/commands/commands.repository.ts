@@ -18,7 +18,7 @@ interface CommandRow {
   id: string;
   endpoint_uuid: string;
   type: Command['type'];
-  payload: { scanId?: unknown; hashes?: unknown };
+  payload: { scanId?: unknown; hashes?: unknown } | null;
 }
 
 /** Tries to queue a scan before giving up; each retry means the open scan was answered meanwhile. */
@@ -179,7 +179,7 @@ export class CommandsRepository {
     if (row.type === 'scan') {
       return { id: row.id, endpointUuid: row.endpoint_uuid, type: 'scan' };
     }
-    const { scanId, hashes } = row.payload;
+    const { scanId, hashes } = row.payload ?? {};
     if (
       typeof scanId !== 'string' ||
       !Array.isArray(hashes) ||
