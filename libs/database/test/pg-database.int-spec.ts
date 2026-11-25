@@ -104,6 +104,16 @@ describe.skipIf(!POSTGRES_SERVER_URL)('PgDatabase and migrate on a real Postgres
     await expect(db.query('SELECT * FROM t')).resolves.toMatchObject({ rows: [] });
   });
 
+  it('refuses a statement chained inside work that lands after COMMIT was sent', async () => {
+    let chained!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      // Not awaited: its second query is issued while COMMIT is already queued.
+      chained = tx.query('SELECT pg_sleep(0.1)').then(() => tx.query('SELECT 1'));
+    });
+
+    await expect(chained).rejects.toThrow('transaction already ended');
+  });
+
   it('refuses statements on a transaction that already ended', async () => {
     let leaked!: Queryable;
     await db.transaction(async (tx) => {

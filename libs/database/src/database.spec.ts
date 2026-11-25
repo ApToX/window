@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { assertIdentifier, PgDatabase } from './database.js';
+import { assertIdentifier, PgDatabase, type Queryable } from './database.js';
 
 describe('assertIdentifier', () => {
   it('accepts the longest name Postgres keeps (63 bytes)', () => {
@@ -86,6 +86,53 @@ describe('PgDatabase query timeout', () => {
       'handler failed',
     );
     expect(statements).toEqual(['BEGIN', 'SELECT wrapped']);
+    await db.close();
+  });
+});
+
+describe('PgDatabase.transaction after the work settled', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['COMMIT', async () => undefined],
+    [
+      'ROLLBACK',
+      async () => {
+        throw new Error('handler failed');
+      },
+    ],
+  ])('refuses a late query sent while %s is in flight', async (ending, finish) => {
+    const statements: string[] = [];
+    let tx!: Queryable;
+    let lateQuery: Promise<unknown> | undefined;
+    const client = {
+      on: vi.fn(),
+      off: vi.fn(),
+      release: vi.fn(),
+      query: vi.fn(async (sql: string) => {
+        statements.push(sql);
+        if (sql === ending) {
+          // Background code of the handler, still holding tx.
+          lateQuery = tx.query('SELECT late');
+          lateQuery.catch(() => undefined);
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    vi.spyOn(pg.Pool.prototype, 'connect').mockImplementation(async () => client as never);
+    const db = new PgDatabase('postgres://nobody@127.0.0.1:1/none');
+
+    await db
+      .transaction(async (handle) => {
+        tx = handle;
+        await finish();
+      })
+      .catch(() => undefined);
+
+    await expect(lateQuery).rejects.toThrow('transaction already ended');
+    expect(statements).toEqual(['BEGIN', ending]);
     await db.close();
   });
 });

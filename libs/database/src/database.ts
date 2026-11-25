@@ -94,15 +94,17 @@ export class PgDatabase implements Database {
     try {
       await client.query('BEGIN');
       const result = await work(tx);
+      // Before COMMIT/ROLLBACK is queued: a statement queued after it would run in autocommit.
+      finished = true;
       await client.query('COMMIT');
       return result;
     } catch (error) {
+      finished = true;
       // After a client-side timeout the statement still occupies the connection: a ROLLBACK
       // would queue behind it, so the connection is destroyed instead (which ends the transaction).
       rolledBack = !isQueryReadTimeout(error) && (await rollbackQuietly(client));
       throw connectionError ?? error;
     } finally {
-      finished = true;
       client.off('error', rememberConnectionError);
       // A connection that broke, or whose transaction may still be open, must not be reused:
       // `release(true)` destroys it instead of returning it to the pool.
