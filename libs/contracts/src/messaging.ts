@@ -27,7 +27,6 @@ export const ROUTING_KEY = {
 
 export type RoutingKey = (typeof ROUTING_KEY)[keyof typeof ROUTING_KEY];
 
-/** Payload carried by each routing key: its schema's output, so the two cannot drift. */
 export type EventMap = { [K in RoutingKey]: z.output<(typeof EVENT_SCHEMAS)[K]> };
 
 /** Durable work queues, one per consuming service. Instances of a service compete on its queue. */
