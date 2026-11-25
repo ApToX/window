@@ -27,8 +27,6 @@ export class FrameDecoder {
   constructor(private readonly maxFrameBytes: number) {}
 
   /**
-   * Returns the complete lines in `chunk`, keeping any trailing partial line for the next call.
-   * Throws if any line, complete or not, is over the limit, and drops what it buffered.
    * The limit counts the decoded UTF-8, so an invalid byte counts as the 3 bytes of U+FFFD.
    * Sockets pass Buffers; a string chunk must not split a surrogate pair, or it is overcounted.
    */

@@ -116,7 +116,7 @@ describe('EndpointConnectionsService', () => {
     return endpoint;
   }
 
-  /** Resolves once the server destroyed every socket; a half-open device never sees `close`. */
+  // A half-open device never sees `close`, so wait for the server to destroy every socket.
   async function allSocketsDestroyed(): Promise<void> {
     const tcp = server['server']!;
     await vi.waitFor(

@@ -19,7 +19,6 @@ export class EndpointConnection {
   endpointUuid?: string;
   /** Frames and deliveries of one connection run one after another, in order. */
   private taskQueue: Promise<void> = Promise.resolve();
-  /** Set by `rejectAndClose`: nothing the endpoint sends afterwards is processed. */
   private closing = false;
 
   constructor(
@@ -88,11 +87,9 @@ export class EndpointConnection {
     void this.send({ type: 'error', message });
   }
 
-  /**
-   * Like `reject`, then closes the connection. The socket closes when the device answers our FIN
-   * with its own (data until then is read and dropped, so no reset loses the error frame), or is
-   * destroyed after a second: `end()` alone leaves it open to a device that never closes.
-   */
+  // The socket closes when the device answers our FIN with its own (data until then is read and
+  // dropped, so no reset loses the error frame), or is destroyed after a second: `end()` alone
+  // leaves it open to a device that never closes.
   rejectAndClose(message: string): void {
     if (this.closing) {
       return;
