@@ -136,24 +136,30 @@ events of an older connection change nothing.
 promise chain in `EndpointConnection`, so replies and commands never interleave. A frame already
 received is handled even if the endpoint hangs up meanwhile; only the reply is skipped, and the
 endpoint resends anything it saw no `ack` for. While more than 32 tasks wait, the socket stops
-reading (TCP backpressure) until half of them are done. A second `hello` for the same endpoint
-on this instance replaces the older socket, which is destroyed, so a device whose old socket is
-half-open gets back in at once. Endpoints are not authenticated, so anyone who knows a UUID can take over its
-connection (a known limitation, see `docs/requirements.md`). A `hello` sent while another `hello`
-of the same endpoint is being registered on this instance is refused with
-`error "Endpoint is already connecting, connect again later"`. A refused connection is destroyed 1 s after its `error`
-frame, even if the device never closes its side. An endpoint that hangs up while its `hello` is
-being registered is announced as disconnected and never registered.
+reading (TCP backpressure) until half of them are done; an `error` reply counts until it is
+written, and a device that left more than `MAX_FRAME_BYTES` of replies unread is dropped. A second
+`hello` for the same endpoint on this instance replaces the older socket, which is destroyed, so a
+device whose old socket is half-open gets back in at once. Endpoints are not authenticated, so
+anyone who knows a UUID can take over its connection (a known limitation, see
+`docs/requirements.md`). A `hello` sent while another `hello` of the same endpoint is being
+registered on this instance is refused with
+`error "Endpoint is already connecting, connect again later"`. A refused connection is destroyed
+1 s after its `error` frame, even if the device never closes its side. An endpoint that hangs up
+while its `hello` is being registered is announced as disconnected and never registered.
 
 **Connection limits.** A connection with no `hello` within `TCP_HELLO_TIMEOUT_MS` is destroyed, the
 server accepts at most `TCP_MAX_CONNECTIONS`, and `TCP_IDLE_TIMEOUT_MS` (off by default) closes
-silent ones. Shutdown destroys every accepted socket, including ones that never said `hello`.
+silent ones; time spent paused by backpressure does not count as silence. Shutdown destroys every
+accepted socket, including ones that never said `hello`. `TCP_MAX_CONNECTIONS` counts sockets that
+have not said `hello` yet and is not per client, so one host opening a socket every few ms can
+fill it and lock real devices out; a per-address limit is a follow-up.
 
 **Ack after confirm.** A `terminate_result` or `scan_result` is answered `ack` only after the
-broker has confirmed the event. A `terminate_result` is published with the `scanId` of the stored
-`terminate` command; one whose command is not a `terminate` of this endpoint, or whose `scanId`
-differs, gets an `error` frame and is not published. A stored command whose payload is corrupt is
-logged and never sent. If the confirm does not come, the endpoint gets
+broker has confirmed the event. Its `commandId`, if any, must name a command of this endpoint of
+the matching kind (`scan` or `terminate`), and a `terminate_result` must carry the `scanId` of its
+`terminate`; otherwise it gets an `error` frame and is not published. A scan report over REST
+closes only a `scan` command. A stored command whose payload is corrupt is logged and closed
+unsent. If the confirm does not come, the endpoint gets
 `error {ref, "send it again later"}` and resends.
 
 **Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks (including a UTF-8

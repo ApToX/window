@@ -295,6 +295,47 @@ describe('EndpointConnectionsService', () => {
     expect(await openCommands()).toBe(0);
   });
 
+  it('leaves a terminate command open when a scan report names it', async () => {
+    await saveTerminate();
+
+    await handlers.get(ROUTING_KEY.ScanReceived)!(
+      {
+        scanId: SCAN,
+        commandId: COMMAND,
+        endpointUuid: ENDPOINT,
+        hashes: [],
+        nextExpectedAt: '2026-11-02T10:05:00Z',
+        communicationType: CommunicationType.Rest,
+        receivedAt: '2026-11-02T10:00:00Z',
+      },
+      { routingKey: ROUTING_KEY.ScanReceived, attempt: 0 },
+    );
+
+    expect(await openCommands()).toBe(1);
+  });
+
+  it('refuses a scan result whose commandId is not a scan of this endpoint', async () => {
+    await saveTerminate();
+    const device = await hello();
+    await device.next(); // the terminate command
+
+    device.send({
+      type: 'scan_result',
+      commandId: COMMAND,
+      scanId: SCAN,
+      hashes: [HASH],
+      nextExpectedAt: '2026-11-02T10:05:00Z',
+    });
+
+    expect(await device.next()).toMatchObject({ type: 'error' });
+    expect(publish).not.toHaveBeenCalledWith(
+      ROUTING_KEY.ScanReceived,
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(await openCommands()).toBe(1);
+  });
+
   it('acknowledges a scan result once it is published, and closes its command', async () => {
     await store.saveCommand({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
     const device = await hello();

@@ -153,12 +153,16 @@ export class CommandsRepository {
     );
   }
 
-  /** Closes a command once its endpoint answered; only that endpoint can close it. */
-  async completeCommand(commandId: string, endpointUuid: string): Promise<void> {
+  /** Closes a command once its endpoint answered; only that endpoint, with that kind of answer. */
+  async completeCommand(
+    commandId: string,
+    endpointUuid: string,
+    type: Command['type'],
+  ): Promise<void> {
     await this.db.query(
       `UPDATE commander.commands SET completed_at = now()
-        WHERE id = $1 AND endpoint_uuid = $2 AND completed_at IS NULL`,
-      [commandId, endpointUuid],
+        WHERE id = $1 AND endpoint_uuid = $2 AND type = $3 AND completed_at IS NULL`,
+      [commandId, endpointUuid, type],
     );
   }
 

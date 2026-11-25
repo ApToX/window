@@ -59,7 +59,7 @@ describe('CommandEventsConsumer', () => {
   it('closes the scan command a report answers', async () => {
     await bus.deliver(ROUTING_KEY.ScanReceived, { ...report, commandId: COMMAND });
 
-    expect(commands.completeCommand).toHaveBeenCalledWith(COMMAND, ENDPOINT);
+    expect(commands.completeCommand).toHaveBeenCalledWith(COMMAND, ENDPOINT, 'scan');
   });
 
   it('ignores reports the endpoint sent on its own schedule', async () => {

@@ -240,21 +240,27 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     }
 
     try {
-      if (frame.type === 'scan_result') {
-        await this.publishScanResult(endpointUuid, frame);
-      } else {
-        // The stored command, not the frame, says which scan was terminated.
+      // An answer must name a command of this endpoint, of its kind (and a terminate, its scan).
+      const answers = frame.type === 'scan_result' ? 'scan' : 'terminate';
+      if (frame.commandId) {
         const command = await this.commands.findCommand(frame.commandId, endpointUuid);
-        if (command?.type !== 'terminate' || command.scanId !== frame.scanId) {
+        if (
+          command?.type !== answers ||
+          (command.type === 'terminate' && command.scanId !== frame.scanId)
+        ) {
           await connection.reject(
-            `commandId ${frame.commandId} is not a terminate of scan ${frame.scanId}`,
+            `commandId ${frame.commandId} is not a ${answers} command of scan ${frame.scanId}`,
           );
           return;
         }
-        await this.publishTerminateResult(endpointUuid, frame, command.scanId);
+      }
+      if (frame.type === 'scan_result') {
+        await this.publishScanResult(endpointUuid, frame);
+      } else {
+        await this.publishTerminateResult(endpointUuid, frame);
       }
       if (frame.commandId) {
-        await this.commands.completeCommand(frame.commandId, endpointUuid);
+        await this.commands.completeCommand(frame.commandId, endpointUuid, answers);
       }
       await connection.send({ type: 'ack', ref: ackRef });
     } catch (error) {
@@ -277,13 +283,12 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   private async publishTerminateResult(
     endpointUuid: string,
     frame: TerminateResultFrame,
-    scanId: string,
   ): Promise<void> {
     await this.bus.publish(
       ROUTING_KEY.EliminationReported,
       {
         commandId: frame.commandId,
-        scanId,
+        scanId: frame.scanId,
         endpointUuid,
         results: frame.results,
         receivedAt: new Date().toISOString(),

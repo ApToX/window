@@ -46,6 +46,6 @@ export class CommandEventsConsumer implements OnModuleInit {
     if (!event.commandId) {
       return;
     }
-    await this.commands.completeCommand(event.commandId, event.endpointUuid);
+    await this.commands.completeCommand(event.commandId, event.endpointUuid, 'scan');
   }
 }
