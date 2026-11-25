@@ -109,6 +109,8 @@ describe.skipIf(!POSTGRES_SERVER_URL)('PgDatabase and migrate on a real Postgres
     await db.transaction(async (tx) => {
       // Not awaited: its second query is issued while COMMIT is already queued.
       chained = tx.query('SELECT pg_sleep(0.1)').then(() => tx.query('SELECT 1'));
+      // It rejects before the assertion below attaches; avoid an unhandled rejection.
+      chained.catch(() => undefined);
     });
 
     await expect(chained).rejects.toThrow('transaction already ended');
