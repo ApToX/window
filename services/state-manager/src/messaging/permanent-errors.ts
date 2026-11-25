@@ -11,8 +11,16 @@ export async function parkOnPermanentDbError<T>(work: () => Promise<T>): Promise
   } catch (error) {
     // An outage wins: the message must wait for the database, not be parked.
     if (isPermanentDbError(error) && !isDbUnavailable(error)) {
-      throw new NonRetryableError(String((error as Error).message));
+      throw new NonRetryableError(reasonOf(error));
     }
     throw error;
   }
+}
+
+/** An AggregateError's own message is often empty; its inner errors say what failed. */
+function reasonOf(error: unknown): string {
+  if (error instanceof AggregateError) {
+    return error.errors.map(reasonOf).join('; ');
+  }
+  return String((error as Error).message);
 }

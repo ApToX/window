@@ -18,3 +18,13 @@ describe('parkOnPermanentDbError', () => {
     await expect(parkOnPermanentDbError(() => Promise.reject(mixed))).rejects.toBe(mixed);
   });
 });
+
+describe('parkOnPermanentDbError reason', () => {
+  it('names the inner errors of an AggregateError, whose own message is often empty', async () => {
+    const aggregate = new AggregateError([pgError('23505'), new Error('other')], '');
+
+    await expect(parkOnPermanentDbError(() => Promise.reject(aggregate))).rejects.toThrow(
+      'pg 23505; other',
+    );
+  });
+});
