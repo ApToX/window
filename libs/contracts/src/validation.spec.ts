@@ -2,6 +2,7 @@ import {
   hashSchema,
   isoDateTimeSchema,
   issueMessages,
+  MAX_NEXT_EXPECTED_DAYS,
   scanResultSchema,
   uuidSchema,
 } from './validation.js';
@@ -22,7 +23,12 @@ describe('isoDateTimeSchema', () => {
     ['2026-02-30T00:00:00Z', 'must be a valid date'],
     ['2026-02-29T00:00:00Z', 'must be a valid date'],
     ['2026-13-01T00:00:00Z', 'must be a valid date'],
-    ['2026-11-02T25:00:00Z', 'must be a valid date'],
+    ['2026-11-02T25:00:00Z', 'must be an ISO-8601 date with a timezone offset'],
+    ['2026-11-02T24:00:00Z', 'must be an ISO-8601 date with a timezone offset'],
+    ['2026-11-02T10:60:00Z', 'must be an ISO-8601 date with a timezone offset'],
+    ['2026-11-02T10:00:60Z', 'must be an ISO-8601 date with a timezone offset'],
+    ['2026-11-02T10:00:00+24:00', 'must be an ISO-8601 date with a timezone offset'],
+    ['0000-01-01T00:00:00Z', 'must be an ISO-8601 date with a timezone offset'],
     ['garbage', 'must be an ISO-8601 date with a timezone offset'],
   ])('rejects %s with exactly one message', (input, message) => {
     const result = isoDateTimeSchema.safeParse(input);
@@ -38,6 +44,36 @@ describe('scanResultSchema', () => {
     hashes: [],
     nextExpectedAt: '2026-11-02T10:00:00Z',
   };
+
+  describe('nextExpectedAt', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date('2026-11-02T10:00:00Z') });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it(`accepts a time up to ${MAX_NEXT_EXPECTED_DAYS} days ahead`, () => {
+      const result = scanResultSchema.safeParse({
+        ...report,
+        nextExpectedAt: '2026-12-02T10:00:00Z',
+      });
+
+      expect(result.success).toBe(true);
+    });
+
+    it(`rejects a time more than ${MAX_NEXT_EXPECTED_DAYS} days ahead`, () => {
+      const result = scanResultSchema.safeParse({
+        ...report,
+        nextExpectedAt: '2026-12-02T10:00:01Z',
+      });
+
+      expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+        `must be at most ${MAX_NEXT_EXPECTED_DAYS} days ahead`,
+      ]);
+    });
+  });
 
   it('reads a null commandId as absent, as the class-validator rules did', () => {
     const parsed = scanResultSchema.parse({ ...report, commandId: null });
@@ -56,21 +92,23 @@ describe('issueMessages', () => {
     expect(issueMessages(result.error)).toEqual(
       expect.arrayContaining([
         'scanId must be a UUID',
-        'hashes 0 must be a 32-128 character hex hash',
+        'hashes 0 must be a hex hash of 32, 40, 56, 64, 96 or 128 characters',
       ]),
     );
   });
 });
 
 describe('hashSchema', () => {
-  it('accepts 32 to 128 hex characters and lowercases them', () => {
-    expect(hashSchema.parse('A'.repeat(32))).toBe('a'.repeat(32));
-    expect(hashSchema.parse('f'.repeat(128))).toBe('f'.repeat(128));
+  it.each([32, 40, 56, 64, 96, 128])('accepts %i hex characters and lowercases them', (length) => {
+    expect(hashSchema.parse('A'.repeat(length))).toBe('a'.repeat(length));
   });
 
-  it.each(['a'.repeat(31), 'a'.repeat(129), 'g'.repeat(32), ''])('rejects %j', (input) => {
-    expect(hashSchema.safeParse(input).success).toBe(false);
-  });
+  it.each(['a'.repeat(31), 'a'.repeat(33), 'a'.repeat(100), 'a'.repeat(129), 'g'.repeat(32), ''])(
+    'rejects %j',
+    (input) => {
+      expect(hashSchema.safeParse(input).success).toBe(false);
+    },
+  );
 });
 
 describe('uuidSchema', () => {

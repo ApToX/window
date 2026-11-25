@@ -141,8 +141,11 @@ Answers to the questions asked so far, and how each is implemented.
 Each lists the assumption implemented until it is clarified. The design-level questions for the
 team lead are in [architecture.md § 13](architecture.md#13-points-for-discussion).
 
-1. **Scan content.** _Assumed:_ an empty hash list is a valid, clean scan; hashes are hex, 32–128
-   characters (MD5 to SHA-512), case-insensitive; at most 10,000 hashes per report.
+1. **Scan content.** _Assumed:_ an empty hash list is a valid, clean scan; hashes are hex, 32, 40,
+   56, 64, 96 or 128 characters (MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512), case-insensitive;
+   at most 10,000 hashes per report. `nextExpectedAt` is at most 30 days ahead
+   (`MAX_NEXT_EXPECTED_DAYS`), so a far-future date cannot keep an endpoint active forever; a past
+   date is accepted (the endpoint is simply overdue). Hours run 00–23 and year 0000 is refused.
 2. **Inactivity threshold.** _Assumed:_ one global setting (`INACTIVE_AFTER_MS`), not per endpoint.
 3. **Scan for a UUID Window has never seen.** _Assumed:_ accepted and kept until that endpoint
    connects. Should it be refused?

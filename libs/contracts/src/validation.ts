@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { ISO_DATE_TIME_WITH_OFFSET } from './endpoint.js';
 import { HASH_PATTERN, normalizeHashes, type ScanResult } from './scan.js';
 
 /** One message per problem, prefixed with its field path (`hashes 0 must be …`), as the API returns them. */
@@ -19,13 +18,24 @@ export function issueMessages(error: z.ZodError): string[] {
 /** Most hashes one scan report may carry, over REST or TCP. */
 export const MAX_SCAN_HASHES = 10_000;
 
+/**
+ * ISO-8601 date-time with an explicit `Z` or `±hh:mm` offset. Endpoints must send one: without an
+ * offset, `Date.parse` reads the time in the server's local timezone. Hours stop at 23 (no `T24:00`)
+ * and year 0000 is refused (Postgres has no year 0).
+ */
+const ISO_DATE_TIME_WITH_OFFSET =
+  /^(?!0000)\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/i;
+
+/** How far ahead an endpoint may say it will contact Window next; a later time would keep it Active. */
+export const MAX_NEXT_EXPECTED_DAYS = 30;
+
 /** An RFC 9562 UUID, lowercased. */
 export const uuidSchema = z.uuid({ error: 'must be a UUID' }).toLowerCase();
 
 /** A file hash, MD5 to SHA-512, lowercased; Window stores and compares hashes in lowercase. */
 export const hashSchema = z
   .string()
-  .regex(HASH_PATTERN, { error: 'must be a 32-128 character hex hash' })
+  .regex(HASH_PATTERN, { error: 'must be a hex hash of 32, 40, 56, 64, 96 or 128 characters' })
   .toLowerCase();
 
 /**
@@ -51,6 +61,12 @@ export const isoDateTimeSchema = z
   .refine(isRealDate, { error: 'must be a valid date' })
   .transform((value) => new Date(value).toISOString());
 
+/** `nextExpectedAt` of a report or TCP frame: a date at most MAX_NEXT_EXPECTED_DAYS ahead. */
+export const nextExpectedAtSchema = isoDateTimeSchema.refine(
+  (value) => Date.parse(value) <= Date.now() + MAX_NEXT_EXPECTED_DAYS * 24 * 60 * 60 * 1000,
+  { error: `must be at most ${MAX_NEXT_EXPECTED_DAYS} days ahead` },
+);
+
 /**
  * A scan report: the body of `POST /scan-results`, which rejects unknown fields. The TCP
  * `scan_result` frame carries the same fields except `endpointUuid`, known from `hello`.
@@ -68,5 +84,5 @@ export const scanResultSchema = z.strictObject({
     .max(MAX_SCAN_HASHES, { error: `must hold at most ${MAX_SCAN_HASHES} hashes` })
     .transform(normalizeHashes),
   /** When this endpoint will contact Window next. */
-  nextExpectedAt: isoDateTimeSchema,
+  nextExpectedAt: nextExpectedAtSchema,
 }) satisfies z.ZodType<ScanResult, unknown>;

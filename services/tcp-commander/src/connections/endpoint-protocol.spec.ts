@@ -85,7 +85,7 @@ describe('parseEndpointFrame', () => {
         hashes: ['zz'],
         nextExpectedAt: '2026-11-02T10:05:00Z',
       }),
-      'hashes.0 must be a 32-128 character hex hash',
+      'hashes.0 must be a hex hash of 32, 40, 56, 64, 96 or 128 characters',
     ],
     [
       JSON.stringify({ type: 'scan_result', hashes: [], nextExpectedAt: '2026-11-02T10:05:00Z' }),
@@ -102,6 +102,10 @@ describe('parseEndpointFrame', () => {
     [
       JSON.stringify({ type: 'hello', endpointUuid: UUID, nextExpectedAt: '2026-11-02T10:05:00' }),
       'timezone offset',
+    ],
+    [
+      JSON.stringify({ type: 'hello', endpointUuid: UUID, nextExpectedAt: '9999-12-31T00:00:00Z' }),
+      'nextExpectedAt must be at most 30 days ahead',
     ],
     [
       JSON.stringify({
@@ -150,7 +154,7 @@ describe('parseEndpointFrame', () => {
     });
 
     expect(() => parseEndpointFrame(line)).toThrow(
-      new ProtocolError('hashes.0 must be a 32-128 character hex hash'),
+      new ProtocolError('hashes.0 must be a hex hash of 32, 40, 56, 64, 96 or 128 characters'),
     );
   });
 });

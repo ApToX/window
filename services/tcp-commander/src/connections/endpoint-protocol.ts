@@ -3,7 +3,7 @@ import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
   hashSchema,
-  isoDateTimeSchema,
+  nextExpectedAtSchema,
   scanResultSchema,
   uuidSchema,
 } from '@window/contracts';
@@ -45,7 +45,7 @@ const endpointFrameSchema = z.discriminatedUnion(
     z.object({
       type: z.literal('hello'),
       endpointUuid: uuidSchema,
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
     z.object({
       type: z.literal('scan_result'),
@@ -62,7 +62,7 @@ const endpointFrameSchema = z.discriminatedUnion(
           status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
         }),
       ),
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
   ],
   { error: 'Unknown frame type' },

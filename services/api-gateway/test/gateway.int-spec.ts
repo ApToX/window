@@ -232,7 +232,7 @@ describe('api-gateway', () => {
 
 const INVALID_HASH = {
   statusCode: 400,
-  message: ['hash must be a 32-128 character hex hash'],
+  message: ['hash must be a hex hash of 32, 40, 56, 64, 96 or 128 characters'],
   error: 'Bad Request',
 };
 

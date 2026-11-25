@@ -57,9 +57,9 @@ All routes are under `/api`. Bodies are JSON; unknown fields are rejected (`400`
 | `GET` | `/health/ready` | this service | Readiness (terminus): `503` while RabbitMQ is unreachable; upstreams are not checked. The Compose health check uses it |
 
 Scan report validation (`scanResultSchema` in `libs/contracts`, shared with the TCP `scan_result` frame): `scanId`,
-`endpointUuid` and `commandId` are UUIDs; `hashes` holds at most 10,000 hex strings of 32–128
-characters (MD5 to SHA-512, any case); an empty list is a valid clean scan; `nextExpectedAt` is an
-ISO-8601 date with a `Z` or `±hh:mm` offset; unknown fields are rejected. A `400` lists every
+`endpointUuid` and `commandId` are UUIDs; `hashes` holds at most 10,000 hex strings of 32, 40, 56,
+64, 96 or 128 characters (MD5 to SHA-512, any case); an empty list is a valid clean scan; `nextExpectedAt` is an
+ISO-8601 date with a `Z` or `±hh:mm` offset, at most 30 days ahead; unknown fields are rejected. A `400` lists every
 problem as `field message` lines in `message`.
 
 ## Architecture

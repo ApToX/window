@@ -1,8 +1,9 @@
 import type { CommunicationType, FinalEliminationStatus } from './endpoint.js';
 import type { ScanReceivedEvent } from './events.js';
 
-/** A file hash: MD5 to SHA-512, hex, either case. */
-export const HASH_PATTERN = /^[0-9a-f]{32,128}$/i;
+/** A file hash, hex, either case: MD5, SHA-1, SHA-224, SHA-256, SHA-384 or SHA-512 (32 to 128 characters). */
+export const HASH_PATTERN =
+  /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{56}|[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/i;
 
 /** Lowercases and de-duplicates hashes; Window stores and compares them in lowercase. */
 export function normalizeHashes(hashes: readonly string[]): string[] {

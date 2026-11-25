@@ -607,7 +607,7 @@ erDiagram
     timestamptz published_at "NULL until relayed, purged after 24 h"
   }
   MALICIOUS_HASHES {
-    text hash PK "intel schema, lowercase hex, 32-128 chars"
+    text hash PK "intel schema, lowercase hex, MD5 to SHA-512"
     text description "nullable"
     timestamptz created_at
   }
