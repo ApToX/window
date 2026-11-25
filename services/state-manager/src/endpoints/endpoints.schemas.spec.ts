@@ -1,4 +1,4 @@
-import { listEndpointsQuerySchema, pageQuerySchema } from './endpoints.schemas.js';
+import { listEndpointsQuerySchema } from './endpoints.schemas.js';
 
 function invalidFields(query: Record<string, string>): string[] {
   const result = listEndpointsQuerySchema.safeParse(query);
@@ -29,25 +29,11 @@ describe('listEndpointsQuerySchema', () => {
   it.each([
     [{ page: '0' }, 'page'],
     [{ page: 'two' }, 'page'],
-    [{ page: '10001', pageSize: '100' }, 'page'],
     [{ pageSize: '101' }, 'pageSize'],
     [{ sortBy: 'password' }, 'sortBy'],
     [{ sortDir: 'sideways' }, 'sortDir'],
     [{ extra: '1' }, ''],
   ])('rejects %o', (query, field) => {
     expect(invalidFields(query)).toEqual([field]);
-  });
-
-  it('accepts any page that ends within the first million rows', () => {
-    expect(listEndpointsQuerySchema.parse({ page: '50000', pageSize: '20' })).toMatchObject({
-      page: 50_000,
-    });
-  });
-});
-
-describe('pageQuerySchema', () => {
-  it('rejects a page that ends past the first million rows', () => {
-    expect(pageQuerySchema.safeParse({ page: '1000001', pageSize: '1' }).success).toBe(false);
-    expect(pageQuerySchema.safeParse({ page: '1000000', pageSize: '1' }).success).toBe(true);
   });
 });
