@@ -1,13 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
-import {
-  type EndpointFrame,
-  FINAL_ELIMINATION_STATUSES,
-  hashSchema,
-  isoDateTimeSchema,
-  scanResultSchema,
-  uuidSchema,
-} from '@window/contracts';
-import { z } from 'zod';
+import { type EndpointFrame, endpointFrameSchema } from '@window/contracts';
 
 /** Raised for a frame that breaks the protocol; the connection gets an `error` frame. */
 export class ProtocolError extends Error {
@@ -37,36 +29,6 @@ export class FrameDecoder {
     return lines.map((line) => line.trim()).filter((line) => line.length > 0);
   }
 }
-
-// Unlike the REST body, a frame's unknown fields are ignored (z.object, not z.strictObject).
-const endpointFrameSchema = z.discriminatedUnion(
-  'type',
-  [
-    z.object({
-      type: z.literal('hello'),
-      endpointUuid: uuidSchema,
-      nextExpectedAt: isoDateTimeSchema.optional(),
-    }),
-    z.object({
-      type: z.literal('scan_result'),
-      // The same rules as a REST report; the endpoint is the one that said hello.
-      ...scanResultSchema.omit({ endpointUuid: true }).shape,
-    }),
-    z.object({
-      type: z.literal('terminate_result'),
-      commandId: uuidSchema,
-      scanId: uuidSchema,
-      results: z.array(
-        z.object({
-          hash: hashSchema,
-          status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
-        }),
-      ),
-      nextExpectedAt: isoDateTimeSchema.optional(),
-    }),
-  ],
-  { error: 'Unknown frame type' },
-) satisfies z.ZodType<EndpointFrame, unknown>;
 
 /**
  * Parses and validates one line sent by an endpoint device.

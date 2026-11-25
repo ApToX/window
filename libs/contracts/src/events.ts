@@ -4,6 +4,12 @@ import { type EventMap, ROUTING_KEY, type RoutingKey } from './messaging.js';
 import type { EliminationResult } from './scan.js';
 import { hashSchema, isoDateTimeSchema, uuidSchema } from './validation.js';
 
+/** One hash of an `elimination.reported` event: the endpoint's final outcome for it. */
+export const eliminationResultSchema = z.object({
+  hash: hashSchema,
+  status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
+});
+
 /** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
 export interface ScanReceivedEvent {
   scanId: string;
@@ -142,7 +148,7 @@ export const EVENT_SCHEMAS = {
     commandId: uuidSchema,
     scanId: uuidSchema,
     endpointUuid: uuidSchema,
-    results: z.array(z.object({ hash: hashSchema, status: z.enum(FINAL_ELIMINATION_STATUSES) })),
+    results: z.array(eliminationResultSchema),
     receivedAt: isoDateTimeSchema,
     nextExpectedAt: isoDateTimeSchema.optional(),
   }),

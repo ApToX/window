@@ -141,6 +141,22 @@ describe('parseEndpointFrame', () => {
     );
   });
 
+  it('refuses a terminate result with more results than a scan may carry hashes', () => {
+    const line = JSON.stringify({
+      type: 'terminate_result',
+      commandId: UUID,
+      scanId: UUID,
+      results: Array.from({ length: 10_001 }, (_, i) => ({
+        hash: i.toString(16).padStart(32, '0'),
+        status: 'eliminated',
+      })),
+    });
+
+    expect(() => parseEndpointFrame(line)).toThrow(
+      new ProtocolError('results must hold at most 10000 results'),
+    );
+  });
+
   it('names only the first problem, however many there are', () => {
     const line = JSON.stringify({
       type: 'scan_result',
