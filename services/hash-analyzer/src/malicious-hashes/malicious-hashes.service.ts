@@ -18,7 +18,7 @@ interface MaliciousHashRow {
   created_at: Date;
 }
 
-/** A page row; past the last page the one row has only `total`, the entry columns are null. */
+/** Past the last page the one row has only `total`; the entry columns are null. */
 interface PageRow {
   total: number;
   hash: string | null;
@@ -92,8 +92,8 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Adds a hash, or updates its description when it is already listed. A missing or blank
-   * description keeps the stored one, so re-adding a hash never wipes what someone wrote.
+   * A missing or blank description keeps the stored one, so re-adding a hash never wipes what
+   * someone wrote.
    */
   async addMaliciousHash(hash: string, description: string | null = null): Promise<MaliciousHash> {
     const insertResult = await this.db.query<MaliciousHashRow>(

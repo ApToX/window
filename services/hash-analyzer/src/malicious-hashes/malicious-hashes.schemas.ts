@@ -1,10 +1,6 @@
 import { hashSchema, type PageQuery } from '@window/contracts';
 import { z } from 'zod';
 
-/**
- * Body of `POST /malicious-hashes`; unknown fields are rejected. For a hash already listed, an
- * omitted, null or blank `description` keeps the stored one.
- */
 export const createMaliciousHashSchema = z.strictObject({
   hash: hashSchema,
   description: z.string().trim().max(500).nullish(),
