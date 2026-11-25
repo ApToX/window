@@ -55,7 +55,6 @@ export class MessageBus {
   private connection?: AmqpConnectionManager;
   private publisher?: ChannelWrapper;
   private consumer?: ChannelWrapper;
-  /** The consumer's open channel; undefined while it is closed. */
   private consumerChannel?: Channel;
   private readonly deliveredOn = new WeakMap<ConsumeMessage, Channel>();
   private readonly handlers = new Map<string, MessageHandler>();
@@ -156,9 +155,8 @@ export class MessageBus {
   }
 
   /**
-   * True while the connection to RabbitMQ is up and, for a consuming service, its consumer channel
-   * is open; for readiness checks. A channel closed by a channel-level error is reopened only on
-   * the next reconnect, so until then nothing is consumed.
+   * A channel closed by a channel-level error is reopened only on the next reconnect, so until then
+   * nothing is consumed.
    */
   isConnected(): boolean {
     const connected = this.connection?.isConnected() ?? false;
@@ -224,9 +222,8 @@ export class MessageBus {
   }
 
   /**
-   * Remembers which channel delivered a message, so it is settled on that channel only. The current
-   * channel is the delivering one: the library runs our setup on a new channel before it resumes
-   * consumers there, and amqplib delivers nothing on a channel after its 'close'.
+   * The current channel is the delivering one: the library runs our setup on a new channel before
+   * it resumes consumers there, and amqplib delivers nothing on a channel after its 'close'.
    */
   private receive(dispatcher: Dispatcher): (message: ConsumeMessage) => void {
     return (message) => {
