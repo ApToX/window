@@ -29,12 +29,12 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 
 | File | Exports |
 | --- | --- |
-| `src/endpoint.ts` | `EndpointState` (active, unstable, inactive), `CommunicationType` (REST, TCP), `EliminationStatus` (pending, eliminated, failed); API models `EndpointSummary`, `Threat`, `MaliciousHash`, `ScanCommandResult`, `Page<T>`; `ENDPOINT_SORT_FIELDS`, `EndpointSortField`, `SortDirection` |
+| `src/endpoint.ts` | `EndpointState` (active, unstable, inactive), `CommunicationType` (REST, TCP), `EliminationStatus` (pending, eliminated, failed); API models `EndpointSummary`, `Threat`, `MaliciousHash`, `ScanCommandResult`, `Page<T>`; `ENDPOINT_SORT_FIELDS`, `EndpointSortField`, `SortDirection`; limits shared by services and UI: `MAX_ENDPOINT_PAGE_SIZE` (100), `MAX_MALICIOUS_HASH_PAGE_SIZE` (500), `MAX_HASH_DESCRIPTION_LENGTH` (500) |
 | `src/scan.ts` | `ScanResult` (REST body), `EliminationResult`, `HASH_PATTERN`, `normalizeHashes`, `toScanReceivedEvent`, `scanReceivedMessageId` |
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `EndpointFrame` (endpoint → Window), `WindowFrame` (Window → endpoint) |
-| `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema`, `isoDateTimeSchema`; `MAX_SCAN_HASHES` (10,000) |
-| `src/events.ts` | One payload interface per event (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`) next to `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it |
+| `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema`, `isoDateTimeSchema`, `nextExpectedAtSchema` (at most `MAX_NEXT_EXPECTED_DAYS`, 30, ahead); `MAX_SCAN_HASHES` (10,000) |
+| `src/events.ts` | One payload interface per event (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`) next to `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it. Hash lists hold at most `MAX_SCAN_HASHES`; `connections.present` lists at most `MAX_PRESENT_CONNECTIONS` (10,000), tcp-commander splits a larger set |
 
 ## Messaging topology defined here
 
@@ -66,7 +66,7 @@ once, by the endpoint or by state-manager, and every consumer uses them as idemp
 `ThreatsDetectedEvent.commandId` is fixed when the event is written to the outbox, so a redelivered
 event can never create a second `terminate` command.
 
-**Wire format.** Dates are ISO-8601 strings with a timezone offset (`ISO_DATE_TIME_WITH_OFFSET`), UUIDs and hashes are lowercase (normalized at the
+**Wire format.** Dates are ISO-8601 strings with a timezone offset (`isoDateTimeSchema`; hours 00–23, no year 0000), UUIDs and hashes are lowercase (normalized at the
 edge), and enum values are the strings shown above.
 
 ## Changing a contract

@@ -8,13 +8,6 @@ export enum EndpointState {
   Inactive = 'inactive',
 }
 
-/**
- * ISO-8601 date-time with an explicit `Z` or `±hh:mm` offset. Endpoints must send one: without an
- * offset, `Date.parse` reads the time in the server's local timezone.
- */
-export const ISO_DATE_TIME_WITH_OFFSET =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i;
-
 /** Channel used for the most recent communication with an endpoint device. */
 export enum CommunicationType {
   Rest = 'REST',
@@ -83,6 +76,12 @@ export interface PageQuery {
   pageSize: number;
 }
 
+/** Largest `pageSize` of the endpoint list and of an endpoint's threats (state-manager). */
+export const MAX_ENDPOINT_PAGE_SIZE = 100;
+
+/** Largest `pageSize` of the malicious hash list (hash-analyzer). */
+export const MAX_MALICIOUS_HASH_PAGE_SIZE = 500;
+
 /** A page of the endpoint list, sorted by one field. */
 export interface EndpointQuery extends PageQuery {
   sortBy: EndpointSortField;
@@ -96,6 +95,9 @@ export interface Page<T> {
   page: number;
   pageSize: number;
 }
+
+/** Longest description of a known-malicious hash, checked by hash-analyzer and the UI. */
+export const MAX_HASH_DESCRIPTION_LENGTH = 500;
 
 /** An entry of the dynamic known-malicious hash list. */
 export interface MaliciousHash {

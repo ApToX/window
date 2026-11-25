@@ -7,7 +7,7 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
-import { HASH_PATTERN } from '@window/contracts';
+import { HASH_PATTERN, MAX_HASH_DESCRIPTION_LENGTH } from '@window/contracts';
 import { MONOSPACE } from '../../../shared/styles';
 import { useNotify } from '../../../shared/notifications/useNotify';
 import { useAddMaliciousHash } from '../hooks';
@@ -78,7 +78,7 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
             multiline
             minRows={2}
             fullWidth
-            slotProps={{ htmlInput: { maxLength: 500 } }}
+            slotProps={{ htmlInput: { maxLength: MAX_HASH_DESCRIPTION_LENGTH } }}
           />
         </Stack>
       </DialogContent>
