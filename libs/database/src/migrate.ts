@@ -7,10 +7,7 @@ export interface Migration {
 }
 
 export interface MigrateOptions {
-  /**
-   * How long to wait for another instance that is migrating the same schema. Default 20 s; keep it
-   * below the database's statement timeout.
-   */
+  /** How long to wait for another instance that is migrating the same schema. Default 20 s. */
   lockTimeoutMs?: number;
 }
 
@@ -31,13 +28,15 @@ export async function migrate(
 ): Promise<string[]> {
   assertIdentifier(schema);
   assertStrictlyIncreasingIds(migrations);
-  // Below PgDatabase's default 30 s statement timeout, which would otherwise cancel the wait first.
   const lockTimeoutMs = options.lockTimeoutMs ?? 20_000;
   if (!Number.isSafeInteger(lockTimeoutMs) || lockTimeoutMs < 1) {
     throw new RangeError(`lockTimeoutMs must be a positive integer, got ${lockTimeoutMs}`);
   }
 
   return db.transaction(async (tx) => {
+    // A migration (an index build on a large table) may outlast the statement timeout meant for
+    // runtime queries. Pass a PgDatabase with `queryTimeoutMs: 0` to lift the client-side one too.
+    await tx.query('SET LOCAL statement_timeout = 0');
     // SET cannot take parameters; lockTimeoutMs was checked to be an integer above.
     await tx.query(`SET LOCAL lock_timeout = ${lockTimeoutMs}`);
     try {

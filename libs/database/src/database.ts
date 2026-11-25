@@ -21,7 +21,8 @@ export interface PgDatabaseOptions {
   connectTimeoutMs?: number;
   /**
    * Longest a statement may run: the server cancels it (SQLSTATE 57014), and a server that does
-   * not answer at all fails the query shortly after (`Query read timeout`). Default 30 s.
+   * not answer at all fails the query shortly after (`Query read timeout`). Default 30 s; 0 turns
+   * both off (for migrations).
    */
   queryTimeoutMs?: number;
   logger?: Pick<Console, 'warn'>;
@@ -44,8 +45,8 @@ export class PgDatabase implements Database {
       // Without a limit, connecting to an unreachable host waits for the OS TCP timeout (minutes).
       connectionTimeoutMillis: options.connectTimeoutMs ?? 10_000,
       // A stuck query must not hold a connection (and its locks) forever.
-      statement_timeout: queryTimeoutMs,
-      query_timeout: queryTimeoutMs + QUERY_READ_TIMEOUT_GRACE_MS,
+      statement_timeout: queryTimeoutMs > 0 ? queryTimeoutMs : undefined,
+      query_timeout: queryTimeoutMs > 0 ? queryTimeoutMs + QUERY_READ_TIMEOUT_GRACE_MS : undefined,
     });
     // An idle connection the server dropped (a Postgres restart) is discarded by the pool and the
     // next query opens a new one. Without a listener, this event crashes the process.
@@ -92,7 +93,9 @@ export class PgDatabase implements Database {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      rolledBack = await rollbackQuietly(client);
+      // After a client-side timeout the statement still occupies the connection: a ROLLBACK
+      // would queue behind it, so the connection is destroyed instead (which ends the transaction).
+      rolledBack = !isQueryReadTimeout(error) && (await rollbackQuietly(client));
       throw connectionError ?? error;
     } finally {
       finished = true;
@@ -113,6 +116,10 @@ export class PgDatabase implements Database {
   async onModuleDestroy(): Promise<void> {
     await this.close();
   }
+}
+
+function isQueryReadTimeout(error: unknown): boolean {
+  return error instanceof Error && error.message === 'Query read timeout';
 }
 
 /** Returns false when the rollback itself failed, e.g. because the connection is gone. */

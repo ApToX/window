@@ -28,6 +28,19 @@ describe.skipIf(!POSTGRES_SERVER_URL)('PgDatabase and migrate on a real Postgres
     expect(results.sort()).toEqual([[], ['001-t']]);
   });
 
+  it('runs migrations without the statement timeout, which an index build may outlast', async () => {
+    const [{ name }] = (await db.query<{ name: string }>('SELECT current_database() AS name')).rows;
+    const url = new URL(POSTGRES_SERVER_URL!);
+    url.pathname = `/${name}`;
+    const timedDb = new PgDatabase(url.toString(), { queryTimeoutMs: 100, logger: silent });
+    const slow = [{ id: '001-slow', sql: 'SELECT pg_sleep(0.3); CREATE TABLE svc.t (id int)' }];
+    try {
+      await expect(migrate(timedDb, 'svc', slow)).resolves.toEqual(['001-slow']);
+    } finally {
+      await timedDb.close();
+    }
+  });
+
   it('gives up waiting for another instance that holds the migration lock', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));

@@ -1,3 +1,4 @@
+import pg from 'pg';
 import { assertIdentifier, PgDatabase } from './database.js';
 
 describe('assertIdentifier', () => {
@@ -17,5 +18,58 @@ describe('PgDatabase.close', () => {
 
     await db.close();
     await expect(db.onModuleDestroy()).resolves.toBeUndefined();
+  });
+});
+
+describe('PgDatabase query timeout', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function poolOptionsOf(db: PgDatabase): pg.PoolConfig {
+    return (db as unknown as { pool: { options: pg.PoolConfig } }).pool.options;
+  }
+
+  it('sets the server-side timeout and a client-side backstop 5 s later', async () => {
+    const db = new PgDatabase('postgres://nobody@127.0.0.1:1/none', { queryTimeoutMs: 1_000 });
+
+    expect(poolOptionsOf(db)).toMatchObject({ statement_timeout: 1_000, query_timeout: 6_000 });
+    await db.close();
+  });
+
+  it('0 turns both off, for migrations that may run long', async () => {
+    const db = new PgDatabase('postgres://nobody@127.0.0.1:1/none', { queryTimeoutMs: 0 });
+
+    expect(poolOptionsOf(db).statement_timeout).toBeUndefined();
+    expect(poolOptionsOf(db).query_timeout).toBeUndefined();
+    await db.close();
+  });
+
+  it('destroys the connection after a client-side timeout instead of queueing a ROLLBACK', async () => {
+    const statements: string[] = [];
+    const release = vi.fn();
+    const client = {
+      on: vi.fn(),
+      off: vi.fn(),
+      release,
+      query: vi.fn(async (sql: string) => {
+        statements.push(sql);
+        if (sql === 'SELECT stuck') {
+          throw new Error('Query read timeout');
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    vi.spyOn(pg.Pool.prototype, 'connect').mockImplementation(async () => client as never);
+    const db = new PgDatabase('postgres://nobody@127.0.0.1:1/none');
+
+    await expect(db.transaction((tx) => tx.query('SELECT stuck'))).rejects.toThrow(
+      'Query read timeout',
+    );
+
+    // The stuck statement still occupies the connection: a ROLLBACK would wait behind it.
+    expect(statements).toEqual(['BEGIN', 'SELECT stuck']);
+    expect(release).toHaveBeenCalledWith(true);
+    await db.close();
   });
 });
