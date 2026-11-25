@@ -33,13 +33,22 @@ export async function enqueue(
   messageId: string = randomUUID(),
 ): Promise<void> {
   assertIdentifier(schema);
+  // undefined, a function or a symbol stringify to undefined, which would fail as a NOT NULL error.
+  const json = JSON.stringify(payload) as string | undefined;
+  if (json === undefined) {
+    throw new TypeError(`Outbox payload for ${routingKey} is not JSON-serializable`);
+  }
   await tx.query(
     `INSERT INTO ${schema}.outbox (message_id, routing_key, payload) VALUES ($1, $2, $3)`,
-    [messageId, routingKey, JSON.stringify(payload)],
+    [messageId, routingKey, json],
   );
 }
 
-/** Publishes one message and resolves once the broker confirmed it. */
+/**
+ * Publishes one message and resolves once the broker confirmed it. It must settle: the relay
+ * holds the batch's row locks and a connection until it does, and gives up after
+ * `publishTimeoutMs`.
+ */
 export type Publish = (routingKey: string, payload: unknown, messageId: string) => Promise<void>;
 
 export interface OutboxRelayOptions {
@@ -48,6 +57,11 @@ export interface OutboxRelayOptions {
   batchSize?: number;
   /** How long published rows are kept for troubleshooting before they are deleted. */
   retentionMs?: number;
+  /**
+   * How long one publish may take before its row counts as failed and is retried later. A backstop
+   * for a `Publish` without its own timeout; keep it above that timeout when there is one.
+   */
+  publishTimeoutMs?: number;
   logger?: { warn(message: string): void };
 }
 
@@ -60,6 +74,9 @@ interface OutboxRow {
 
 /** Published rows are purged at most this many times per retention period. */
 const PURGES_PER_RETENTION_PERIOD = 24;
+
+/** A purge deletes at most this many batches' worth of rows per statement. */
+const PURGE_CHUNK_BATCHES = 10;
 
 /**
  * Moves committed outbox rows to RabbitMQ.
@@ -75,6 +92,7 @@ export class OutboxRelay {
   private readonly intervalMs: number;
   private readonly batchSize: number;
   private readonly retentionMs: number;
+  private readonly publishTimeoutMs: number;
   private pollTimer?: NodeJS.Timeout;
   private runningPass?: Promise<void>;
   private anotherPassRequested = false;
@@ -90,6 +108,7 @@ export class OutboxRelay {
     this.intervalMs = options.intervalMs ?? 1_000;
     this.batchSize = options.batchSize ?? 100;
     this.retentionMs = options.retentionMs ?? 24 * 60 * 60 * 1000;
+    this.publishTimeoutMs = options.publishTimeoutMs ?? 10_000;
   }
 
   start(): void {
@@ -152,7 +171,7 @@ export class OutboxRelay {
       // fails only its own row instead of escaping the transaction after earlier rows were sent.
       const publishResults = await Promise.allSettled(
         claimedResult.rows.map(async (row) =>
-          this.publish(row.routing_key, row.payload, row.message_id),
+          this.publishWithTimeout(row.routing_key, row.payload, row.message_id),
         ),
       );
 
@@ -202,10 +221,38 @@ export class OutboxRelay {
     }
     this.lastPurgeAt = Date.now();
 
-    await this.db.query(
-      `DELETE FROM ${this.schema}.outbox
-        WHERE published_at < now() - ($1::bigint * interval '1 millisecond')`,
-      [this.retentionMs],
-    );
+    // In chunks: one DELETE of a whole backlog would hold its locks and bloat WAL in one go.
+    const chunkSize = this.batchSize * PURGE_CHUNK_BATCHES;
+    let deletedCount: number;
+    do {
+      const result = await this.db.query(
+        `DELETE FROM ${this.schema}.outbox
+          WHERE id IN (SELECT id FROM ${this.schema}.outbox
+                        WHERE published_at < now() - ($1::bigint * interval '1 millisecond')
+                        LIMIT $2)`,
+        [this.retentionMs, chunkSize],
+      );
+      deletedCount = result.rowCount;
+    } while (deletedCount === chunkSize);
+  }
+
+  private async publishWithTimeout(
+    routingKey: string,
+    payload: unknown,
+    messageId: string,
+  ): Promise<void> {
+    const timeoutMs = this.publishTimeoutMs;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Publish of ${routingKey} not confirmed within ${timeoutMs} ms`)),
+        timeoutMs,
+      );
+    });
+    try {
+      await Promise.race([this.publish(routingKey, payload, messageId), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

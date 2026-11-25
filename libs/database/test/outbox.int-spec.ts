@@ -118,4 +118,75 @@ describe('outbox', () => {
 
     await expect(batch).resolves.toBe(3);
   });
+
+  it('gives up on a publish that never settles, so the batch ends and its rows stay queued', async () => {
+    await enqueue(db, 'svc', 'first', {});
+    const neverSettles = vi.fn(() => new Promise<void>(() => undefined));
+
+    await expect(
+      new OutboxRelay(db, 'svc', neverSettles, { publishTimeoutMs: 20 }).relayBatch(),
+    ).rejects.toThrow('not confirmed within 20 ms');
+
+    const retry = vi.fn().mockResolvedValue(undefined);
+    await new OutboxRelay(db, 'svc', retry).drain();
+    expect(retry.mock.calls.map(([key]) => key)).toEqual(['first']);
+  });
+
+  it('purges every published row once the retention period is over, in chunks', async () => {
+    for (let i = 0; i < 25; i += 1) {
+      await enqueue(db, 'svc', 'scan.persisted', { n: i });
+    }
+    const query = vi.spyOn(db, 'query');
+    // Chunks of 10 rows (10 x batchSize), so purging 25 rows takes three deletes.
+    await new OutboxRelay(db, 'svc', vi.fn().mockResolvedValue(undefined), {
+      batchSize: 1,
+      retentionMs: 0,
+    }).drain();
+
+    const deletes = query.mock.calls.filter(([sql]) => sql.trimStart().startsWith('DELETE'));
+    expect(deletes).toHaveLength(3);
+    const remaining = await db.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM svc.outbox',
+    );
+    expect(remaining.rows[0].count).toBe('0');
+  });
+
+  it('keeps published rows within the retention period', async () => {
+    await enqueue(db, 'svc', 'scan.persisted', {});
+    await new OutboxRelay(db, 'svc', vi.fn().mockResolvedValue(undefined)).drain();
+
+    const remaining = await db.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM svc.outbox',
+    );
+    expect(remaining.rows[0].count).toBe('1');
+  });
+
+  it('refuses a payload JSON cannot represent, naming the routing key', async () => {
+    await expect(enqueue(db, 'svc', 'scan.persisted', undefined)).rejects.toThrow(
+      new TypeError('Outbox payload for scan.persisted is not JSON-serializable'),
+    );
+  });
+});
+
+describe('migrate', () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    db = await createInProcessDatabase();
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  it.each([
+    ['out of order', ['002-b', '001-a']],
+    ['duplicated', ['001-a', '001-a']],
+  ])('refuses ids %s before applying anything', async (_case, ids) => {
+    const migrations = ids.map((id) => ({ id, sql: 'SELECT 1' }));
+
+    await expect(migrate(db, 'svc', migrations)).rejects.toThrow(
+      `Migration ids must be strictly increasing: "${ids[0]}" then "${ids[1]}"`,
+    );
+  });
 });
