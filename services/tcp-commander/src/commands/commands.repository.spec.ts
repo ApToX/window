@@ -1,0 +1,57 @@
+import { Logger } from '@nestjs/common';
+import type { Database } from '@window/database';
+import { CommandsRepository } from './commands.repository.js';
+
+const ENDPOINT = '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f';
+const SCAN = '11111111-1111-4111-8111-111111111111';
+
+function repositoryOn(db: Partial<Database>): CommandsRepository {
+  return new CommandsRepository(db as Database);
+}
+
+describe('CommandsRepository', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('gives up queuing a scan when its open scan keeps being answered in between', async () => {
+    let attempts = 0;
+    const commands = repositoryOn({
+      // Never inserts (a scan is open) and never finds it (answered meanwhile).
+      transaction: vi.fn(() => {
+        if (++attempts > 10) {
+          throw new Error('still retrying');
+        }
+        return Promise.resolve(undefined);
+      }) as unknown as Database['transaction'],
+      query: vi.fn().mockResolvedValue({ rows: [] }),
+    });
+
+    await expect(commands.openScanCommand(ENDPOINT)).rejects.toThrow('Could not queue a scan');
+    expect(attempts).toBe(3);
+  });
+
+  it('skips and logs a stored terminate command whose payload is corrupt', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const good = {
+      id: 'a',
+      endpoint_uuid: ENDPOINT,
+      type: 'terminate',
+      payload: { scanId: SCAN, hashes: [] },
+    };
+    const commands = repositoryOn({
+      query: vi.fn().mockResolvedValue({
+        rows: [
+          { id: 'b', endpoint_uuid: ENDPOINT, type: 'terminate', payload: {} },
+          { id: 'c', endpoint_uuid: ENDPOINT, type: 'terminate', payload: { scanId: SCAN } },
+          good,
+        ],
+      }),
+    });
+
+    expect(await commands.findDueCommands(ENDPOINT, 0)).toEqual([
+      { id: 'a', endpointUuid: ENDPOINT, type: 'terminate', scanId: SCAN, hashes: [] },
+    ]);
+    expect(logged).toHaveBeenCalledTimes(2);
+  });
+});
