@@ -154,7 +154,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     try {
       frame = parseEndpointFrame(line);
     } catch (error) {
-      connection.reject((error as Error).message);
+      await connection.reject((error as Error).message);
       return;
     }
 
@@ -171,7 +171,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
 
   private async onHello(connection: EndpointConnection, frame: HelloFrame): Promise<void> {
     if (connection.endpointUuid) {
-      connection.reject('Already said hello');
+      await connection.reject('Already said hello');
       return;
     }
 
@@ -246,7 +246,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
         // The stored command, not the frame, says which scan was terminated.
         const command = await this.commands.findCommand(frame.commandId, endpointUuid);
         if (command?.type !== 'terminate' || command.scanId !== frame.scanId) {
-          connection.reject(
+          await connection.reject(
             `commandId ${frame.commandId} is not a terminate of scan ${frame.scanId}`,
           );
           return;

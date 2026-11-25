@@ -33,7 +33,7 @@ export class EndpointConnection {
   constructor(
     private readonly socket: Socket,
     private readonly logger: Logger,
-    maxFrameBytes: number,
+    private readonly maxFrameBytes: number,
     handlers: ConnectionHandlers,
     limits: ConnectionLimits,
   ) {
@@ -66,6 +66,11 @@ export class EndpointConnection {
     if (limits.idleTimeoutMs > 0) {
       socket.setTimeout(limits.idleTimeoutMs);
       socket.on('timeout', () => {
+        // Not reading because of backpressure is not the device's silence.
+        if (socket.isPaused()) {
+          socket.setTimeout(limits.idleTimeoutMs);
+          return;
+        }
         logger.warn(`${this.endpointUuid ?? 'Unidentified'} idle for ${limits.idleTimeoutMs} ms`);
         this.destroy();
       });
@@ -115,15 +120,23 @@ export class EndpointConnection {
     });
   }
 
-  /** Answers a frame Window will not take with an `error` frame; the connection stays open. */
-  reject(message: string): void {
+  /**
+   * Answers a frame Window will not take with an `error` frame; the connection stays open.
+   * Resolves once written, so a device that does not read its errors is paused by backpressure;
+   * one that left more than a frame's worth unread is dropped instead.
+   */
+  async reject(message: string): Promise<void> {
     this.logger.warn(`Protocol error from ${this.endpointUuid ?? 'unidentified'}: ${message}`);
-    void this.send({ type: 'error', message });
+    if (this.socket.writableLength > this.maxFrameBytes) {
+      this.destroy();
+      return;
+    }
+    await this.send({ type: 'error', message });
   }
 
   /** Like `reject`, then closes it: destroyed after 1 s, as `end()` waits for the device's FIN. */
   rejectAndClose(message: string): void {
-    this.reject(message);
+    void this.reject(message);
     this.socket.end();
     setTimeout(() => this.destroy(), 1_000).unref();
   }

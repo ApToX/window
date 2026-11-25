@@ -7,6 +7,7 @@ import { type ConnectionHandlers, EndpointConnection } from './endpoint-connecti
 class FakeSocket extends EventEmitter {
   destroyed = false;
   writable = true;
+  writableLength = 0;
   paused = false;
   idleTimeoutMs = 0;
   setKeepAlive = vi.fn();
@@ -55,6 +56,29 @@ describe('EndpointConnection', () => {
     await vi.waitFor(() => expect(socket.paused).toBe(false));
   });
 
+  it('stops reading a device that sends bad frames faster than it reads the errors', async () => {
+    const { socket } = open((connection) => connection.reject('bad frame'));
+
+    for (let frame = 0; frame < 40; frame++) {
+      socket.emit('data', Buffer.from('x\n'));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    // The error frames are never written out (no write callback), so their tasks stay pending.
+    expect(socket.pause).toHaveBeenCalled();
+  });
+
+  it('drops a device that keeps sending bad frames without reading the errors', async () => {
+    const { socket, connection } = open(() => Promise.resolve());
+    socket.writableLength = 64 * 1024 + 1;
+
+    await connection.reject('bad frame');
+
+    expect(socket.write).not.toHaveBeenCalled();
+
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+
   it('keeps reading while only a few frames wait', () => {
     const { socket } = open(() => new Promise<void>(() => undefined));
 
@@ -98,6 +122,16 @@ describe('EndpointConnection', () => {
     socket.emit('timeout');
 
     expect(socket.destroy).toHaveBeenCalled();
+  });
+
+  it('does not count time spent paused for backpressure as idle', () => {
+    const { socket } = open(() => Promise.resolve(), { ...limits, idleTimeoutMs: 60_000 });
+    socket.paused = true;
+
+    socket.emit('timeout');
+
+    expect(socket.destroy).not.toHaveBeenCalled();
+    expect(socket.setTimeout).toHaveBeenCalledTimes(2); // re-armed
   });
 
   it('has no idle timeout by default', () => {
