@@ -71,10 +71,14 @@ export async function createServerDatabase(
     drop: async () => {
       try {
         await db.close();
-        // FORCE ends connections a failed test left open, so no database is leaked.
-        await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
       } finally {
-        await admin.close();
+        try {
+          // FORCE ends connections a failed test (or a failed close) left open, so no database
+          // is leaked.
+          await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+        } finally {
+          await admin.close();
+        }
       }
     },
   };
