@@ -63,3 +63,23 @@ describe('AppModule', () => {
     await post('203.0.113.2', '11111111-1111-4111-8111-111111111113').expect(202);
   });
 });
+
+describe('AppModule with an invalid TRUST_PROXY', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('refuses to boot', async () => {
+    vi.stubEnv('TRUST_PROXY', 'nginx');
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(MessageBus)
+      .useValue({ start: () => Promise.resolve(), close: () => Promise.resolve() })
+      .compile();
+    const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
+
+    expect(() => configureApp(app, app.get<GatewayConfig>(gatewayConfig.KEY))).toThrow(
+      /invalid IP address: nginx/,
+    );
+    await app.close();
+  });
+});
