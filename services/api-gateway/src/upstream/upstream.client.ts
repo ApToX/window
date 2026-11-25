@@ -9,9 +9,6 @@ import {
 import type { Response as ClientResponse } from 'express';
 import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
 
-/** Upstream response headers worth passing on to the client. */
-const RELAYED_HEADERS = ['retry-after'];
-
 /** Forwards UI requests to the internal API of the service that owns the data. */
 @Injectable()
 export class UpstreamClient {
@@ -23,7 +20,7 @@ export class UpstreamClient {
    * Returns the upstream JSON body. An upstream error is relayed with its own status and body;
    * an unreachable service or a non-JSON answer becomes 502, no answer in time 504. With the
    * client's response, the upstream request is aborted when the client goes away, and
-   * RELAYED_HEADERS are copied onto it.
+   * Retry-After is copied onto it.
    */
   async request<T>(
     baseUrl: string,
@@ -32,11 +29,10 @@ export class UpstreamClient {
     client?: ClientResponse,
   ): Promise<T> {
     const { response, bodyText } = await this.send(baseUrl, path, options, client);
-    for (const name of RELAYED_HEADERS) {
-      const value = response.headers.get(name);
-      if (value !== null) {
-        client?.setHeader(name, value);
-      }
+    // The only upstream header worth passing on.
+    const retryAfter = response.headers.get('retry-after');
+    if (retryAfter !== null) {
+      client?.setHeader('retry-after', retryAfter);
     }
     const body = this.parseJsonBody(bodyText, response.status, baseUrl, path);
 
