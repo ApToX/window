@@ -18,7 +18,7 @@ export class UpstreamClient {
 
   /**
    * Returns the upstream JSON body. An upstream error is relayed with its own status and body;
-   * an unreachable service or a non-JSON answer becomes 502, no answer in time 504. With the
+   * an unreachable service or a non-JSON answer becomes 502, no full answer in time 504. With the
    * client's response, the upstream request is aborted when the client goes away, and
    * Retry-After is copied onto it.
    */
@@ -50,6 +50,7 @@ export class UpstreamClient {
   ): Promise<{ response: Response; bodyText: string }> {
     const timeout = AbortSignal.timeout(this.config.upstreamTimeoutMs);
     const clientGone = client ? abortedWhenGone(client) : undefined;
+    let statusArrived = false;
 
     try {
       const response = await fetch(new URL(path, baseUrl), {
@@ -61,6 +62,7 @@ export class UpstreamClient {
               { 'content-type': 'application/json', ...options.headers },
         signal: clientGone ? AbortSignal.any([timeout, clientGone]) : timeout,
       });
+      statusArrived = true;
       // Read here: the timeout and client abort also cover a body that stops arriving.
       return { response, bodyText: await response.text() };
     } catch (error) {
@@ -69,11 +71,12 @@ export class UpstreamClient {
         this.logger.warn(`${baseUrl}${path} aborted: the client went away`);
         throw new BadGatewayException('Client closed the request');
       }
-      if (error instanceof Error && error.name === 'TimeoutError') {
-        this.logger.error(`${baseUrl}${path} did not answer in time`, stack);
-        // A write may have committed upstream, so this is not "unavailable".
+      // No answer in time, or the answer broke off after its status: a write may have committed
+      // upstream, so this is not "unavailable".
+      if (statusArrived || (error instanceof Error && error.name === 'TimeoutError')) {
+        this.logger.error(`${baseUrl}${path} did not answer in full`, stack);
         throw new GatewayTimeoutException(
-          'Upstream service did not answer in time; the outcome is unknown, refresh to check',
+          'Upstream service did not answer in full; the outcome is unknown, refresh to check',
         );
       }
       this.logger.error(`${baseUrl}${path} unreachable`, stack);

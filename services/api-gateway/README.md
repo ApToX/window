@@ -107,7 +107,7 @@ uses as "last seen".
 owning service validates them, and its status code and error body come back as they are.
 `UpstreamClient` has a 10 s timeout. It answers `502` when the upstream is unreachable or sends a
 body that is not JSON, such as an HTML page from a proxy in between, and `504` when it does not
-answer in time: a write may then have committed, so the message says the outcome is unknown and to
+answer in time or its answer breaks off after the status: a write may then have committed, so the message says the outcome is unknown and to
 refresh. Only `Retry-After` is copied from the upstream response headers, and the upstream request
 is aborted when the client disconnects.
 

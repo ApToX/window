@@ -89,6 +89,21 @@ describe('UpstreamClient', () => {
     );
   });
 
+  it('answers 504 when the connection drops after the status arrived: the write may have run', async () => {
+    const dropped = new ReadableStream(
+      { pull: (controller) => controller.error(new TypeError('terminated')) },
+      { highWaterMark: 0 },
+    );
+    fetchMock.mockResolvedValue(new Response(dropped, { status: 200 }));
+
+    const error = await client
+      .request('http://ha', '/malicious-hashes', { method: 'POST', body: '{}' })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(GatewayTimeoutException);
+    expect((error as HttpException).message).toMatch(/outcome is unknown.*refresh/i);
+  });
+
   it('logs the stack trace of a failed request', async () => {
     const failure = new TypeError('fetch failed');
     fetchMock.mockRejectedValue(failure);
