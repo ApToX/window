@@ -136,12 +136,14 @@ events of an older connection change nothing.
 promise chain in `EndpointConnection`, so replies and commands never interleave. A frame already
 received is handled even if the endpoint hangs up meanwhile; only the reply is skipped, and the
 endpoint resends anything it saw no `ack` for. While more than 32 tasks wait, the socket stops
-reading (TCP backpressure) until half of them are done. A `hello` for an endpoint that already has
-a live connection on this instance, or whose `hello` is being registered, is refused with
-`error "Endpoint already connected"` and closed; the first connection is kept. Endpoints are not
-authenticated, so this stops anyone who knows a UUID from taking over the connection; a device
-whose old connection is half-open gets in once TCP keep-alive closed it. An endpoint that hangs up
-while its `hello` is being registered is announced as disconnected and never registered.
+reading (TCP backpressure) until half of them are done. A second `hello` for the same endpoint
+replaces the older socket, which is destroyed, so a device whose old socket is half-open gets back
+in at once. Endpoints are not authenticated, so anyone who knows a UUID can take over its
+connection (a known limitation, see `docs/requirements.md`). A `hello` sent while another `hello`
+of the same endpoint is being registered on this instance is refused with
+`error "Endpoint already connected"`. A refused connection is destroyed 1 s after its `error`
+frame, even if the device never closes its side. An endpoint that hangs up while its `hello` is
+being registered is announced as disconnected and never registered.
 
 **Connection limits.** A connection with no `hello` within `TCP_HELLO_TIMEOUT_MS` is destroyed, the
 server accepts at most `TCP_MAX_CONNECTIONS`, and `TCP_IDLE_TIMEOUT_MS` (off by default) closes
@@ -208,4 +210,4 @@ npm test -w services/tcp-commander
 | Level | Files | Covers |
 | --- | --- | --- |
 | Unit | `src/**/*.spec.ts` | Frame decoding and validation, connection backpressure and timeouts, config validation, command consumer, scan request delivery rules |
-| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, refusing a second `hello`, `terminate_result` checked against its command, one queued delivery per connection, shutdown with a socket that never said `hello`, one open scan per endpoint (also under concurrent requests) |
+| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, a second `hello` replacing the first (refused while the first registers), `terminate_result` checked against its command, one queued delivery per connection, shutdown with a socket that never said `hello`, one open scan per endpoint (also under concurrent requests) |

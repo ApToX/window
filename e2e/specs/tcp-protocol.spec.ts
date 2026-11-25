@@ -150,20 +150,16 @@ test.describe('TCP protocol', () => {
     await device.disconnect();
   });
 
-  test('a second connection for a connected endpoint is refused, and the first kept', async ({
-    request,
-  }) => {
-    const firstConnection = new EndpointDevice();
-    await firstConnection.connect();
-    const secondConnection = new EndpointDevice(firstConnection.uuid);
-    await secondConnection.open();
+  test('a second connection for the same endpoint replaces the first', async ({ request }) => {
+    const olderConnection = new EndpointDevice();
+    await olderConnection.connect();
+    const newerConnection = new EndpointDevice(olderConnection.uuid);
+    await newerConnection.connect();
 
-    secondConnection.send({ type: 'hello', endpointUuid: secondConnection.uuid });
+    await olderConnection.closed();
 
-    expect((await secondConnection.next('error')).message).toBe(CONTENT.ALREADY_CONNECTED_ERROR);
-    await secondConnection.closed();
-    await requestScan(request, firstConnection.uuid);
-    await expect(firstConnection.next('scan')).resolves.toMatchObject({ type: 'scan' });
-    await firstConnection.disconnect();
+    await requestScan(request, newerConnection.uuid);
+    await expect(newerConnection.next('scan')).resolves.toMatchObject({ type: 'scan' });
+    await newerConnection.disconnect();
   });
 });

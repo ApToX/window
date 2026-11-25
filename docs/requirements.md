@@ -150,14 +150,15 @@ team lead are in [architecture.md § 13](architecture.md#13-points-for-discussio
    `failed`; no separate "sent" status and no automatic retry of a failed elimination. `terminate`
    is delivered at least once, so endpoints must de-duplicate by `commandId`.
 5. **Security.** No authentication of endpoints (REST/TCP) or UI users, and no TLS. Is this in
-   scope? Meanwhile a TCP `hello` for an endpoint that is already connected is refused rather than
-   replacing the live connection, so knowing a UUID is not enough to take over a connected
-   endpoint's commands (it still is for one that is not connected). The cost is availability: a
-   device that reconnects while its old socket is half-open (crash, NAT rebinding, network switch)
-   is refused until keep-alive closes the old one, about 40 s after its last traffic (30 s idle,
-   then libuv's fixed 10 probes 1 s apart). If Window wrote to the old socket after the device
-   vanished, the kernel's retransmission timeout applies instead (about 15 min on Linux), since
-   Node cannot set `TCP_USER_TIMEOUT`. The refusal is per tcp-commander instance.
+   scope? _Known limitation until it is:_ a TCP `hello` for an endpoint that is already connected
+   on the same tcp-commander instance replaces the old connection, so anyone who knows a UUID can
+   take over that endpoint's commands and report for it. Refusing the newcomer instead would not
+   stop this (an attacker can simply connect first, or while the endpoint is offline) and would
+   lock out real reconnects: after a crash, NAT rebinding or network switch the old socket stays
+   half-open until keep-alive closes it, about 40 s after its last traffic, or up to about 15 min
+   on Linux if Window wrote to it meanwhile (kernel retransmission timeout; Node cannot set
+   `TCP_USER_TIMEOUT`). Only a `hello` racing another `hello` of the same endpoint is refused.
+   Authenticating `hello` is the fix.
 6. **Who may edit the malicious list,** and is there a feed to import?
 7. **Retention.** Scans and threats are kept indefinitely; published outbox rows are purged after
    24 h. Required retention?
