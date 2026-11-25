@@ -66,7 +66,7 @@ once, by the endpoint or by state-manager, and every consumer uses them as idemp
 `ThreatsDetectedEvent.commandId` is fixed when the event is written to the outbox, so a redelivered
 event can never create a second `terminate` command.
 
-**Wire format.** Dates are ISO-8601 strings with a timezone offset (`isoDateTimeSchema`; hours 00–23, no year 0000), UUIDs and hashes are lowercase (normalized at the
+**Wire format.** Dates are ISO-8601 strings with a timezone offset (`isoDateTimeSchema`; hours 00–23, UTC years 0001–9999), UUIDs and hashes are lowercase (normalized at the
 edge), and enum values are the strings shown above.
 
 ## Changing a contract

@@ -146,7 +146,7 @@ team lead are in [architecture.md § 13](architecture.md#13-points-for-discussio
    at most 10,000 hashes per report. New reports can no longer claim more than 30 days of quiet: a later
    `nextExpectedAt` is clamped to 30 days ahead (`MAX_NEXT_EXPECTED_DAYS`) rather than refused, so a
    far-future date cannot keep an endpoint active forever and the report is not lost; a past
-   date is accepted (the endpoint is simply overdue). Hours run 00–23, and a date before year 1 (in UTC) is refused. Hashes already stored with another
+   date is accepted (the endpoint is simply overdue). Hours run 00–23, and a date outside years 1–9999 (in UTC) is refused. Hashes already stored with another
    length of 32–128 characters (accepted before) can still be removed and still flow through events
    and `terminate_result`, but a new report or list entry, including updating such an entry's
    description, needs a standard length. Agents must send standard digests: one hash of another

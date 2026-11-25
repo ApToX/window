@@ -44,14 +44,17 @@ export const storedHashSchema = z
   .toLowerCase();
 
 const FIRST_STORABLE_TIME = Date.parse('0001-01-01T00:00:00Z');
+const FIRST_FIVE_DIGIT_YEAR = Date.parse('+010000-01-01T00:00:00Z');
 
 /**
  * `Date.parse` rolls an impossible day over (`2026-02-30` is 2 March), so the calendar day must
  * survive a round trip. Runs only on a string that matched ISO_DATE_TIME_WITH_OFFSET.
  */
 function isRealDate(value: string): boolean {
-  // Postgres has no year 0, so the UTC time (after the offset) must be in year 1 or later.
-  if (!(Date.parse(value) >= FIRST_STORABLE_TIME)) {
+  // In UTC (after the offset) the year must stay 0001-9999: Postgres has no year 0, and a
+  // five-digit year would not match this schema again when the date travels in an event.
+  const time = Date.parse(value);
+  if (!(time >= FIRST_STORABLE_TIME && time < FIRST_FIVE_DIGIT_YEAR)) {
     return false;
   }
   const calendarDay = value.slice(0, 10);
