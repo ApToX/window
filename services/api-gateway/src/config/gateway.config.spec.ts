@@ -17,7 +17,7 @@ describe('gatewayConfig', () => {
     vi.stubEnv('UI_WRITE_RATE_LIMIT', undefined);
 
     expect(gatewayConfig()).toMatchObject({
-      rateLimit: { windowMs: 60_000, scanResults: 0, uiWrites: 120 },
+      rateLimit: { windowMs: 60_000, scanResults: 0, uiWrites: 600 },
     });
   });
 

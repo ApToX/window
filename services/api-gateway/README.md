@@ -41,9 +41,9 @@ when it does not answer in time.
 | `PUBLISH_TIMEOUT_MS` | `5000` | How long a report waits for the broker confirm before `503` |
 | `UPSTREAM_TIMEOUT_MS` | `10000` | How long a UI request waits for state-manager, hash-analyzer or tcp-commander before `504` |
 | `SCAN_RESULTS_RATE_LIMIT` | `600` | `POST /scan-results` per client address per window, then `429` with `Retry-After`; `0` = off |
-| `UI_WRITE_RATE_LIMIT` | `120` | UI writes (`POST`/`DELETE` under `/endpoints` and `/malicious-hashes`) per client address per window; `0` = off |
+| `UI_WRITE_RATE_LIMIT` | `600` | UI writes (`POST`/`DELETE` under `/endpoints` and `/malicious-hashes`) per client address per window; `0` = off |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window |
-| `TRUST_PROXY` | unset | Express `trust proxy` (`true`, a hop count, or addresses and ranges): proxies whose `X-Forwarded-For` names the client. Unset, clients behind one proxy share its limit. Trust only addresses no client can connect from: a range such as `uniquelocal` lets any client in it pick its own address and skip the limits |
+| `TRUST_PROXY` | unset | Express `trust proxy` (`true`, a hop count, or addresses and ranges): proxies whose `X-Forwarded-For` names the client. Unset, clients behind one proxy share its limit. While port 3000 is published, set it only to the proxy's exact address: `true` or a hop count trusts every client, and a range such as `uniquelocal` every client in it, so they pick their own address and skip the limits |
 
 ## API
 

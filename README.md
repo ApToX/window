@@ -126,7 +126,7 @@ positive whole number; an empty value), naming the variable.
 | api-gateway   | `PUBLISH_TIMEOUT_MS`        | 5 s     | Wait for the broker's confirm before answering `503`       |
 | api-gateway   | `UPSTREAM_TIMEOUT_MS`       | 10 s    | Wait for an internal service before answering `504`        |
 | api-gateway   | `SCAN_RESULTS_RATE_LIMIT`   | 600     | Scan reports per client address per minute (`0` = off)     |
-| api-gateway   | `UI_WRITE_RATE_LIMIT`       | 120     | UI writes per client address per minute (`0` = off)        |
+| api-gateway   | `UI_WRITE_RATE_LIMIT`       | 600     | UI writes per client address per minute (`0` = off)        |
 
 Each service also reads its `PORT`, `DATABASE_URL` and `RABBITMQ_URL`; the service READMEs list the
 rest. The simulator takes `ENDPOINTS` (default 5 on the host), `INTERVAL_MS`, `MALICIOUS_RATIO`,

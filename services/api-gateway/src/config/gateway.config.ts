@@ -35,7 +35,7 @@ const envSchema = z.object({
   TRUST_PROXY: trustProxy.optional(),
   RATE_LIMIT_WINDOW_MS: ms.default(60_000),
   SCAN_RESULTS_RATE_LIMIT: count.default(600),
-  UI_WRITE_RATE_LIMIT: count.default(120),
+  UI_WRITE_RATE_LIMIT: count.default(600),
 });
 
 /** Runtime settings, read once from the environment; an invalid value stops the service at boot. */
