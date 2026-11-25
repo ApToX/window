@@ -101,10 +101,7 @@ export class OutboxRelay {
     this.pollTimer = setInterval(() => this.nudge(), this.intervalMs);
   }
 
-  /**
-   * Ends relaying: the running pass stops after its current batch and this resolves once it ends.
-   * Nudges are ignored until `start()`; rows committed meanwhile wait in the outbox for it.
-   */
+  /** Rows committed after this wait in the outbox for the next `start()`. */
   async stop(): Promise<void> {
     clearInterval(this.pollTimer);
     this.pollTimer = undefined;
@@ -120,7 +117,6 @@ export class OutboxRelay {
   /**
    * Asks for a relay pass now. Passes never overlap within one instance: a nudge during a pass
    * schedules exactly one more pass after it, so rows committed meanwhile are not left waiting.
-   * Ignored after `stop()` until `start()`.
    */
   nudge(): void {
     if (this.stopping) {
@@ -133,7 +129,7 @@ export class OutboxRelay {
     this.runningPass = this.runPass();
   }
 
-  /** Publishes until the outbox is empty, or until the current batch once `stop()` was called. */
+  /** Publishes until the outbox is empty. */
   async drain(): Promise<void> {
     let publishedCount: number;
     do {
