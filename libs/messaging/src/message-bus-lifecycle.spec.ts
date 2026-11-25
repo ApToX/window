@@ -44,7 +44,11 @@ class FakeWrapper extends EventEmitter {
     this.consumers.push(onMessage);
   }
 
-  /** Opens a channel like a (re)connect: every setup runs on it. A failed setup emits 'error'. */
+  /**
+   * Opens a channel like a (re)connect: every setup runs on it. A failed setup emits 'error'; like
+   * the library, it then emits 'connect' anyway unless the error closed the channel (a broker reply
+   * code, or the connection dropping).
+   */
   async waitForConnect(): Promise<void> {
     if (this.channel) {
       return;
@@ -56,7 +60,11 @@ class FakeWrapper extends EventEmitter {
     }
     if (this.setupError) {
       this.emit('error', this.setupError, { name: 'test' });
-      return new Promise(() => {}); // the library never emits 'connect' then
+      const closesChannel =
+        'code' in this.setupError || this.setupError.message.startsWith('Channel ended');
+      if (closesChannel) {
+        return new Promise(() => {}); // no 'connect' until the next reconnect
+      }
     }
     this.emit('connect');
   }
@@ -186,6 +194,13 @@ describe('MessageBus.start', () => {
 
     await expect(bus.start()).rejects.toThrow(/publisher.*PRECONDITION_FAILED/);
     expect(connection.close).toHaveBeenCalled();
+  });
+
+  it('fails when a setup throws on the client side, though the channel stays open', async () => {
+    setupError = new TypeError('Cannot read properties of undefined');
+    const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger: silent });
+
+    await expect(bus.start()).rejects.toThrow(/publisher.*Cannot read properties/);
   });
 
   it('keeps waiting through a setup error that a reconnect clears', async () => {

@@ -291,14 +291,15 @@ export class MessageBus {
   }
 
   /**
-   * Waits for the wrapper's channel, failing instead of hanging when the broker refuses its setup
-   * (an AMQP reply code, such as 406 for a queue declared with other arguments). Any other error,
-   * such as a declare cut off by a dropped connection, clears on the next reconnect.
+   * Waits for the wrapper's channel and fails on any setup error (a broker reply such as 406 for a
+   * queue declared with other arguments, or a client-side throw, after which the library still
+   * connects), except one caused by the connection dropping: the reconnect clears that.
    */
   private connected(wrapper: ChannelWrapper, name: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const fail = (error: unknown) => {
-        if (typeof (error as { code?: unknown } | undefined)?.code === 'number') {
+        if (!isCutOffByDisconnect(error)) {
+          wrapper.off('error', fail);
           reject(new Error(`RabbitMQ ${name} channel setup failed: ${String(error)}`));
         }
       };
@@ -337,5 +338,15 @@ function isBrokerHeader(name: string): boolean {
     name === 'x-delivery-count' ||
     name.startsWith('x-first-death-') ||
     name.startsWith('x-last-death-')
+  );
+}
+
+/** amqplib's errors for a call cut off by a closing channel or connection. */
+function isCutOffByDisconnect(error: unknown): boolean {
+  const { name, message } = (error ?? {}) as { name?: unknown; message?: unknown };
+  return (
+    name === 'IllegalOperationError' ||
+    message === 'Connection closed' ||
+    (typeof message === 'string' && message.startsWith('Channel ended'))
   );
 }
