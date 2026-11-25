@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CommunicationType, FINAL_ELIMINATION_STATUSES } from './endpoint.js';
 import { type EventMap, ROUTING_KEY, type RoutingKey } from './messaging.js';
 import type { EliminationResult } from './scan.js';
-import { hashSchema, isoDateTimeSchema, uuidSchema } from './validation.js';
+import { hashSchema, isoDateTimeSchema, MAX_SCAN_HASHES, uuidSchema } from './validation.js';
 
 /** `scan.received`: a scan result arrived over REST or TCP. Published by api-gateway and tcp-commander. */
 export interface ScanReceivedEvent {
@@ -100,7 +100,11 @@ export interface HashesUpdatedEvent {
   changedAt: string;
 }
 
-const hashListSchema = z.array(hashSchema);
+// Every hash list in an event comes from one scan report.
+const hashListSchema = z.array(hashSchema).max(MAX_SCAN_HASHES);
+
+/** Most connections one `connections.present` lists; tcp-commander splits a larger set over several events. */
+export const MAX_PRESENT_CONNECTIONS = 10_000;
 
 /**
  * Payload schema of every event above, checked by `MessageBus` before a handler runs; a payload
@@ -161,7 +165,9 @@ export const EVENT_SCHEMAS = {
   [ROUTING_KEY.ConnectionsPresent]: z.object({
     at: isoDateTimeSchema,
     connectedUntil: isoDateTimeSchema,
-    connections: z.array(z.object({ endpointUuid: uuidSchema, connectionId: uuidSchema })),
+    connections: z
+      .array(z.object({ endpointUuid: uuidSchema, connectionId: uuidSchema }))
+      .max(MAX_PRESENT_CONNECTIONS),
   }),
   [ROUTING_KEY.HashesUpdated]: z.object({ changedAt: isoDateTimeSchema }),
 } satisfies { [K in RoutingKey]: z.ZodType<EventMap[K], unknown> };

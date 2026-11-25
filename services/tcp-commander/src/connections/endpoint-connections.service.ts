@@ -10,6 +10,7 @@ import {
   type ConnectionsPresentEvent,
   CommunicationType,
   type EndpointFrame,
+  MAX_PRESENT_CONNECTIONS,
   ROUTING_KEY,
   scanReceivedMessageId,
   toScanReceivedEvent,
@@ -121,11 +122,13 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     }
 
     try {
-      await this.bus.publish(ROUTING_KEY.ConnectionsPresent, {
-        at: announcedAt.toISOString(),
-        connectedUntil: this.leaseEndingAfter(announcedAt),
-        connections: heldConnections,
-      });
+      for (let start = 0; start < heldConnections.length; start += MAX_PRESENT_CONNECTIONS) {
+        await this.bus.publish(ROUTING_KEY.ConnectionsPresent, {
+          at: announcedAt.toISOString(),
+          connectedUntil: this.leaseEndingAfter(announcedAt),
+          connections: heldConnections.slice(start, start + MAX_PRESENT_CONNECTIONS),
+        });
+      }
     } catch (error) {
       this.logger.warn(`Could not announce connections: ${String(error)}`);
     }
