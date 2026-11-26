@@ -48,7 +48,9 @@ services:
     ports: ['5672:5672', '15672:15672']
     volumes: [rabbitmq-data:/var/lib/rabbitmq]
     healthcheck:
-      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      # As root the CLI would create $HOME/.erlang.cookie (HOME is the data dir) owned by root
+      # before the server starts, which then cannot read it. Podman runs the first check at once.
+      test: ['CMD', 'su-exec', 'rabbitmq', 'rabbitmq-diagnostics', '-q', 'ping']
       interval: 10s
       timeout: 10s
       retries: 10
