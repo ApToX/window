@@ -43,7 +43,7 @@ Called by api-gateway only.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `GET` | `/malicious-hashes` | `page` (default 1), `pageSize` (1–500, default 50), `page × pageSize` at most 1,000,000 (else `400`) → `Page<MaliciousHash>`, newest first |
+| `GET` | `/malicious-hashes` | `page` (default 1), `pageSize` (1–500, default 50) → `Page<MaliciousHash>`, newest first |
 | `POST` | `/malicious-hashes` | `{hash, description?}`. The hash is 32–128 hex characters, any case, stored lowercase. The description is at most 500 characters. Adding a hash that is already listed updates its description; an omitted, `null` or blank description keeps the stored one, so a description cannot be cleared. Returns `201` with the entry |
 | `DELETE` | `/malicious-hashes/:hash` | `204`, or `404` when it is not listed or is not a hash |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
