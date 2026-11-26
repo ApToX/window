@@ -53,10 +53,10 @@ rate limits answer `429` with `Retry-After`.
 | Method | Path | Handled by | Notes |
 | --- | --- | --- | --- |
 | `POST` | `/scan-results` | this service | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}`. `503` or `429` = not queued, retry with the same `scanId` (after `Retry-After` for `429`) |
-| `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager; `400` when `page × pageSize` > 1,000,000 (enforced by state-manager) |
-| `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `400` when `page × pageSize` > 1,000,000 (enforced by state-manager); `404` for an unknown endpoint |
+| `GET` | `/endpoints` | state-manager | `page`, `pageSize` (≤ 100), `sortBy`, `sortDir`; validated by state-manager |
+| `GET` | `/endpoints/:uuid/threats` | state-manager | `page`, `pageSize` (≤ 100); threats of the last scan; validated by state-manager; `404` for an unknown endpoint |
 | `POST` | `/endpoints/:uuid/scan` | tcp-commander | `202 {commandId, alreadyPending}`. `504` = no answer in time, the scan may be queued: refresh |
-| `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500); `400` when `page × pageSize` > 1,000,000 (enforced by hash-analyzer) |
+| `GET` | `/malicious-hashes` | hash-analyzer | `page`, `pageSize` (≤ 500) |
 | `POST` | `/malicious-hashes` | hash-analyzer | `{hash, description?}`; adds, or updates the description |
 | `DELETE` | `/malicious-hashes/:hash` | hash-analyzer | `204`, or `404` when not listed |
 | `GET` | `/health/live` | this service | Liveness (terminus); checks no dependency |
