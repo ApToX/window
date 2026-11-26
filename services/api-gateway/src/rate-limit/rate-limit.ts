@@ -29,7 +29,7 @@ export function throttlerOptions({ rateLimit }: GatewayConfig): ThrottlerModuleO
         ttl: rateLimit.windowMs,
         limit: limitOf,
         skipIf: (context) => READS.has(requestOf(context).method) || limitOf(context) <= 0,
-        // Per budget and address, not per route: all UI writes share one budget.
+        // One key per budget and address, so all UI writes of an address share one budget.
         generateKey: (context, tracker) => `${budgetOf(context)}:${tracker}`,
       },
     ],

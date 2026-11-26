@@ -66,7 +66,7 @@ describe('UpstreamClient', () => {
     );
   });
 
-  it('answers 504, not 502, when the service does not answer in time: a write may have committed', async () => {
+  it('answers 504 when the service does not answer in time: a write may have committed', async () => {
     fetchMock.mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'));
 
     const error = await client
@@ -160,7 +160,7 @@ describe('UpstreamClient', () => {
       expect(res.setHeader).toHaveBeenCalledTimes(1);
     });
 
-    it('answers 502, not 500, when the client goes away while the body arrives', async () => {
+    it('answers 502 when the client goes away while the body arrives', async () => {
       const res = clientResponse();
       const body = new ReadableStream(
         {

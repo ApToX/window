@@ -68,7 +68,7 @@ export class UpstreamClient {
         throw new BadGatewayException('Client closed the request');
       }
       // No answer in time, or a write's answer broke off after its status: a write may have
-      // committed upstream, so this is not "unavailable".
+      // committed upstream, so the outcome is unknown.
       if (writeAnswered || (error instanceof Error && error.name === 'TimeoutError')) {
         this.logger.error(`${baseUrl}${path} did not answer in full`, stack);
         throw new GatewayTimeoutException(
