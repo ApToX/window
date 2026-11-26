@@ -248,7 +248,7 @@ export class OutboxRelay {
       }
       afterId = result.rows[0].last_id ?? afterId;
     }
-    // More may be left: purge again on the next pass instead of after a whole purge interval.
+    // More may be left, so the next pass purges again.
     this.lastPurgeAt = 0;
   }
 

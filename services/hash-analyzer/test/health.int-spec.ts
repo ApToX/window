@@ -63,7 +63,7 @@ describe('GET /health', () => {
     });
   });
 
-  it('is not ready, rather than hanging, while Postgres does not answer', async () => {
+  it('is not ready once its ping times out while Postgres does not answer', async () => {
     isConnected.mockReturnValue(true);
     let answer = (): void => undefined;
     query.mockReturnValue(

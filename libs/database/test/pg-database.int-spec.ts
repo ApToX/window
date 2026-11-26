@@ -64,7 +64,7 @@ describe.skipIf(!POSTGRES_SERVER_URL)('PgDatabase and migrate on a real Postgres
     await expect(migrate(db, 'svc', [], { lockTimeoutMs: 50 })).resolves.toEqual([]);
   });
 
-  it('fails a migration stuck behind a table lock instead of queueing every query behind it', async () => {
+  it('fails a migration stuck behind a table lock before every query on that table queues behind it', async () => {
     await db.query('CREATE SCHEMA svc; CREATE TABLE svc.t (id int)');
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));

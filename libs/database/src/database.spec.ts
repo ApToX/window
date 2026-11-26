@@ -51,7 +51,7 @@ describe('PgDatabase query timeout', () => {
     );
   });
 
-  it('destroys the connection after a client-side timeout instead of queueing a ROLLBACK', async () => {
+  it('destroys the connection after a client-side timeout: a ROLLBACK would queue behind the stuck statement', async () => {
     const statements: string[] = [];
     const release = vi.fn();
     const client = {
