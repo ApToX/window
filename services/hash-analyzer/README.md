@@ -47,7 +47,7 @@ Called by api-gateway only.
 | `POST` | `/malicious-hashes` | `{hash, description?}`. The hash is 32–128 hex characters, any case, stored lowercase. The description is at most 500 characters. Adding a hash that is already listed updates its description; an omitted, `null` or blank description keeps the stored one, so a description cannot be cleared. Returns `201` with the entry |
 | `DELETE` | `/malicious-hashes/:hash` | `204`, or `404` when it is not listed or is not a hash |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
-| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable, or `SELECT 1` takes over 2 s; the Compose health check uses it |
+| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable; the Compose health check uses it |
 
 `POST` and `DELETE` answer only after **this** instance has reloaded its list, so the change is in
 effect here when the response arrives. If that reload fails after the change committed, it is

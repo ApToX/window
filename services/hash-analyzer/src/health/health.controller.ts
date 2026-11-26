@@ -12,9 +12,6 @@ import { DATABASE } from '../database/database.constants.js';
 
 @Controller('health')
 export class HealthController {
-  /** A stuck pool must answer "not ready" before the probe gives up; public for tests. */
-  databaseCheckTimeoutMs = 2_000;
-
   constructor(
     private readonly health: HealthCheckService,
     private readonly indicators: HealthIndicatorService,
@@ -38,20 +35,11 @@ export class HealthController {
 
   private async checkDatabase(): Promise<HealthIndicatorResult> {
     const database = this.indicators.check('database');
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`SELECT 1 timed out after ${this.databaseCheckTimeoutMs} ms`)),
-        this.databaseCheckTimeoutMs,
-      );
-    });
     try {
-      await Promise.race([this.db.query('SELECT 1'), timeout]);
+      await this.db.query('SELECT 1');
       return database.up();
     } catch (error) {
       return database.down({ message: (error as Error).message });
-    } finally {
-      clearTimeout(timer);
     }
   }
 
