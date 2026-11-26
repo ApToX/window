@@ -609,7 +609,7 @@ erDiagram
   MALICIOUS_HASHES {
     text hash PK "intel schema, lowercase hex, 32-128 chars"
     text description "nullable"
-    timestamptz created_at
+    timestamptz created_at "indexed with hash, newest first, for list pages"
   }
   COMMANDS {
     uuid id PK "commander schema, commandId"
