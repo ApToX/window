@@ -70,4 +70,28 @@ export const MIGRATIONS: readonly Migration[] = [
         FROM state.scans s WHERE s.id = e.last_scan_id;
     `,
   },
+  {
+    // No query reads scans or threats by endpoint (checked with EXPLAIN): scans are found by id or
+    // command_id, threats by (scan_id, hash). Endpoints are never deleted, so no FK check needs
+    // them either; they only slowed down every insert. The endpoints indexes stay: the list uses
+    // them for ascending last seen / next expected sorts. DROP INDEX locks scans and threats
+    // (ACCESS EXCLUSIVE) until the migration transaction commits, which runs every pending
+    // migration, 004's index builds included; short at this size, and migrations run at startup.
+    id: '003-drop-unused-indexes',
+    sql: `
+      DROP INDEX state.scans_endpoint_idx;
+      DROP INDEX state.threats_endpoint_idx;
+    `,
+  },
+  {
+    // The list sorts NULLS LAST both ways; the ascending indexes read backwards give DESC NULLS
+    // FIRST, so descending sorts sorted the whole table (checked with EXPLAIN). A plain CREATE INDEX
+    // blocks writes to endpoints while it builds; fine at this size, and migrations run at startup.
+    id: '004-endpoints-desc-indexes',
+    sql: `
+      CREATE INDEX endpoints_last_seen_desc_idx ON state.endpoints (last_seen_at DESC NULLS LAST);
+      CREATE INDEX endpoints_next_expected_desc_idx
+        ON state.endpoints (next_expected_at DESC NULLS LAST);
+    `,
+  },
 ];
