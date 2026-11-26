@@ -1,4 +1,9 @@
-import { CommunicationType, EliminationStatus, ROUTING_KEY } from '@window/contracts';
+import {
+  CommunicationType,
+  EliminationStatus,
+  type FinalEliminationStatus,
+  ROUTING_KEY,
+} from '@window/contracts';
 import { type Database, migrate } from '@window/database';
 import { createInProcessDatabase } from '@window/database/testing';
 import { NonRetryableError } from '@window/messaging';
@@ -96,6 +101,52 @@ describe('ScansService', () => {
     );
     expect(detected).toHaveLength(1);
     expect(detected[0].payload).toMatchObject({ scanId: scan.scanId, hashes: [MALWARE] });
+  });
+
+  it('files threats under the endpoint that sent the scan, whatever the verdicts event says', async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: '99999999-9999-4999-8999-999999999999',
+      maliciousHashes: [MALWARE],
+    });
+
+    const { rows } = await db.query<{ endpoint_uuid: string }>(
+      'SELECT endpoint_uuid::text FROM state.threats',
+    );
+    expect(rows).toEqual([{ endpoint_uuid: ENDPOINT }]);
+    const detected = (await outbox(db)).find(
+      (row) => row.routing_key === ROUTING_KEY.ThreatsDetected,
+    );
+    expect(detected?.payload).toMatchObject({ endpointUuid: ENDPOINT });
+  });
+
+  it('keeps a threat eliminated when a failed answer is processed after it', async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: [MALWARE],
+    });
+    const answer = (status: FinalEliminationStatus, receivedAt: string) =>
+      scans.recordElimination({
+        commandId: 'c-1',
+        scanId: scan.scanId,
+        endpointUuid: ENDPOINT,
+        results: [{ hash: MALWARE, status }],
+        receivedAt,
+      });
+
+    await answer(EliminationStatus.Failed, '2026-11-02T10:01:00.000Z');
+    await answer(EliminationStatus.Eliminated, '2026-11-02T10:03:00.000Z');
+    // A duplicate terminate answered after the file was gone, or an older answer redelivered late.
+    await answer(EliminationStatus.Failed, '2026-11-02T10:02:00.000Z');
+
+    const { rows } = await db.query<{ status: string }>('SELECT status FROM state.threats');
+    expect(rows).toEqual([{ status: EliminationStatus.Eliminated }]);
   });
 
   it('parks verdicts for a scan it never stored', async () => {
@@ -239,6 +290,25 @@ describe('migration 002-last-scan-received-at', () => {
         'SELECT last_scan_id FROM state.endpoints',
       );
       expect(rows[0]?.last_scan_id).toBe(newest.scanId);
+    } finally {
+      await db.close();
+    }
+  });
+});
+
+describe('migration 003-drop-unused-indexes', () => {
+  it('leaves only indexes that a query uses', async () => {
+    const db = await migratedDatabase();
+    try {
+      const { rows } = await db.query<{ indexname: string }>(
+        `SELECT indexname FROM pg_indexes
+          WHERE schemaname = 'state' AND tablename IN ('scans', 'threats') ORDER BY indexname`,
+      );
+      expect(rows.map((row) => row.indexname)).toEqual([
+        'scans_command_idx',
+        'scans_pkey',
+        'threats_pkey',
+      ]);
     } finally {
       await db.close();
     }
