@@ -134,7 +134,7 @@ export class MessageBus {
     payload: EventMap[K],
     options: PublishOptions = {},
   ): Promise<void> {
-    // Its consumer would park it; failing here shows the bug to the producer instead.
+    // Its consumer would park it, so failing here shows the bug to the producer.
     assertValidPayload(routingKey, payload);
     await this.publishRaw(routingKey, payload, options);
   }

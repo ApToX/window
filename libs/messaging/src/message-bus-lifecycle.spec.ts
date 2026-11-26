@@ -163,7 +163,7 @@ describe('MessageBus.publish', () => {
     await expect(
       bus.publish(ROUTING_KEY.ScanAnalyzed, { ...analyzed, scanId: 'not-a-uuid' }),
     ).rejects.toThrow('Published an invalid scan.analyzed payload');
-    // A bug, not an outage: callers answer 500 rather than 503, and a handler parks at once.
+    // A bug, so callers answer 500 and a handler parks it at once.
     await expect(
       bus.publish(ROUTING_KEY.ScanAnalyzed, { ...analyzed, scanId: 'not-a-uuid' }),
     ).rejects.toBeInstanceOf(NonRetryableError);
@@ -230,7 +230,7 @@ describe('MessageBus.start', () => {
     await expect(bus.start()).rejects.toThrow(/consumer.*PRECONDITION_FAILED/);
   });
 
-  it('logs a channel error raised after start instead of crashing on it', async () => {
+  it('logs a channel error raised after start', async () => {
     const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger });
     bus.on(ROUTING_KEY.ScanAnalyzed, () => {});

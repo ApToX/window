@@ -225,7 +225,7 @@ describe('Dispatcher', () => {
     expect(channel.nack).not.toHaveBeenCalled();
   });
 
-  it('requeues instead of rejecting when settling itself fails', async () => {
+  it('requeues a delivery when settling it fails', async () => {
     const { channel, dispatcher } = setup(vi.fn());
     channel.ack.mockImplementation(() => {
       throw new Error('Channel closed');

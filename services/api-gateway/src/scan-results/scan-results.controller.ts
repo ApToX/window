@@ -42,7 +42,7 @@ export class ScanResultsController {
       });
     } catch (error) {
       if (error instanceof NonRetryableError) {
-        throw error; // An event the schema refuses is a bug (500), not an outage to retry.
+        throw error; // An event the schema refuses is a bug (500): retrying cannot fix it.
       }
       this.logger.error(`Could not publish ${ROUTING_KEY.ScanReceived}`, String(error));
       throw new ServiceUnavailableException('Message broker unavailable, retry later');

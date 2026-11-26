@@ -59,7 +59,7 @@ describe('ScanResultsController', () => {
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
-  it('lets an invalid event through as a 500, not a 503 the endpoint would retry forever', async () => {
+  it('answers 500 to an event the schema refuses, so the endpoint does not retry it', async () => {
     const bug = new NonRetryableError('Published an invalid scan.received payload');
     publish.mockRejectedValueOnce(bug);
 
