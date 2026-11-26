@@ -19,7 +19,8 @@ type Handler = (request: { url: URL; method: string; body: unknown }) => unknown
 
 /**
  * Stubs fetch with handlers keyed by "METHOD /api/path". A handler returns the JSON body
- * (status 200), or a Response for anything else. Returns the fetch spy.
+ * (status 200), or a Response for anything else, or a promise of either to hold the response
+ * back. Returns the fetch spy.
  */
 export function mockApi(routes: Record<string, Handler>) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -30,7 +31,7 @@ export function mockApi(routes: Record<string, Handler>) {
       return Response.json({ message: `No mock for ${method} ${url.pathname}` }, { status: 404 });
     }
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-    const result = handler({ url, method, body });
+    const result = await handler({ url, method, body });
     return result instanceof Response ? result : Response.json(result);
   });
 }

@@ -6,8 +6,11 @@ export interface NewMaliciousHash {
   description?: string;
 }
 
-export function fetchMaliciousHashes(query: PageQuery): Promise<Page<MaliciousHash>> {
-  return request('/malicious-hashes', { params: { ...query } });
+export function fetchMaliciousHashes(
+  query: PageQuery,
+  signal?: AbortSignal,
+): Promise<Page<MaliciousHash>> {
+  return request('/malicious-hashes', { params: { ...query }, signal });
 }
 
 export function addMaliciousHash(entry: NewMaliciousHash): Promise<MaliciousHash> {

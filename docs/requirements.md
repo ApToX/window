@@ -148,9 +148,13 @@ team lead are in [architecture.md § 13](architecture.md#13-points-for-discussio
    characters (MD5 to SHA-512), case-insensitive; at most 10,000 hashes per report.
 2. **Inactivity threshold.** _Assumed:_ one global setting (`INACTIVE_AFTER_MS`), not per endpoint.
 3. **Scan for a UUID Window has never seen.** _Assumed:_ accepted and kept until that endpoint
-   connects. Should it be refused?
+   connects. The UI lists the endpoint once it connects or reports, but does not mark that scan as
+   waiting: state-manager had no endpoint to mark it on. The scan is still sent and its report shown.
+   Should it be refused?
 4. **Elimination status.** _Assumed:_ `pending` until the endpoint answers `eliminated` or
-   `failed`; no separate "sent" status and no automatic retry of a failed elimination. `terminate`
+   `failed`; no separate "sent" status and no automatic retry of a failed elimination.
+   `eliminated` is final: a later `failed` answer (a duplicate `terminate`, the file already gone)
+   does not undo it, while `failed` can still become `eliminated`. `terminate`
    is delivered at least once, so endpoints must de-duplicate by `commandId`.
 5. **Security.** No authentication of endpoints (REST/TCP) or UI users, and no TLS. Is this in
    scope?

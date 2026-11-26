@@ -9,7 +9,6 @@ import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
 import { HASH_PATTERN } from '@window/contracts';
 import { MONOSPACE } from '../../../shared/styles';
-import { useNotify } from '../../../shared/notifications/useNotify';
 import { useAddMaliciousHash } from '../hooks';
 
 interface AddHashDialogProps {
@@ -31,7 +30,6 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
   const [description, setDescription] = useState('');
   const [touched, setTouched] = useState(false);
   const add = useAddMaliciousHash();
-  const notify = useNotify();
 
   const value = hash.trim();
   const invalid = !HASH_PATTERN.test(value);
@@ -44,12 +42,7 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
     }
     add.mutate(
       { hash: value, description: description.trim() || undefined },
-      {
-        onSuccess: () => {
-          notify('Hash added to the malicious list. New scans are checked against it.');
-          onClose();
-        },
-      },
+      { onSuccess: onClose },
     );
   }
 
@@ -58,14 +51,20 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
       <DialogTitle>Add malicious hash</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          {add.isError && <Alert severity="error">{add.error.message}</Alert>}
+          {add.isError && (
+            <Alert severity="error">Could not add the hash: {add.error.message}.</Alert>
+          )}
           <TextField
             label="Hash"
             value={hash}
             onChange={(event) => setHash(event.target.value)}
             onBlur={() => setTouched(true)}
             error={touched && invalid}
-            helperText="Hex digest, MD5 to SHA-512 (32–128 characters). An existing hash keeps its description unless you enter a new one."
+            helperText={
+              touched && invalid
+                ? 'Must be a hex hash, MD5 to SHA-512.'
+                : 'Hex digest, MD5 to SHA-512 (32–128 characters). An existing hash keeps its description unless you enter a new one.'
+            }
             required
             autoFocus
             fullWidth
