@@ -10,7 +10,7 @@ import {
   type PageQuery,
   type Threat,
 } from '@window/contracts';
-import type { Database } from '@window/database';
+import type { Database, Queryable } from '@window/database';
 import { stateManagerConfig, type StateManagerConfig } from '../config/state-manager.config.js';
 import { DATABASE } from '../database/database.constants.js';
 
@@ -59,8 +59,8 @@ interface CountRow {
  *
  * State is derived when queried rather than stored, so it is never stale and needs no scheduler:
  * - active    connected over TCP, or now ≤ next expected time
- * - unstable  otherwise (also when no next expected time was ever given), last contact less than
- *             `inactiveAfterMs` ago
+ * - unstable  otherwise (also when no next expected time was ever given), last seen
+ *             (`last_seen_at`, presence included) less than `inactiveAfterMs` ago
  * - inactive  otherwise
  */
 @Injectable()
@@ -75,8 +75,8 @@ export class EndpointsService {
     const sortDirection = query.sortDir === 'asc' ? 'ASC' : 'DESC';
     const offset = (query.page - 1) * query.pageSize;
 
-    const [endpointsResult, countResult] = await Promise.all([
-      this.db.query<EndpointRow>(
+    const [endpointsResult, countResult] = await this.readOneSnapshot(async (tx) => [
+      await tx.query<EndpointRow>(
         `SELECT * FROM (
            SELECT e.uuid::text AS uuid,
                   e.last_seen_at,
@@ -99,7 +99,7 @@ export class EndpointsService {
          LIMIT $3 OFFSET $4`,
         [now.toISOString(), this.config.inactiveAfterMs, query.pageSize, offset],
       ),
-      this.db.query<CountRow>('SELECT count(*)::int AS total FROM state.endpoints'),
+      await tx.query<CountRow>('SELECT count(*)::int AS total FROM state.endpoints'),
     ]);
 
     return {
@@ -114,9 +114,9 @@ export class EndpointsService {
   async listLastScanThreats(endpointUuid: string, query: PageQuery): Promise<Page<Threat>> {
     const offset = (query.page - 1) * query.pageSize;
 
-    const [countResult, threatsResult] = await Promise.all([
+    const [countResult, threatsResult] = await this.readOneSnapshot(async (tx) => [
       // Grouped so an unknown endpoint gives no row rather than a count of 0.
-      this.db.query<CountRow>(
+      await tx.query<CountRow>(
         `SELECT count(t.hash)::int AS total
            FROM state.endpoints e
            LEFT JOIN state.threats t ON t.scan_id = e.last_scan_id
@@ -126,7 +126,7 @@ export class EndpointsService {
       ),
       // A hash is unique within a scan (primary key (scan_id, hash)), so this order is total and
       // pages never overlap; the primary key index serves it.
-      this.db.query<ThreatRow>(
+      await tx.query<ThreatRow>(
         `SELECT t.hash, t.status, t.detected_at, t.updated_at
            FROM state.endpoints e
            JOIN state.threats t ON t.scan_id = e.last_scan_id
@@ -148,6 +148,17 @@ export class EndpointsService {
       page: query.page,
       pageSize: query.pageSize,
     };
+  }
+
+  /**
+   * One snapshot, so the total matches the page. Queries on it are awaited in turn: pg
+   * deprecates queueing on a busy client.
+   */
+  private readOneSnapshot<T>(read: (tx: Queryable) => Promise<T>): Promise<T> {
+    return this.db.transaction(async (tx) => {
+      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      return read(tx);
+    });
   }
 
   private toEndpointSummary(row: EndpointRow): EndpointSummary {

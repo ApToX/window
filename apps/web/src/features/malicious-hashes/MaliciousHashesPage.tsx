@@ -10,7 +10,6 @@ import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { QueryError } from '../../shared/components/QueryError';
 import { RefreshButton } from '../../shared/components/RefreshButton';
-import { useNotify } from '../../shared/notifications/useNotify';
 import { MONOSPACE } from '../../shared/styles';
 import { AddHashDialog } from './components/AddHashDialog';
 import { MaliciousHashesTable } from './components/MaliciousHashesTable';
@@ -24,17 +23,21 @@ export function MaliciousHashesPage() {
   const [removing, setRemoving] = useState<MaliciousHash | null>(null);
   const hashes = useMaliciousHashes(query);
   const remove = useRemoveMaliciousHash();
-  const notify = useNotify();
+
+  // A remove can empty the last page; move back to the new last page. Only once this page has been
+  // fetched: a cached total can be out of date. (Not `isFetching`: it would re-render the whole
+  // page on every poll.)
+  const total = hashes.data?.total;
+  const lastPage = Math.max(1, Math.ceil((total ?? 0) / query.pageSize));
+  if (total !== undefined && hashes.isFetchedAfterMount && query.page > lastPage) {
+    setQuery((current) => ({ ...current, page: lastPage }));
+  }
 
   function confirmRemove(): void {
     if (!removing) {
       return;
     }
-    remove.mutate(removing.hash, {
-      onSuccess: () => notify('Hash removed from the malicious list.'),
-      onError: (error) => notify(`Could not remove the hash: ${error.message}`, 'error'),
-      onSettled: () => setRemoving(null),
-    });
+    remove.mutate(removing.hash, { onSettled: () => setRemoving(null) });
   }
 
   return (
@@ -52,8 +55,12 @@ export function MaliciousHashesPage() {
         }
       />
 
-      {hashes.isError && !hashes.data && (
-        <QueryError error={hashes.error} onRetry={() => void hashes.refetch()} />
+      {hashes.isError && (
+        <QueryError
+          error={hashes.error}
+          onRetry={() => void hashes.refetch()}
+          updatedAt={hashes.data && hashes.dataUpdatedAt}
+        />
       )}
 
       {hashes.isPending && (

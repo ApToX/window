@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { EndpointState } from '@window/contracts';
-import type { Database } from '@window/database';
+import type { Database, Queryable } from '@window/database';
 import { ConnectionsService } from '../src/connections/connections.service.js';
 import { EndpointsService } from '../src/endpoints/endpoints.service.js';
 import { ScansService } from '../src/scans/scans.service.js';
@@ -265,5 +265,36 @@ describe('EndpointsService', () => {
 
       expect(await stateOf(ACTIVE)).toMatchObject({ state, connected });
     });
+  });
+
+  it.each([
+    ['lastSeenAt', 'asc'],
+    ['lastSeenAt', 'desc'],
+    ['nextExpectedAt', 'asc'],
+    ['nextExpectedAt', 'desc'],
+  ] as const)('reads the endpoint list sorted by %s %s in index order', async (sortBy, sortDir) => {
+    let listSql = '';
+    let listParams: unknown[] = [];
+    const capture: Queryable = {
+      query: async <T>(sql: string, params?: unknown[]) => {
+        if (sql.includes('ORDER BY')) {
+          [listSql, listParams] = [sql, params ?? []];
+        }
+        return { rows: [] as T[], rowCount: 0 };
+      },
+    };
+    await new EndpointsService(
+      { ...capture, transaction: (work) => work(capture), close: async () => undefined },
+      config,
+    ).listEndpoints({ page: 1, pageSize: 20, sortBy, sortDir });
+
+    // Seq scans off, so the planner picks an index and the plan shows whether its order fits.
+    const plan = await db.transaction(async (tx) => {
+      await tx.query('SET LOCAL enable_seqscan = off');
+      const { rows } = await tx.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${listSql}`, listParams);
+      return rows.map((row) => row['QUERY PLAN']).join('\n');
+    });
+
+    expect(plan).toContain('Presorted Key');
   });
 });

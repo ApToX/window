@@ -19,7 +19,7 @@ export const stateManagerConfig = registerAs('stateManager', () => {
     port: env.PORT,
     databaseUrl: env.DATABASE_URL,
     rabbitmqUrl: env.RABBITMQ_URL,
-    /** Time since last contact after which an endpoint that missed its call is inactive. */
+    /** Time since last seen (`last_seen_at`) after which an overdue endpoint is inactive. */
     inactiveAfterMs: env.INACTIVE_AFTER_MS,
   };
 });
