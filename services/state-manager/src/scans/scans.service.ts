@@ -67,13 +67,21 @@ export class ScansService {
    * that command, or a newer request is already recorded (events can arrive out of order).
    */
   async recordScanRequest(event: ScanRequestedEvent): Promise<void> {
-    await this.db.query(
-      `UPDATE state.endpoints SET scan_command_id = $2, scan_requested_at = $3
+    await this.db.transaction(async (tx) => {
+      // Lock first: the UPDATE below then starts after any report holding the row has committed,
+      // so its NOT EXISTS sees that report's scan. In one statement the subquery would keep the
+      // snapshot from before the lock wait and could reopen an answered command.
+      await tx.query('SELECT 1 FROM state.endpoints WHERE uuid = $1 FOR NO KEY UPDATE', [
+        event.endpointUuid,
+      ]);
+      await tx.query(
+        `UPDATE state.endpoints SET scan_command_id = $2, scan_requested_at = $3
         WHERE uuid = $1
           AND (scan_requested_at IS NULL OR scan_requested_at < $3)
           AND NOT EXISTS (SELECT 1 FROM state.scans WHERE command_id = $2 AND endpoint_uuid = $1)`,
-      [event.endpointUuid, event.commandId, event.requestedAt],
-    );
+        [event.endpointUuid, event.commandId, event.requestedAt],
+      );
+    });
   }
 
   /**
@@ -84,12 +92,15 @@ export class ScansService {
     const maliciousHashes = normalizeHashes(event.maliciousHashes);
 
     return this.db.transaction(async (tx) => {
-      const markAnalyzedResult = await tx.query(
+      // The stored scan names its endpoint; the event's copy is not trusted for where threats go.
+      const markAnalyzedResult = await tx.query<{ endpoint_uuid: string }>(
         `UPDATE state.scans SET analyzed_at = now(), malicious_count = $2
-          WHERE id = $1 AND analyzed_at IS NULL`,
+          WHERE id = $1 AND analyzed_at IS NULL
+          RETURNING endpoint_uuid::text`,
         [event.scanId, maliciousHashes.length],
       );
-      if (markAnalyzedResult.rowCount === 0) {
+      const endpointUuid = markAnalyzedResult.rows[0]?.endpoint_uuid;
+      if (endpointUuid === undefined) {
         await this.throwIfScanIsUnknown(tx, event.scanId);
         return false;
       }
@@ -102,13 +113,13 @@ export class ScansService {
         `INSERT INTO state.threats (scan_id, hash, endpoint_uuid, status, detected_at, updated_at)
          SELECT $1, hash, $2, $3, now(), now() FROM unnest($4::text[]) AS hash
          ON CONFLICT DO NOTHING`,
-        [event.scanId, event.endpointUuid, EliminationStatus.Pending, maliciousHashes],
+        [event.scanId, endpointUuid, EliminationStatus.Pending, maliciousHashes],
       );
 
       const threatsDetected: ThreatsDetectedEvent = {
         commandId: randomUUID(),
         scanId: event.scanId,
-        endpointUuid: event.endpointUuid,
+        endpointUuid,
         hashes: maliciousHashes,
       };
       await enqueue(tx, SCHEMA, ROUTING_KEY.ThreatsDetected, threatsDetected);
@@ -122,6 +133,8 @@ export class ScansService {
    */
   async recordElimination(event: EliminationReportedEvent): Promise<void> {
     // A `pending` result is not an answer yet, so it must not overwrite the stored status.
+    // `eliminated` is final: answers can be processed in any order, and a `failed` answer to a
+    // duplicate terminate (the file is already gone) must not undo it. failed -> eliminated is fine.
     const finalResults = event.results.filter((result) =>
       FINAL_ELIMINATION_STATUSES.includes(result.status as FinalEliminationStatus),
     );
@@ -148,7 +161,7 @@ export class ScansService {
         `UPDATE state.threats AS t SET status = r.status, updated_at = now()
            FROM unnest($2::text[], $3::text[]) AS r (hash, status)
           WHERE t.scan_id = $1 AND t.endpoint_uuid = $4 AND t.hash = lower(r.hash)
-            AND t.status <> r.status`,
+            AND t.status <> r.status AND t.status <> 'eliminated'`,
         [
           event.scanId,
           finalResults.map((result) => result.hash),

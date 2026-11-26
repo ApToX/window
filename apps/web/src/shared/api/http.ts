@@ -1,4 +1,5 @@
 const BASE_URL = '/api';
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 /** A non-2xx API response, carrying the server's validation or error message. */
 export class ApiError extends Error {
@@ -11,26 +12,45 @@ export class ApiError extends Error {
   }
 }
 
+export class RequestTimeoutError extends Error {
+  constructor() {
+    super('the server did not answer in time');
+    this.name = 'RequestTimeoutError';
+  }
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'DELETE';
   params?: Record<string, string | number>;
   body?: unknown;
+  signal?: AbortSignal;
 }
 
 /** Calls the API gateway and returns the parsed JSON body (undefined for 204). */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', params, body } = options;
+  const { method = 'GET', params, body, signal } = options;
   const search = params
     ? `?${new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))}`
     : '';
 
-  const response = await fetch(`${BASE_URL}${path}${search}`, {
-    method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-
-  const data = await readJson(response);
+  let response: Response;
+  let data: unknown;
+  try {
+    response = await fetch(`${BASE_URL}${path}${search}`, {
+      method,
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    data = await readJson(response);
+  } catch (error) {
+    // Only the timeout is mapped; any other error is rethrown as is.
+    throw error instanceof DOMException && error.name === 'TimeoutError'
+      ? new RequestTimeoutError()
+      : error;
+  }
   if (!response.ok) {
     throw new ApiError(
       response.status,
