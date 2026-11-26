@@ -94,7 +94,7 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
 
   async removeMaliciousHash(hash: string): Promise<void> {
     // A string that is not a hash can never be on the list, so it is "not found" rather than invalid.
-    // STORED_HASH_PATTERN, not HASH_PATTERN: entries added before it was narrowed stay removable.
+    // STORED_HASH_PATTERN, so an entry of any length the column allows stays removable.
     if (!STORED_HASH_PATTERN.test(hash)) {
       throw new NotFoundException(`${hash} is not on the list`);
     }

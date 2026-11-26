@@ -40,7 +40,7 @@ describe('event payload limits', () => {
     expect(result.success).toBe(false);
   });
 
-  it('accepts a hash stored before only standard lengths were accepted', () => {
+  it('accepts a stored hash of a non-standard length', () => {
     const result = EVENT_SCHEMAS[ROUTING_KEY.ThreatsDetected].safeParse({
       commandId: uuid,
       scanId: uuid,

@@ -51,7 +51,7 @@ describe('MaliciousHashesService', () => {
     expect(service.filterMalicious([EICAR_MD5])).toEqual([]);
   });
 
-  it('removes a hash stored before only standard digest lengths were accepted', async () => {
+  it('removes a stored hash of a non-standard digest length', async () => {
     const legacy = 'a'.repeat(33);
     await db.query('INSERT INTO intel.malicious_hashes (hash) VALUES ($1)', [legacy]);
 

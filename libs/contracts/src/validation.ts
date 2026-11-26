@@ -37,7 +37,7 @@ export const hashSchema = z
   .regex(HASH_PATTERN, { error: 'must be a hex hash of 32, 40, 56, 64, 96 or 128 characters' })
   .toLowerCase();
 
-/** A hash Window may already hold (STORED_HASH_PATTERN), lowercased. */
+/** A hash Window may hold (STORED_HASH_PATTERN), lowercased. */
 export const storedHashSchema = z
   .string()
   .regex(STORED_HASH_PATTERN, { error: 'must be a 32-128 character hex hash' })

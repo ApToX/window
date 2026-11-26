@@ -71,7 +71,7 @@ describe('parseEndpointFrame', () => {
     ).toMatchObject({ nextExpectedAt: '2026-11-02T10:05:00.000Z' });
   });
 
-  it('clamps a next expected time more than 30 days ahead instead of refusing the frame', () => {
+  it('clamps a next expected time more than 30 days ahead and accepts the frame', () => {
     vi.useFakeTimers({ now: new Date('2026-11-02T10:00:00Z') });
     try {
       expect(
@@ -88,7 +88,7 @@ describe('parseEndpointFrame', () => {
     }
   });
 
-  it('accepts a terminate result for a hash stored before only standard lengths were accepted', () => {
+  it('accepts a terminate result for a stored hash of a non-standard length', () => {
     const legacy = 'a'.repeat(50);
 
     expect(

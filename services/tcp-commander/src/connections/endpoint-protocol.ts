@@ -60,7 +60,7 @@ const endpointFrameSchema = z.discriminatedUnion(
       results: z
         .array(
           z.object({
-            // A terminate may name a hash stored before HASH_PATTERN was narrowed.
+            // A terminate may name any stored hash, including one of a non-standard length.
             hash: storedHashSchema,
             status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
           }),

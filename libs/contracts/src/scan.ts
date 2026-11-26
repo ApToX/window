@@ -6,9 +6,9 @@ export const HASH_PATTERN =
   /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{56}|[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/i;
 
 /**
- * Any hash Window may already hold: 32 to 128 hex characters, as accepted before HASH_PATTERN and
- * as the hash-analyzer column CHECK still allows. Used where an existing hash comes back (events,
- * `terminate_result`, removing from the list); new reports and list entries use HASH_PATTERN.
+ * Any hash Window may hold: 32 to 128 hex characters, as the hash-analyzer column CHECK allows.
+ * Used where an existing hash comes back (events, `terminate_result`, removing from the list); new
+ * reports and list entries use HASH_PATTERN.
  */
 export const STORED_HASH_PATTERN = /^[0-9a-f]{32,128}$/i;
 

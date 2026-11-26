@@ -100,8 +100,8 @@ export interface HashesUpdatedEvent {
   changedAt: string;
 }
 
-// Every hash list in an event comes from one scan report. The loose pattern lets events about a
-// hash stored before HASH_PATTERN was narrowed still be delivered.
+// Every hash list in an event comes from one scan report. The loose pattern lets events about any
+// stored hash be delivered, whatever its length.
 const hashListSchema = z.array(storedHashSchema).max(MAX_SCAN_HASHES);
 
 /** tcp-commander splits a larger set over several `connections.present` events. */
