@@ -41,7 +41,10 @@ export class ScanResultsController {
         messageId: scanReceivedMessageId(scanReceived.scanId),
       });
     } catch (error) {
-      this.logger.error(`Could not publish ${ROUTING_KEY.ScanReceived}`, String(error));
+      this.logger.error(
+        `Could not publish ${ROUTING_KEY.ScanReceived}`,
+        error instanceof Error ? error.stack : String(error),
+      );
       throw new ServiceUnavailableException('Message broker unavailable, retry later');
     }
 

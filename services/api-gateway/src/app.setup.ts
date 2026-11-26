@@ -10,8 +10,11 @@ export const MAX_BODY_SIZE = '2mb';
 
 /** HTTP setup shared by `main.ts` and the integration tests. Call before `init` or `listen`. */
 export function configureApp(app: NestExpressApplication, config: GatewayConfig): void {
-  app.useBodyParser('json', { limit: MAX_BODY_SIZE });
+  if (config.trustProxy !== undefined) {
+    app.set('trust proxy', config.trustProxy);
+  }
   app.use(helmet());
   app.enableCors({ origin: config.webOrigin });
+  app.useBodyParser('json', { limit: MAX_BODY_SIZE });
   app.setGlobalPrefix('api');
 }
