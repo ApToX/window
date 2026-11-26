@@ -51,6 +51,11 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       ? new RequestTimeoutError()
       : error;
   }
+  if (response.status === 429) {
+    const seconds = response.headers.get('retry-after') ?? '';
+    const when = /^\d+$/.test(seconds) ? `in ${seconds} s` : 'shortly';
+    throw new ApiError(429, `too many requests right now, try again ${when}`);
+  }
   if (!response.ok) {
     throw new ApiError(
       response.status,

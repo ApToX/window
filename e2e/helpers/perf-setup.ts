@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { HASH_DESCRIPTIONS } from '../object-repository/test-data/hashes';
-import { removeMaliciousHash, reportScan } from './api-client';
+import { removeMaliciousHash, reportScan, retryWhileRateLimited } from './api-client';
 import { randomHash } from './random';
 
 /** Hashes added per round of API calls while seeding: fast, without flooding the API. */
@@ -29,9 +29,11 @@ export async function seedEndpointWithThreats(
 ): Promise<{ endpointUuid: string; hashes: string[] }> {
   const hashes = Array.from({ length: count }, randomHash);
   await inBatches(hashes, async (hash) => {
-    const response = await request.post('/api/malicious-hashes', {
-      data: { hash, description: HASH_DESCRIPTIONS.PERF_TEST },
-    });
+    const response = await retryWhileRateLimited(() =>
+      request.post('/api/malicious-hashes', {
+        data: { hash, description: HASH_DESCRIPTIONS.PERF_TEST },
+      }),
+    );
     expect(response.ok(), `add ${hash}`).toBe(true);
   });
 

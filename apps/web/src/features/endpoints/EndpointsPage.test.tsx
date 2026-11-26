@@ -244,6 +244,10 @@ describe('EndpointsPage', () => {
       () => new Response(null, { status: 502 }),
       'the scan service is unavailable, try again shortly',
     ],
+    [
+      () => new Response(null, { status: 504 }),
+      'the scan service did not answer in full, refresh to see if the scan was queued',
+    ],
     [() => new Response(null, { status: 500 }), 'the server failed (500)'],
   ])('says why a scan request failed', async (respond, reason) => {
     mockApi({
