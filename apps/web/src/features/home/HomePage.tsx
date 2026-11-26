@@ -10,6 +10,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 import { PageHeader } from '../../shared/components/PageHeader';
+import type { PageId } from '../../shared/navigation';
 
 const STEPS: { icon: ReactNode; title: string; text: string }[] = [
   {
@@ -36,7 +37,7 @@ const STEPS: { icon: ReactNode; title: string; text: string }[] = [
 
 interface HomePageProps {
   /** Opens one of the app's other pages. */
-  navigate: (page: 'endpoints' | 'hashes') => void;
+  navigate: (page: PageId) => void;
 }
 
 /** What Window is for and how it works, with links to the working pages. */

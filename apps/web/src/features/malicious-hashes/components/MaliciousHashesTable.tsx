@@ -12,6 +12,7 @@ import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import Typography from '@mui/material/Typography';
+import visuallyHidden from '@mui/utils/visuallyHidden';
 import type { MaliciousHash, Page, PageQuery } from '@window/contracts';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
@@ -47,11 +48,15 @@ export function MaliciousHashesTable({
               <TableCell>Hash</TableCell>
               <TableCell>Description</TableCell>
               <TableCell>Added</TableCell>
-              <TableCell align="right" />
+              <TableCell align="right" sx={{ position: 'relative' }}>
+                <Box component="span" sx={visuallyHidden}>
+                  Actions
+                </Box>
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {data.items.length === 0 && (
+            {data.total === 0 && (
               <TableRow>
                 <TableCell colSpan={4} align="center" sx={{ py: 6 }}>
                   <Typography color="text.secondary">The malicious list is empty.</Typography>
