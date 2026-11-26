@@ -78,6 +78,12 @@ other browser or load work, because it measures CPU.
 npm run test:perf
 ```
 
+Perf runs **must** use a stack with the gateway's rate limits off:
+`SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0 docker compose up -d --build`. Seeding and
+removing `PERF_THREATS` hashes (1,000 by default) is 2,000 UI writes from one address; at the
+default `UI_WRITE_RATE_LIMIT` the helpers wait out each `429` (`Retry-After`), and the run times
+out. The functional e2e suite stays well under both limits.
+
 ```text
 perf/
 ├── config/

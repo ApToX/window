@@ -90,6 +90,12 @@ services:
       HASH_ANALYZER_URL: http://hash-analyzer:3002
       TCP_COMMANDER_URL: http://tcp-commander:3003
       WEB_ORIGIN: http://localhost:8080
+      # TRUST_PROXY stays unset: port 3000 is published, so a trusted range (e.g. uniquelocal)
+      # would let any private-address client pick its own X-Forwarded-For and dodge the limits.
+      # UI users then share nginx's address, so UI_WRITE_RATE_LIMIT is sized for a whole team.
+      # Writes per client address per minute; 0 turns a limit off (load tests, npm run stress).
+      SCAN_RESULTS_RATE_LIMIT: ${SCAN_RESULTS_RATE_LIMIT:-600}
+      UI_WRITE_RATE_LIMIT: ${UI_WRITE_RATE_LIMIT:-600}
     ports: ['3000:3000']
     healthcheck:
       # Ready only while connected to RabbitMQ (GET /api/health/ready).
