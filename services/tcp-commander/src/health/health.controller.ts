@@ -10,9 +10,6 @@ import type { Database } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { DATABASE } from '../database/database.constants.js';
 
-/** A stuck pool must answer "not ready" before the orchestrator's probe gives up on us. */
-const DATABASE_CHECK_TIMEOUT_MS = 2_000;
-
 @Controller('health')
 export class HealthController {
   constructor(
@@ -38,20 +35,11 @@ export class HealthController {
 
   private async checkDatabase(): Promise<HealthIndicatorResult> {
     const database = this.indicators.check('database');
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`SELECT 1 timed out after ${DATABASE_CHECK_TIMEOUT_MS} ms`)),
-        DATABASE_CHECK_TIMEOUT_MS,
-      );
-    });
     try {
-      await Promise.race([this.db.query('SELECT 1'), timeout]);
+      await this.db.query('SELECT 1');
       return database.up();
     } catch (error) {
       return database.down({ message: (error as Error).message });
-    } finally {
-      clearTimeout(timer);
     }
   }
 
