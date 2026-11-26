@@ -4,16 +4,37 @@ import { z } from 'zod';
 const port = z.coerce.number().int().min(1).max(65_535);
 const ms = z.coerce.number().int().positive();
 const text = z.string().min(1);
+const count = z.coerce.number().int().min(0);
+/**
+ * Origin only: paths are absolute (`/endpoints`), so a path, query or fragment in the base URL
+ * would be dropped; credentials are refused too.
+ */
+const origin = z
+  .url({ protocol: /^https?$/ })
+  .refine(
+    (url) => new URL(url).href === `${new URL(url).origin}/`,
+    'must be an origin without a path, query, fragment or credentials',
+  );
+const trustProxy = text.transform((value): boolean | number | string => {
+  if (value === 'true' || value === 'false') {
+    return value === 'true';
+  }
+  return /^\d+$/.test(value) ? Number(value) : value;
+});
 
 const envSchema = z.object({
   PORT: port.default(3000),
   RABBITMQ_URL: text.default('amqp://localhost:5672'),
-  STATE_MANAGER_URL: text.default('http://localhost:3001'),
-  HASH_ANALYZER_URL: text.default('http://localhost:3002'),
-  TCP_COMMANDER_URL: text.default('http://localhost:3003'),
+  STATE_MANAGER_URL: origin.default('http://localhost:3001'),
+  HASH_ANALYZER_URL: origin.default('http://localhost:3002'),
+  TCP_COMMANDER_URL: origin.default('http://localhost:3003'),
   WEB_ORIGIN: text.default('http://localhost:5173'),
   PUBLISH_TIMEOUT_MS: ms.default(5_000),
   UPSTREAM_TIMEOUT_MS: ms.default(10_000),
+  TRUST_PROXY: trustProxy.optional(),
+  RATE_LIMIT_WINDOW_MS: ms.default(60_000),
+  SCAN_RESULTS_RATE_LIMIT: count.default(600),
+  UI_WRITE_RATE_LIMIT: count.default(600),
 });
 
 /** Runtime settings, read once from the environment; an invalid value stops the service at boot. */
@@ -31,8 +52,15 @@ export const gatewayConfig = registerAs('gateway', () => {
     webOrigin: env.WEB_ORIGIN,
     /** How long a request waits for the broker to confirm before answering 503. */
     publishTimeoutMs: env.PUBLISH_TIMEOUT_MS,
-    /** How long a UI read waits for the upstream service before answering 502. */
     upstreamTimeoutMs: env.UPSTREAM_TIMEOUT_MS,
+    /** Unset trusts no proxy, so every client behind one proxy shares its rate limit. */
+    trustProxy: env.TRUST_PROXY,
+    /** Writes allowed per client address and window; 0 turns a limit off. */
+    rateLimit: {
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+      scanResults: env.SCAN_RESULTS_RATE_LIMIT,
+      uiWrites: env.UI_WRITE_RATE_LIMIT,
+    },
   };
 });
 

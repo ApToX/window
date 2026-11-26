@@ -131,7 +131,8 @@ Answers to the questions asked so far, and how each is implemented.
     (`alreadyPending`), and the UI shows that a scan is waiting. No expiry. A `terminate` is still
     delivered after a newer clean report, because the file may still be on disk.
 14. **Duplicate reports** (our choice). `scanId` is required on every report, so a retried report
-    is counted once.
+    is counted once. An endpoint retries a report answered `503` (not queued) or `429` (over the
+    gateway's per-address rate limit, after `Retry-After`) with the same `scanId`.
 15. **Clocks.** The clocks of endpoints and of Window's instances are assumed to be NTP-synced. All
     timestamps are stored and exchanged in UTC (ISO-8601). The UI shows them in the viewer's local
     time.
@@ -145,9 +146,13 @@ team lead are in [architecture.md § 13](architecture.md#13-points-for-discussio
    characters (MD5 to SHA-512), case-insensitive; at most 10,000 hashes per report.
 2. **Inactivity threshold.** _Assumed:_ one global setting (`INACTIVE_AFTER_MS`), not per endpoint.
 3. **Scan for a UUID Window has never seen.** _Assumed:_ accepted and kept until that endpoint
-   connects. Should it be refused?
+   connects. The UI lists the endpoint once it connects or reports, but does not mark that scan as
+   waiting: state-manager had no endpoint to mark it on. The scan is still sent and its report shown.
+   Should it be refused?
 4. **Elimination status.** _Assumed:_ `pending` until the endpoint answers `eliminated` or
-   `failed`; no separate "sent" status and no automatic retry of a failed elimination. `terminate`
+   `failed`; no separate "sent" status and no automatic retry of a failed elimination.
+   `eliminated` is final: a later `failed` answer (a duplicate `terminate`, the file already gone)
+   does not undo it, while `failed` can still become `eliminated`. `terminate`
    is delivered at least once, so endpoints must de-duplicate by `commandId`.
 5. **Security.** No authentication of endpoints (REST/TCP) or UI users, and no TLS. Is this in
    scope?
