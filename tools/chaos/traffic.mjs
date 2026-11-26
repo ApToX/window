@@ -15,7 +15,14 @@ export class Traffic {
     this.apiUrl = apiUrl;
     this.tcp = { host: tcpHost, port: tcpPort };
     this.endpoints = Array.from({ length: endpoints }, () => new SimulatedEndpoint(this));
-    this.stats = { reports: 0, retries: 0, scanRequests: 0, duplicateCommands: 0, reconnects: 0 };
+    this.stats = {
+      reports: 0,
+      retries: 0,
+      rateLimited: 0,
+      scanRequests: 0,
+      duplicateCommands: 0,
+      reconnects: 0,
+    };
     /** Problems in the simulation itself (a refused report, a garbled frame); each fails the run. */
     this.errors = [];
     this.running = false;
@@ -60,10 +67,17 @@ export class Traffic {
           this.stats.scanRequests += 1;
           break;
         }
-        await sleep(1_000);
+        if (response?.status === 429) {
+          this.stats.rateLimited += 1;
+        }
+        await sleep(retryAfterMs(response, 1_000));
       }
     }
   }
+}
+
+function retryAfterMs(response, fallback) {
+  return Number(response?.headers.get('retry-after')) * 1000 || fallback;
 }
 
 class SimulatedEndpoint {
@@ -192,6 +206,12 @@ class SimulatedEndpoint {
         this.traffic.stats.reports += 1;
         this.accepted.set(body.scanId, malicious);
         return;
+      }
+      if (response?.status === 429) {
+        // The gateway's rate limit, not a fault: wait as long as it asks.
+        this.traffic.stats.rateLimited += 1;
+        await sleep(Math.min(retryAfterMs(response, delay), this.traffic.giveUpAt - Date.now()));
+        continue;
       }
       if (response && response.status < 500) {
         throw new Error(`report refused with ${response.status}: ${await response.text()}`);

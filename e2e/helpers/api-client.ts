@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect } from '@playwright/test';
+import { type APIRequestContext, type APIResponse, expect } from '@playwright/test';
 import type {
   EliminationStatus,
   Page,
@@ -9,15 +9,30 @@ import type {
 } from '@window/contracts';
 import { inMinutes } from './time';
 
+export async function retryWhileRateLimited(
+  send: () => Promise<APIResponse>,
+): Promise<APIResponse> {
+  for (;;) {
+    const response = await send();
+    if (response.status() !== 429) {
+      return response;
+    }
+    const seconds = Number(response.headers()['retry-after']) || 1;
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+  }
+}
+
 /** Reports a scan over REST the way an endpoint device does. Returns the scan id. */
 export async function reportScan(
   request: APIRequestContext,
   report: Partial<ScanResult> & Pick<ScanResult, 'endpointUuid'>,
 ): Promise<string> {
   const scanId = report.scanId ?? randomUUID();
-  const response = await request.post('/api/scan-results', {
-    data: { hashes: [], nextExpectedAt: inMinutes(10), ...report, scanId },
-  });
+  const response = await retryWhileRateLimited(() =>
+    request.post('/api/scan-results', {
+      data: { hashes: [], nextExpectedAt: inMinutes(10), ...report, scanId },
+    }),
+  );
   expect(response.status(), await response.text()).toBe(202);
   return scanId;
 }
@@ -26,7 +41,9 @@ export async function requestScan(
   request: APIRequestContext,
   endpointUuid: string,
 ): Promise<ScanCommandResult> {
-  const response = await request.post(`/api/endpoints/${endpointUuid}/scan`);
+  const response = await retryWhileRateLimited(() =>
+    request.post(`/api/endpoints/${endpointUuid}/scan`),
+  );
   expect(response.status()).toBe(202);
   return (await response.json()) as ScanCommandResult;
 }
@@ -45,5 +62,5 @@ export async function threatStatus(
 }
 
 export async function removeMaliciousHash(request: APIRequestContext, hash: string): Promise<void> {
-  await request.delete(`/api/malicious-hashes/${hash}`);
+  await retryWhileRateLimited(() => request.delete(`/api/malicious-hashes/${hash}`));
 }

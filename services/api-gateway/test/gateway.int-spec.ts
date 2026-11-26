@@ -56,6 +56,8 @@ describe('api-gateway', () => {
       webOrigin: '',
       publishTimeoutMs: 100,
       upstreamTimeoutMs: 1_000,
+      trustProxy: undefined,
+      rateLimit: { windowMs: 60_000, scanResults: 0, uiWrites: 0 },
     };
     const moduleRef = await Test.createTestingModule({
       controllers: [ScanResultsController, EndpointsController, MaliciousHashesController],
@@ -163,6 +165,11 @@ describe('api-gateway', () => {
       .expect({ items: [], total: 0 });
     expect(upstreamRequests.at(-1)).toBe('GET /endpoints?page=2&sortBy=state&sortDir=asc');
 
+    await request(app.getHttpServer())
+      .get('/api/endpoints?state=active&state=unstable')
+      .expect(200);
+    expect(upstreamRequests.at(-1)).toBe('GET /endpoints?state=active&state=unstable');
+
     await request(app.getHttpServer()).get('/api/endpoints?sortBy=bogus').expect(400);
   });
 
@@ -172,6 +179,11 @@ describe('api-gateway', () => {
       .expect(200)
       .expect({ items: [], total: 0 });
     expect(upstreamRequests.at(-1)).toBe(`GET /endpoints/${ENDPOINT}/threats?page=3&pageSize=50`);
+
+    await request(app.getHttpServer())
+      .get(`/api/endpoints/${ENDPOINT.toUpperCase()}/threats`)
+      .expect(200);
+    expect(upstreamRequests.at(-1)).toBe(`GET /endpoints/${ENDPOINT}/threats`);
 
     await request(app.getHttpServer())
       .get(`/api/endpoints/${ENDPOINT}/threats?sortBy=bogus`)

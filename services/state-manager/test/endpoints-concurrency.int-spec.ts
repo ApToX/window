@@ -1,0 +1,91 @@
+import { type Database, migrate, type Queryable } from '@window/database';
+import { createServerDatabase, POSTGRES_SERVER_URL } from '@window/database/testing';
+import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
+import { EndpointsService } from '../src/endpoints/endpoints.service.js';
+import { ScansService } from '../src/scans/scans.service.js';
+import { config, ENDPOINT, MALWARE, scanEvent } from './fixtures.js';
+
+describe.skipIf(!POSTGRES_SERVER_URL)('EndpointsService on a real Postgres', () => {
+  let db: Database;
+  let drop: () => Promise<void>;
+  let scans: ScansService;
+
+  beforeEach(async () => {
+    ({ db, drop } = await createServerDatabase(POSTGRES_SERVER_URL!));
+    await migrate(db, SCHEMA, MIGRATIONS);
+    scans = new ScansService(db);
+  });
+
+  afterEach(async () => {
+    await drop();
+  });
+
+  function writeAfterFirstRead(write: string): Database {
+    let firstRead = true;
+    let written = (): void => undefined;
+    const writeDone = new Promise<void>((resolve) => (written = resolve));
+    const reader = (target: Queryable): Queryable => ({
+      query: async <T>(sql: string, params?: unknown[]) => {
+        if (!sql.trimStart().startsWith('SELECT')) {
+          return target.query<T>(sql, params);
+        }
+        if (!firstRead) {
+          await writeDone;
+          return target.query<T>(sql, params);
+        }
+        firstRead = false;
+        const result = await target.query<T>(sql, params);
+        await db.query(write);
+        written();
+        return result;
+      },
+    });
+    return {
+      ...reader(db),
+      transaction: (work) => db.transaction((tx) => work(reader(tx))),
+      close: () => db.close(),
+    };
+  }
+
+  it('gives an endpoint page and its total from the same moment', async () => {
+    await scans.recordScan(scanEvent());
+    const endpoints = new EndpointsService(
+      writeAfterFirstRead(
+        `INSERT INTO state.endpoints (uuid, last_seen_at, last_contact_at, last_communication_type)
+         VALUES ('99999999-9999-4999-8999-999999999999', now(), now(), 'TCP')`,
+      ),
+      config,
+    );
+
+    const page = await endpoints.listEndpoints({
+      page: 1,
+      pageSize: 100,
+      sortBy: 'lastSeenAt',
+      sortDir: 'desc',
+    });
+
+    expect(page.total).toBe(page.items.length);
+  });
+
+  it('gives a threat page and its total from the same moment', async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: [MALWARE],
+    });
+    const endpoints = new EndpointsService(
+      writeAfterFirstRead(
+        `INSERT INTO state.threats (scan_id, hash, endpoint_uuid, status, detected_at, updated_at)
+         VALUES ('${scan.scanId}', 'ffffffffffffffffffffffffffffffff', '${ENDPOINT}', 'pending',
+                 now(), now())`,
+      ),
+      config,
+    );
+
+    const page = await endpoints.listLastScanThreats(ENDPOINT, { page: 1, pageSize: 100 });
+
+    expect(page.total).toBe(page.items.length);
+  });
+});
