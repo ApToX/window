@@ -79,7 +79,7 @@ src/
 ├── endpoints/              GET list and threats, POST scan (forwarded)
 ├── malicious-hashes/       list, add, delete (forwarded)
 ├── upstream/               UpstreamClient: fetch to internal services
-├── rate-limit/             per-address write limit (429)
+├── rate-limit/             @nestjs/throttler options: per-address write limit (429)
 ├── messaging/              publish-only MessageBus
 ├── validation/             ZodValidationPipe: parses a body or query, else 400
 └── health/                 liveness and readiness
@@ -142,7 +142,8 @@ Messages published: `scan.received` (persistent, with publisher confirm).
   (`504` although the change was committed). See [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12.
 - **Security:** there is no authentication and no TLS (an open question). `helmet` sets security
   headers, and CORS allows only `WEB_ORIGIN`.
-- **Rate limits** count writes per client address in memory, so each replica allows the full limit
+- **Rate limits** use `@nestjs/throttler` (a global guard). Reads are not counted; all UI writes of an
+  address share one budget. The default storage is in memory, so each replica allows the full limit
   ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks)). Load tests and `npm run stress` send from one address
   above the defaults: start their stack with `SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0`.
 

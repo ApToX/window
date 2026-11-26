@@ -1,37 +1,37 @@
-import type { RequestHandler } from 'express';
+import type { ExecutionContext } from '@nestjs/common';
+import type { ThrottlerModuleOptions } from '@nestjs/throttler';
+import type { Request } from 'express';
+import type { GatewayConfig } from '../config/gateway.config.js';
 
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+type Budget = 'scanResults' | 'uiWrites';
+
+function requestOf(context: ExecutionContext): Request {
+  return context.switchToHttp().getRequest<Request>();
+}
+
+function budgetOf(context: ExecutionContext): Budget {
+  return requestOf(context).path.startsWith('/api/scan-results') ? 'scanResults' : 'uiWrites';
+}
+
 /**
- * Counts reset for every address at once, so memory holds one window's addresses at most.
- *
- * shortcut: counts are per process, so N gateway replicas allow N times the limit; move it to the
- * load balancer or a shared store when the gateway is scaled out.
+ * shortcut: the default in-memory storage counts per process, so N gateway replicas allow N times
+ * the limit; give ThrottlerModule a shared storage (e.g. Redis) when the gateway is scaled out.
  */
-export function rateLimit(limit: number, windowMs: number): RequestHandler {
-  let windowStart = Date.now();
-  let counts = new Map<string, number>();
-
-  return (req, res, next) => {
-    if (limit <= 0 || READS.has(req.method)) {
-      next();
-      return;
-    }
-
-    const now = Date.now();
-    if (now - windowStart >= windowMs) {
-      windowStart = now;
-      counts = new Map();
-    }
-    const address = req.ip ?? '';
-    const count = (counts.get(address) ?? 0) + 1;
-    counts.set(address, count);
-
-    if (count <= limit) {
-      next();
-      return;
-    }
-    res.setHeader('Retry-After', String(Math.ceil((windowStart + windowMs - now) / 1000)));
-    res.status(429).json({ statusCode: 429, message: 'Too many requests, retry later' });
+export function throttlerOptions({ rateLimit }: GatewayConfig): ThrottlerModuleOptions {
+  const limitOf = (context: ExecutionContext) => rateLimit[budgetOf(context)];
+  return {
+    errorMessage: 'Too many requests, retry later',
+    // One unnamed throttler: a named one would answer `Retry-After-<name>`, which clients don't read.
+    throttlers: [
+      {
+        ttl: rateLimit.windowMs,
+        limit: limitOf,
+        skipIf: (context) => READS.has(requestOf(context).method) || limitOf(context) <= 0,
+        // Per budget and address, not per route: all UI writes share one budget.
+        generateKey: (context, tracker) => `${budgetOf(context)}:${tracker}`,
+      },
+    ],
   };
 }

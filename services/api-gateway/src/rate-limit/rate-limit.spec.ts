@@ -1,51 +1,49 @@
-import type { NextFunction, Request, Response } from 'express';
-import { rateLimit } from './rate-limit.js';
+import type { ExecutionContext } from '@nestjs/common';
+import type { ThrottlerOptions } from '@nestjs/throttler';
+import type { GatewayConfig } from '../config/gateway.config.js';
+import { throttlerOptions } from './rate-limit.js';
 
-describe('rateLimit', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+const context = (method: string, path: string) =>
+  ({ switchToHttp: () => ({ getRequest: () => ({ method, path }) }) }) as ExecutionContext;
 
-  const call = (limiter: ReturnType<typeof rateLimit>, ip: string, method = 'POST') => {
-    const res = { setHeader: vi.fn(), status: vi.fn(), json: vi.fn() };
-    res.status.mockReturnValue(res);
-    const next = vi.fn();
-    limiter({ ip, method } as Request, res as unknown as Response, next as NextFunction);
-    return { res, next };
-  };
+function throttler(scanResults: number, uiWrites: number): ThrottlerOptions {
+  const options = throttlerOptions({
+    rateLimit: { windowMs: 60_000, scanResults, uiWrites },
+  } as GatewayConfig);
+  if (Array.isArray(options)) {
+    throw new Error('expected options with throttlers');
+  }
+  return options.throttlers[0];
+}
 
-  it('answers 429 with Retry-After once an address used up its window', () => {
-    vi.useFakeTimers({ now: 0 });
-    const limiter = rateLimit(2, 60_000);
+describe('throttlerOptions', () => {
+  it('gives scan reports and UI writes their own limits', () => {
+    const { limit, ttl } = throttler(600, 120);
+    const resolve = limit as (context: ExecutionContext) => number;
 
-    expect(call(limiter, '10.0.0.1').next).toHaveBeenCalled();
-    expect(call(limiter, '10.0.0.1').next).toHaveBeenCalled();
-    vi.setSystemTime(20_000);
-    const refused = call(limiter, '10.0.0.1');
-
-    expect(refused.next).not.toHaveBeenCalled();
-    expect(refused.res.status).toHaveBeenCalledWith(429);
-    expect(refused.res.setHeader).toHaveBeenCalledWith('Retry-After', '40');
-    expect(call(limiter, '10.0.0.2').next).toHaveBeenCalled();
-  });
-
-  it('starts counting again in the next window', () => {
-    vi.useFakeTimers({ now: 0 });
-    const limiter = rateLimit(1, 1_000);
-    call(limiter, '10.0.0.1');
-
-    vi.setSystemTime(1_000);
-
-    expect(call(limiter, '10.0.0.1').next).toHaveBeenCalled();
+    expect(ttl).toBe(60_000);
+    expect(resolve(context('POST', '/api/scan-results'))).toBe(600);
+    expect(resolve(context('POST', '/api/endpoints/x/scan'))).toBe(120);
+    expect(resolve(context('DELETE', '/api/malicious-hashes/abc'))).toBe(120);
   });
 
   it('never counts reads, and a limit of 0 is off', () => {
-    const limiter = rateLimit(1, 60_000);
-    const off = rateLimit(0, 60_000);
+    const skipIf = throttler(600, 0).skipIf!;
 
-    for (let i = 0; i < 3; i++) {
-      expect(call(limiter, '10.0.0.1', 'GET').next).toHaveBeenCalled();
-      expect(call(off, '10.0.0.1').next).toHaveBeenCalled();
-    }
+    expect(skipIf(context('GET', '/api/scan-results'))).toBe(true);
+    expect(skipIf(context('OPTIONS', '/api/endpoints'))).toBe(true);
+    expect(skipIf(context('POST', '/api/scan-results'))).toBe(false);
+    expect(skipIf(context('POST', '/api/malicious-hashes'))).toBe(true);
+  });
+
+  it('counts all UI writes of an address against one budget', () => {
+    const generateKey = throttler(600, 600).generateKey!;
+
+    expect(generateKey(context('POST', '/api/endpoints/x/scan'), '203.0.113.1', 'default')).toBe(
+      generateKey(context('DELETE', '/api/malicious-hashes/abc'), '203.0.113.1', 'default'),
+    );
+    expect(generateKey(context('POST', '/api/scan-results'), '203.0.113.1', 'default')).not.toBe(
+      generateKey(context('POST', '/api/endpoints/x/scan'), '203.0.113.1', 'default'),
+    );
   });
 });
