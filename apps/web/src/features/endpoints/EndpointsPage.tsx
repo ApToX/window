@@ -2,7 +2,7 @@ import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import type { EndpointQuery, EndpointSortField, EndpointSummary } from '@window/contracts';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { REFRESH_INTERVAL_MS } from '../../shared/api/query-client';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { QueryError } from '../../shared/components/QueryError';
@@ -34,10 +34,11 @@ export function EndpointsPage() {
     }));
   }
 
-  function showThreats(endpoint: EndpointSummary): void {
+  // Stable, like `scan.mutate`, so memoized rows skip rendering on a refresh.
+  const showThreats = useCallback((endpoint: EndpointSummary): void => {
     setThreatsFor(endpoint);
     setThreatsOpen(true);
-  }
+  }, []);
 
   const total = endpoints.data?.total;
 
@@ -82,7 +83,7 @@ export function EndpointsPage() {
             setQuery((current) => ({ ...current, page: 1, pageSize }))
           }
           onShowThreats={showThreats}
-          onScan={(endpoint) => scan.mutate(endpoint)}
+          onScan={scan.mutate}
         />
       )}
 
