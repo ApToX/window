@@ -137,11 +137,13 @@ export class OutboxRelay {
     let publishFailure: { reason: unknown } | undefined;
 
     const publishedCount = await this.db.transaction(async (tx) => {
+      // A bare `ORDER BY id` would sort by the text output column: out of numeric order, and
+      // without the partial index, so every claim would scan and sort the whole backlog.
       const claimedResult = await tx.query<OutboxRow>(
         `SELECT id::text AS id, message_id, routing_key, payload
            FROM ${this.schema}.outbox
           WHERE published_at IS NULL
-          ORDER BY id
+          ORDER BY outbox.id
           LIMIT $1
           FOR UPDATE SKIP LOCKED`,
         [this.batchSize],
