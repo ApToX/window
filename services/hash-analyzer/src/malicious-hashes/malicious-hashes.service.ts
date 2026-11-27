@@ -12,6 +12,8 @@ import { MessageBus } from '@window/messaging';
 import { hashAnalyzerConfig, type HashAnalyzerConfig } from '../config/hash-analyzer.config.js';
 import { DATABASE } from '../database/database.constants.js';
 
+export const RELOAD_BATCH_SIZE = 10_000;
+
 interface LocalChange {
   seq: number;
   hash: string;
@@ -187,24 +189,35 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
 
   /** Replaces the cache with the current list in one step, so lookups never see a partial list. */
   private async readHashesIntoCache(): Promise<void> {
-    // Taken before the query is sent, so every change up to here committed before its snapshot.
-    const readAfterSeq = this.lastChangeSeq;
-    const queryStartedAt = performance.now();
-    const hashesResult = await this.db.query<{ hash: string }>(
-      'SELECT hash FROM intel.malicious_hashes',
-    );
-    const queryFinishedAt = performance.now();
-
+    const startedAt = performance.now();
+    let buildingMs = 0;
+    let readAfterSeq = 0;
     const freshHashes = new Set<string>();
-    for (const row of hashesResult.rows) {
-      freshHashes.add(row.hash);
-    }
+
+    // Parsing and adding a whole 1M-row result at once blocks the event loop (verdicts and HTTP)
+    // for about a second; batches let other work run in between. The cursor keeps one snapshot.
+    await this.db.transaction(async (tx) => {
+      // BEGIN takes no snapshot and DECLARE, the first statement, does, so this precedes it.
+      readAfterSeq = this.lastChangeSeq;
+      await tx.query('DECLARE hashes NO SCROLL CURSOR FOR SELECT hash FROM intel.malicious_hashes');
+      for (;;) {
+        const batch = await tx.query<{ hash: string }>(`FETCH ${RELOAD_BATCH_SIZE} FROM hashes`);
+        const batchStartedAt = performance.now();
+        for (const row of batch.rows) {
+          freshHashes.add(row.hash);
+        }
+        buildingMs += performance.now() - batchStartedAt;
+        if (batch.rows.length < RELOAD_BATCH_SIZE) {
+          break;
+        }
+      }
+    });
     this.swapInCache(freshHashes, readAfterSeq);
 
-    // Building the Set is synchronous: verdicts and HTTP wait for it. The stress tests read this line.
+    // The stress tests read this line.
     this.logger.debug(
-      `Loaded ${this.cachedHashes.size} hashes (query ${Math.round(queryFinishedAt - queryStartedAt)} ms, ` +
-        `building the set ${Math.round(performance.now() - queryFinishedAt)} ms)`,
+      `Loaded ${this.cachedHashes.size} hashes (query ${Math.round(performance.now() - startedAt - buildingMs)} ms, ` +
+        `building the set ${Math.round(buildingMs)} ms)`,
     );
   }
 
