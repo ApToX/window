@@ -202,10 +202,11 @@ restart by design: endpoints reconnect, and the commands are still in Postgres.
 - **Cross-instance delivery latency.** When the instance that consumes `threats.detected` (or
   handles a scan request) does not hold the endpoint's socket, the owning instance sends the command
   on its next sweep, so up to `COMMAND_SWEEP_INTERVAL_MS` (5 s) later.
-- **Sweep cost.** Each sweep runs one `findDueCommands` query per connected endpoint on that instance, using
-  the partial index on open commands. With N connected endpoints that is N queries every 5 s per
-  instance. Fine for thousands of endpoints; at larger scale, batch the sweep into one query, or
-  switch to Postgres `LISTEN/NOTIFY` (architecture § 10 lists the options).
+- **Sweep cost.** Each sweep runs one query for every endpoint the instance holds (`= ANY` of their
+  uuids, served by the partial index on open commands), then `findDueCommands` only for the few
+  endpoints with something due: at 10,000 connections with 1% due, about 200 queries and 150 ms
+  per sweep (`tools/perf/tcp-sweep.mjs`). For delivery faster than the sweep across instances, see
+  Postgres `LISTEN/NOTIFY` (architecture § 10 lists the options).
 - **Presence** is one message per instance every 30 s, whatever the number of connections, and one
   `unnest` update in state-manager.
 - **Rebalancing:** restarting an instance drops its sockets. Endpoints reconnect, possibly to

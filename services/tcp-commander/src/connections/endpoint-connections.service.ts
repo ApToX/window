@@ -45,6 +45,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   private readonly openConnections = new Set<EndpointConnection>();
   private readonly registering = new Set<string>();
   private readonly deliveryQueued = new WeakSet<EndpointConnection>();
+  private sweeping = false;
   private server?: Server;
   private sweepTimer?: NodeJS.Timeout;
   private presenceTimer?: NodeJS.Timeout;
@@ -94,7 +95,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     this.server = server;
     await new Promise<void>((resolve) => server.listen(port, resolve));
 
-    this.sweepTimer = setInterval(() => this.sweepDueCommands(), this.config.sweepIntervalMs);
+    this.sweepTimer = setInterval(() => void this.sweepDueCommands(), this.config.sweepIntervalMs);
     this.presenceTimer = setInterval(
       () => void this.announcePresence(),
       this.config.presenceIntervalMs,
@@ -340,9 +341,27 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   }
 
   /** Resends due commands to every endpoint this instance holds. */
-  private sweepDueCommands(): void {
-    for (const endpointUuid of this.connections.keys()) {
-      this.deliverPending(endpointUuid);
+  private async sweepDueCommands(): Promise<void> {
+    // A sweep slower than the interval is not joined by another one.
+    if (this.sweeping || this.connections.size === 0) {
+      return;
+    }
+    this.sweeping = true;
+    try {
+      // One query for all held endpoints; the few with something due then read and send their
+      // commands in their connection's order, so a command answered meanwhile is not resent.
+      const dueEndpoints = await this.commands.findEndpointsWithDueCommands(
+        [...this.connections.keys()],
+        this.config.resendAfterMs,
+      );
+      for (const endpointUuid of dueEndpoints) {
+        this.deliverPending(endpointUuid);
+      }
+    } catch (error) {
+      // The next sweep tries again.
+      this.logger.error('Could not sweep for due commands', String(error));
+    } finally {
+      this.sweeping = false;
     }
   }
 
