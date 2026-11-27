@@ -14,7 +14,8 @@
  * through `docker compose`, so COMPOSE_PROJECT_NAME / COMPOSE_FILE select the stack. On Ctrl-C or
  * an error it puts the stack back (unpauses containers, reopens Postgres) before exiting.
  *
- *   docker compose up -d --build
+ *   docker compose up -d --build       # 8 endpoints stay under the gateway's 600 reports/min;
+ *                                      # with more, add SCAN_RESULTS_RATE_LIMIT=0
  *   npm run chaos                          # DURATION_S=120 by default
  *   SEED=42 TARGETS=rabbitmq,postgres npm run chaos
  *   TARGETS=postgres ACTIONS=refuse MIN_DOWN_S=60 MAX_DOWN_S=90 npm run chaos   # long DB outage

@@ -40,7 +40,12 @@ export function ThreatsDialog({ open, endpoint, onClose }: ThreatsDialogProps) {
       <DialogTitle id="threats-title" sx={{ pr: 7 }}>
         Detected threats
         {endpoint && (
-          <Typography variant="body2" color="text.secondary" sx={{ fontFamily: MONOSPACE }}>
+          <Typography
+            component="span"
+            variant="body2"
+            color="text.secondary"
+            sx={{ display: 'block', fontFamily: MONOSPACE }}
+          >
             {endpoint.uuid}
           </Typography>
         )}

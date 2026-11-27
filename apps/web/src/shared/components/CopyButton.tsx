@@ -1,8 +1,10 @@
 import CheckIcon from '@mui/icons-material/Check';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import Box from '@mui/material/Box';
 import IconButton from '@mui/material/IconButton';
+import visuallyHidden from '@mui/utils/visuallyHidden';
 import { LazyTooltip } from './LazyTooltip';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface CopyButtonProps {
   value: string;
@@ -10,19 +12,37 @@ interface CopyButtonProps {
 }
 
 export function CopyButton({ value, label }: CopyButtonProps) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<'Copied' | 'Copy failed' | null>(null);
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(reset.current), []);
 
   async function copy(): Promise<void> {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      // Also throws where there is no clipboard at all (plain HTTP on another host).
+      await navigator.clipboard.writeText(value);
+      setResult('Copied');
+    } catch {
+      setResult('Copy failed');
+    }
+    // A repeat click starts the time again.
+    clearTimeout(reset.current);
+    reset.current = setTimeout(() => setResult(null), 1500);
   }
 
   return (
-    <LazyTooltip title={copied ? 'Copied' : label}>
-      <IconButton size="small" aria-label={label} onClick={() => void copy()}>
-        {copied ? <CheckIcon fontSize="inherit" /> : <ContentCopyIcon fontSize="inherit" />}
-      </IconButton>
-    </LazyTooltip>
+    <>
+      <LazyTooltip title={result ?? label}>
+        <IconButton size="small" aria-label={label} onClick={() => void copy()}>
+          {result === 'Copied' ? (
+            <CheckIcon fontSize="inherit" />
+          ) : (
+            <ContentCopyIcon fontSize="inherit" />
+          )}
+        </IconButton>
+      </LazyTooltip>
+      <Box component="span" role="status" sx={visuallyHidden}>
+        {result}
+      </Box>
+    </>
   );
 }
