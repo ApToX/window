@@ -9,8 +9,9 @@
  *   nudging the relay, as state-manager does per scan; the transactions' latency (BEGIN to
  *   COMMIT) and the WAL bytes per row of the whole phase.
  * - size: the outbox heap and index sizes and live/dead tuples once the steady phase is drained.
- * - claim: EXPLAIN (ANALYZE, BUFFERS) of the relay's claim query with 100 rows waiting, before and
- *   after a VACUUM.
+ * - claim: EXPLAIN (ANALYZE, BUFFERS) of the relay's own claim query (captured from a pass) with
+ *   CLAIM_BACKLOGS unpublished rows waiting, after a VACUUM ANALYZE: median and p95 time, buffers,
+ *   and whether the plan sorts or uses the unpublished-row index.
  * - purgePassMs: one relay pass over an empty outbox that runs the periodic published-row purge.
  *
  * STANDING published rows (published_at spread over the last 25 h, oldest first) are present from
@@ -33,6 +34,9 @@ const STANDING = env('STANDING', 0);
 const WRITE_RATE = env('WRITE_RATE', 100);
 const STEADY_S = env('STEADY_S', 20);
 const CLAIM_SAMPLES = 20;
+const CLAIM_BACKLOGS = (process.env.CLAIM_BACKLOGS ?? '50,1000,20000,100000')
+  .split(',')
+  .map(Number);
 
 const dist = process.env.OUTBOX_DIST;
 const lib = await import(dist ? pathToFileURL(resolve(dist, 'index.js')).href : '@window/database');
@@ -135,38 +139,60 @@ try {
   );
   const size = Object.fromEntries(Object.entries(sizeRows[0]).map(([k, v]) => [k, Number(v)]));
 
-  const claimQuery = async () => {
+  // The relay's own claim query, captured from one pass, so each build is measured with its SQL.
+  let claimSql;
+  const spied = {
+    query: (sql, params) => db.query(sql, params),
+    transaction: (work) =>
+      db.transaction((tx) =>
+        work({
+          query: (sql, params) => {
+            if (sql.includes('SKIP LOCKED')) claimSql ??= sql;
+            return tx.query(sql, params);
+          },
+        }),
+      ),
+  };
+  await new lib.OutboxRelay(spied, 'svc', publish).relayBatch();
+
+  const claimAt = async (waiting) => {
+    await db.query('DELETE FROM svc.outbox WHERE published_at IS NULL');
     await db.query(
       `INSERT INTO svc.outbox (message_id, routing_key, payload)
-       SELECT gen_random_uuid(), 'scan.persisted', $1::jsonb FROM generate_series(1, 100)`,
-      [payloadJson],
+       SELECT gen_random_uuid(), 'scan.persisted', $1::jsonb FROM generate_series(1, $2::int)`,
+      [payloadJson, waiting],
     );
+    await db.query('VACUUM ANALYZE svc.outbox');
     const times = [];
-    let buffers = 0;
+    let plan;
     for (let i = 0; i < CLAIM_SAMPLES; i += 1) {
       await db
         .transaction(async (tx) => {
           const { rows } = await tx.query(
-            `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
-           SELECT id::text AS id, message_id, routing_key, payload
-             FROM svc.outbox WHERE published_at IS NULL ORDER BY id LIMIT 100
-              FOR UPDATE SKIP LOCKED`,
+            `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${claimSql}`,
+            [100],
           );
-          const [plan] = rows[0]['QUERY PLAN'];
+          [plan] = rows[0]['QUERY PLAN'];
           times.push(plan['Execution Time']);
-          buffers = plan.Plan['Shared Hit Blocks'] + plan.Plan['Shared Read Blocks'];
           throw Object.assign(new Error('rollback'), { rollback: true });
         })
         .catch((error) => {
           if (!error.rollback) throw error;
         });
     }
-    await db.query('DELETE FROM svc.outbox WHERE published_at IS NULL');
-    return { ms: +quantile(times, 0.5).toFixed(3), buffers };
+    const shape = JSON.stringify(plan.Plan);
+    return {
+      waiting,
+      ms: +quantile(times, 0.5).toFixed(3),
+      p95Ms: +quantile(times, 0.95).toFixed(3),
+      buffers: plan.Plan['Shared Hit Blocks'] + plan.Plan['Shared Read Blocks'],
+      sort: shape.includes('"Sort"'),
+      index: shape.includes('outbox_unpublished_idx'),
+    };
   };
-  const claim = await claimQuery();
-  await db.query('VACUUM svc.outbox');
-  const claimVacuumed = await claimQuery();
+  const claim = [];
+  for (const waiting of CLAIM_BACKLOGS) claim.push(await claimAt(waiting));
+  await db.query('DELETE FROM svc.outbox WHERE published_at IS NULL');
 
   // One relay pass over an empty outbox whose periodic purge is due.
   const purgeRelay = new lib.OutboxRelay(db, 'svc', publish);
@@ -182,7 +208,6 @@ try {
       steady,
       size,
       claim,
-      claimVacuumed,
       purgePassMs,
     }),
   );
