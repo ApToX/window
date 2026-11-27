@@ -107,8 +107,9 @@ Each phase (loading the app, 30 s of refreshes on a 100-row list, opening and pa
 dialog of an endpoint with `PERF_THREATS` threats, default 1,000) reports main-thread CPU (busy
 time, script, style, layout), long tasks, frame times (fps, p95 and worst frame), JS heap after a
 garbage collection, DOM nodes and listeners, and network (requests, failures, bytes, slowest
-request); the page load also reports TTFB, FCP, LCP and CLS. While polling, every refresh changes
-every row (rewritten in the network layer), which is the worst case. Results print as a table and
+request); the page load also reports TTFB, FCP, LCP and CLS. The 100-row list is polled three
+ways, rewritten in the network layer: every refresh changes every row (the worst case), changes 3
+rows, or changes none. It needs at least 100 endpoints on the stack. Results print as a table and
 are attached as `perf.json` to the HTML report in `perf-report/`. Budgets (`config/thresholds.ts`)
 are soft assertions: a run reports every phase and fails if any budget was exceeded.
 
