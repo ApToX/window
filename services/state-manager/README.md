@@ -114,7 +114,7 @@ that endpoint's next report.
 **Transactional outbox.** Events are written to `state.outbox` in the same transaction as the data.
 `OutboxRelay` from `@window/database` publishes them with confirms. It polls every 1 s, and
 consumers nudge it right after a commit. It claims rows with `FOR UPDATE SKIP LOCKED`, so several
-instances can relay side by side. Published rows are purged after 24 h.
+instances can relay side by side. A row is deleted once RabbitMQ confirms it.
 
 **State is computed when read** ([ADR-005](../../docs/adr/0005-endpoint-state-computed-at-read-time.md)). No state column and no scheduler. In SQL:
 
@@ -147,7 +147,7 @@ Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`, `001-ini
 | `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `last_scan_received_at`, `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at` and `next_expected_at`, each ascending and `DESC NULLS LAST` (both list sort directions) |
 | `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count`, `command_id` | partial on `command_id` |
 | `threats` | `(scan_id, hash)` | `endpoint_uuid` → endpoints, `status` (`pending`/`eliminated`/`failed`), `detected_at`, `updated_at` | |
-| `outbox` | `id` bigserial | `message_id`, `routing_key`, `payload jsonb`, `created_at`, `published_at` | partial on `id WHERE published_at IS NULL` |
+| `outbox` | `id` bigserial | `message_id`, `routing_key`, `payload jsonb`, `created_at`, `published_at` (set only by earlier versions; rows are deleted once published) | partial on `id WHERE published_at IS NULL` |
 | `schema_migrations` | `id` | `applied_at` | |
 
 Scans and threats are kept indefinitely; only the last scan per endpoint is shown. Retention is an

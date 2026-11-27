@@ -471,7 +471,7 @@ How "messages must not be lost" is met:
 | Publisher starts before the consumer declares its queue | **Every service declares the whole topology** on start (`SUBSCRIPTIONS` in contracts). Anything still unroutable goes to the alternate exchange and `window.unroutable`, not the void.                                                                                                                                                   |
 | Consumer crashes mid-handler                            | **Manual ack** after the DB commit. An unacked message is redelivered.                                                                                                                                                                                                                                                                   |
 | Handler keeps failing                                   | Retry queue (5 s TTL, 10 attempts), then the **parking** queue. A Postgres outage does not count toward the 10 ([ADR-009](adr/0009-dependency-outages-do-not-use-up-retries.md)): those messages wait however long it lasts. Dead-lettering uses the `at-least-once` strategy. A quorum `x-delivery-limit` parks crash-looping messages. |
-| DB committed but event not published (dual write)       | **Transactional outbox** in state-manager and tcp-commander. A relay publishes a batch and awaits its confirms together, claiming rows with `FOR UPDATE SKIP LOCKED`, so several instances can relay. Published rows are purged after 24 h.                                                                                              |
+| DB committed but event not published (dual write)       | **Transactional outbox** in state-manager and tcp-commander. A relay publishes a batch and awaits its confirms together, claiming rows with `FOR UPDATE SKIP LOCKED`, so several instances can relay. A row is deleted once its publish is confirmed.                                                                                    |
 | Redelivery and duplicates (a cost of at-least-once)     | **Idempotent consumers**: `scanId` and `commandId` primary keys with `ON CONFLICT DO NOTHING`, analysis applied only once (`analyzed_at IS NULL`), status updates that replay safely.                                                                                                                                                    |
 | Events from parallel consumers arrive out of order      | `last_seen_at` and `last_contact_at` only move forward; the newest report or `hello` sets the endpoint fields, the newest scan `last_scan_id`. `receivedAt` is the ingestion time.                                                                                                                                                       |
 | Endpoint offline when a command is issued               | The command is persisted in `commander.commands` and delivered on `hello`. It is resent if unanswered after 60 s or after a reconnect. Repeated scan requests share one open command.                                                                                                                                                    |
@@ -604,7 +604,7 @@ erDiagram
     text routing_key
     jsonb payload
     timestamptz created_at
-    timestamptz published_at "NULL until relayed, purged after 24 h"
+    timestamptz published_at "set only by earlier versions; rows are deleted once relayed"
   }
   MALICIOUS_HASHES {
     text hash PK "intel schema, lowercase hex, 32-128 chars"

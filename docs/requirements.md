@@ -157,7 +157,7 @@ team lead are in [architecture.md § 13](architecture.md#13-points-for-discussio
 5. **Security.** No authentication of endpoints (REST/TCP) or UI users, and no TLS. Is this in
    scope?
 6. **Who may edit the malicious list,** and is there a feed to import?
-7. **Retention.** Scans and threats are kept indefinitely; published outbox rows are purged after
-   24 h. Required retention?
+7. **Retention.** Scans and threats are kept indefinitely; an outbox row is deleted as soon as
+   RabbitMQ confirms it. Required retention?
 8. **Parked messages.** Messages that keep failing wait in `*.parking` queues for an operator; no
    alerting or replay tooling is included.
