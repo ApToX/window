@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import type { PhaseReport } from '../metrics/perf-probe';
+import { PERF_PROFILE } from './profiles';
 
 /**
  * Upper limits per phase. Generous on purpose: they catch regressions (the pre-fix UI used
@@ -7,8 +8,8 @@ import type { PhaseReport } from '../metrics/perf-probe';
  */
 export const BUDGET = {
   pollingCpuPct: 10,
-  /** List requests in 30 s of polling: one per 10 s refresh, plus the one that opens the page. */
-  pollingListRequests: 4,
+  /** List requests while polling: one per 10 s refresh, plus the one that opens the page. */
+  pollingListRequests: Math.floor(PERF_PROFILE.POLLING_MS / 10_000) + 1,
   // A single worst task or frame varies 2× between runs on a busy machine; CPU % is steadier.
   maxLongTaskMs: 1000,
   maxFrameMs: 1000,

@@ -113,8 +113,9 @@ rows, or changes none. It needs at least 100 endpoints on the stack. Results pri
 are attached as `perf.json` to the HTML report in `perf-report/`. Budgets (`config/thresholds.ts`)
 are soft assertions: a run reports every phase and fails if any budget was exceeded.
 
-`PERF_CPU_THROTTLE=4` emulates a CPU four times slower. The run adds `PERF_THREATS` hashes marked
-`perf-test` to the malicious list and removes them at the end; the seeded endpoint stays. Chromium
-only (it reads the DevTools protocol). To measure another flow, add a spec that imports `test` from
+`PERF_CPU_THROTTLE=4` emulates a CPU four times slower; `PERF_POLLING_MS` sets the polling
+window (30 s by default; 95 s covers three of the UI's 30 s clock ticks). The run adds
+`PERF_THREATS` hashes marked `perf-test` to the malicious list and removes them at the end; the
+seeded endpoint stays. Chromium only (it reads the DevTools protocol). To measure another flow, add a spec that imports `test` from
 [`perf/metrics/perf-probe.ts`](perf/metrics/perf-probe.ts) and wraps each step in
 `probe.measure`.
