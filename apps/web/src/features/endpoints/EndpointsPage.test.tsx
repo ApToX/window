@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import {
   CommunicationType,
   EliminationStatus,
@@ -7,6 +7,7 @@ import {
 } from '@window/contracts';
 import type { ComponentProps } from 'react';
 import { mockApi, renderWithProviders } from '../../test/render';
+import { EndpointsTable } from './components/EndpointsTable';
 import { EndpointsPage } from './EndpointsPage';
 
 // Each endpoint row renders one copy button with its UUID, so this counts renders per row.
@@ -78,6 +79,7 @@ function mockEndpointsApi({ alreadyPending = false } = {}) {
 describe('EndpointsPage', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('lists the endpoints returned by the API', async () => {
@@ -392,6 +394,40 @@ describe('EndpointsPage', () => {
     await screen.findByRole('button', { name: 'Show 2 threats' });
     expect(copyButtonRenders.get(UUID)).toBe(rendersBefore.get(UUID));
     expect(copyButtonRenders.get(NEWCOMER)).toBeGreaterThan(rendersBefore.get(NEWCOMER) ?? 0);
+  });
+
+  it('moves times, the overdue mark and the pending scan on at a clock tick without rendering rows', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-02T10:00:00Z') });
+    const due: EndpointSummary = {
+      ...endpoint,
+      lastSeenAt: '2026-11-02T10:00:00.000Z',
+      nextExpectedAt: '2026-11-02T10:00:10.000Z',
+      scanRequestedAt: '2026-11-02T09:59:50.000Z',
+    };
+    render(
+      <EndpointsTable
+        data={{ items: [due], total: 1, page: 1, pageSize: 20 }}
+        query={{ page: 1, pageSize: 20, sortBy: 'lastSeenAt', sortDir: 'desc' }}
+        loading={false}
+        onSort={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+        onShowThreats={() => {}}
+        onScan={() => {}}
+      />,
+    );
+    const nextExpected = screen.getByText('in 10 seconds');
+    const color = getComputedStyle(nextExpected).color;
+    expect(screen.getByLabelText(/^Scan queued: requested 10 seconds ago/)).toBeInTheDocument();
+    const rowRenders = copyButtonRenders.get(UUID);
+
+    act(() => vi.advanceTimersByTime(30_000));
+
+    expect(screen.getByText('30 seconds ago')).toBeInTheDocument();
+    expect(nextExpected).toHaveTextContent('20 seconds ago');
+    expect(getComputedStyle(nextExpected).color).not.toBe(color);
+    expect(screen.getByLabelText(/^Scan queued: requested 40 seconds ago/)).toBeInTheDocument();
+    expect(copyButtonRenders.get(UUID)).toBe(rowRenders);
   });
 
   it('warns that the list is stale when a refresh fails, and keeps showing it', async () => {

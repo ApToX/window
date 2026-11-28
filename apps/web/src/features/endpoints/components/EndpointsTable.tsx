@@ -24,7 +24,7 @@ import type { EndpointQuery, EndpointSortField, EndpointSummary, Page } from '@w
 import { memo } from 'react';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
-import { formatRelative, isPast } from '../../../shared/format';
+import { formatRelative } from '../../../shared/format';
 import { MONOSPACE } from '../../../shared/styles';
 import { useNow } from '../../../shared/useNow';
 import { EndpointStateChip } from './EndpointStateChip';
@@ -137,9 +137,6 @@ const EndpointRow = memo(function EndpointRow({
   onShowThreats,
   onScan,
 }: EndpointRowProps) {
-  const now = useNow();
-  const overdue = endpoint.nextExpectedAt !== null && isPast(endpoint.nextExpectedAt, now);
-
   return (
     <TableRow hover>
       <TableCell sx={{ whiteSpace: 'nowrap' }}>
@@ -163,10 +160,7 @@ const EndpointRow = memo(function EndpointRow({
       </TableCell>
       <TableCell>
         {endpoint.nextExpectedAt ? (
-          <RelativeTime
-            value={endpoint.nextExpectedAt}
-            color={overdue ? 'warning.main' : undefined}
-          />
+          <RelativeTime value={endpoint.nextExpectedAt} pastColor="warning.main" />
         ) : (
           <LazyTooltip title="The endpoint has not said when it will report">
             <Typography variant="body2" color="text.disabled">
@@ -204,31 +198,11 @@ const EndpointRow = memo(function EndpointRow({
       </TableCell>
       <TableCell align="right">
         {endpoint.scanRequestedAt ? (
-          // One open scan per endpoint: the button stays off until the endpoint answers it.
-          // A badge, not a chip beside it, so the column keeps its width and the button stays in view.
-          <LazyTooltip
-            title={`${endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}: requested ${formatRelative(
-              endpoint.scanRequestedAt,
-              now,
-            )}, ${
-              endpoint.connected
-                ? 'sent and waiting for the endpoint to answer'
-                : 'it is sent when the endpoint connects'
-            }`}
-          >
-            <Badge
-              overlap="circular"
-              color="info"
-              badgeContent={<HourglassTopIcon sx={{ fontSize: 12 }} />}
-            >
-              <IconButton aria-label={`Scan ${endpoint.uuid}`} disabled>
-                <RadarIcon />
-              </IconButton>
-              <Box component="span" sx={visuallyHidden}>
-                {endpoint.connected ? 'Awaiting endpoint' : 'Scan queued'}
-              </Box>
-            </Badge>
-          </LazyTooltip>
+          <PendingScanButton
+            uuid={endpoint.uuid}
+            connected={endpoint.connected}
+            requestedAt={endpoint.scanRequestedAt}
+          />
         ) : (
           <LazyTooltip
             title={
@@ -246,3 +220,38 @@ const EndpointRow = memo(function EndpointRow({
     </TableRow>
   );
 });
+
+interface PendingScanButtonProps {
+  uuid: string;
+  connected: boolean;
+  requestedAt: string;
+}
+
+// Its own component, so the clock re-renders this cell, not the row, when "requested …" changes.
+function PendingScanButton({ uuid, connected, requestedAt }: PendingScanButtonProps) {
+  const requested = useNow((now) => formatRelative(requestedAt, now));
+  return (
+    // One open scan per endpoint: the button stays off until the endpoint answers it.
+    // A badge, not a chip beside it, so the column keeps its width and the button stays in view.
+    <LazyTooltip
+      title={`${connected ? 'Awaiting endpoint' : 'Scan queued'}: requested ${requested}, ${
+        connected
+          ? 'sent and waiting for the endpoint to answer'
+          : 'it is sent when the endpoint connects'
+      }`}
+    >
+      <Badge
+        overlap="circular"
+        color="info"
+        badgeContent={<HourglassTopIcon sx={{ fontSize: 12 }} />}
+      >
+        <IconButton aria-label={`Scan ${uuid}`} disabled>
+          <RadarIcon />
+        </IconButton>
+        <Box component="span" sx={visuallyHidden}>
+          {connected ? 'Awaiting endpoint' : 'Scan queued'}
+        </Box>
+      </Badge>
+    </LazyTooltip>
+  );
+}
