@@ -112,14 +112,7 @@ export class Dispatcher {
    * delivered them closes (or is about to), since the broker then requeues them itself.
    */
   releaseHeld(): void {
-    const pause = this.pause;
-    if (!pause) {
-      return;
-    }
-    this.pause = undefined;
-    pause.released = true;
-    clearTimeout(pause.timer);
-    pause.end();
+    this.endPause(true);
   }
 
   private async settle(message: ConsumeMessage): Promise<Outcome> {
@@ -158,6 +151,8 @@ export class Dispatcher {
     } catch (error) {
       return this.settleFailedDelivery(message, label, attempt, error);
     }
+    // A success proves the dependency is back: one sporadic outage error must not stall the queue.
+    this.endPause(false);
     // Outside the try: a failed ack is not a failed handler (dispatch requeues it).
     this.channel.ack(message);
     return 'acked';
@@ -217,7 +212,7 @@ export class Dispatcher {
    * Holds the deliveries that arrive next, unacknowledged, for one retry delay. Prefetch caps how
    * many the broker hands over meanwhile, so an outage costs a few messages per delay instead of
    * cycling the whole backlog through the retry queue. The held ones then run together; any outage
-   * failure among them starts the next pause.
+   * failure among them starts the next pause, and any success ends a pause at once.
    */
   private pauseDeliveries(): void {
     if (this.pause) {
@@ -239,6 +234,17 @@ export class Dispatcher {
     // A pause must not keep a closing process alive.
     pause.timer.unref();
     this.pause = pause;
+  }
+
+  private endPause(released: boolean): void {
+    const pause = this.pause;
+    if (!pause) {
+      return;
+    }
+    this.pause = undefined;
+    pause.released = released;
+    clearTimeout(pause.timer);
+    pause.end();
   }
 
   /** A throwing classifier must not leave the message unsettled: its error counts as ordinary. */

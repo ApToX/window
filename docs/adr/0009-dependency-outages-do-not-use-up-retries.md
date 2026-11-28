@@ -25,9 +25,10 @@ dropped-connection errors. Bad data (classes 22 and 23) is still parked at once.
 
 - A Postgres outage of any length parks nothing; messages flow again seconds after it ends.
 - After an outage failure the consumer holds its next deliveries, unacknowledged, for 5 s, then
-  runs them; another outage failure among them pauses it again. So each 5 s of an outage costs at
-  most `prefetch` (20) deliveries through `Q.retry` and their warnings, and the backlog waits in
-  `Q` untouched. Messages flow again at most about 5 s after the database is back.
+  runs them; another outage failure among them pauses it again, and any success ends the pause.
+  So each 5 s of an outage costs at most `prefetch` (20) deliveries through `Q.retry` and their
+  warnings, and the backlog waits in `Q` untouched. Messages flow again at most about 5 s after
+  the database is back.
 - The pause is per work queue: every handler of state-manager and tcp-commander needs Postgres,
   so one outage failure says the next delivery will fail too. Broadcast consumers never pause.
   Held deliveries are let go unsettled when their channel closes or the bus shuts down; the

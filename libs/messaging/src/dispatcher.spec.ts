@@ -160,6 +160,27 @@ describe('Dispatcher', () => {
       expect(channel.nack).not.toHaveBeenCalled();
     });
 
+    it('ends the pause as soon as a delivery already in flight succeeds', async () => {
+      let finish!: () => void;
+      const handler = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)))
+        .mockRejectedValueOnce(down);
+      const { channel, dispatcher } = pausing(handler);
+      const inFlight = dispatcher.dispatch(message('{}'));
+      await dispatcher.dispatch(message('{}'));
+      const held = dispatcher.dispatch(message('{}'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handler).toHaveBeenCalledTimes(2);
+
+      finish();
+
+      await expect(inFlight).resolves.toBe('acked');
+      await expect(held).resolves.toBe('acked');
+      expect(handler).toHaveBeenCalledTimes(3);
+      expect(channel.ack).toHaveBeenCalledTimes(3);
+    });
+
     it('lets go of held deliveries unsettled when released, and stops pausing', async () => {
       const handler = vi.fn().mockRejectedValueOnce(down);
       const { channel, dispatcher } = pausing(handler);
