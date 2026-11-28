@@ -39,6 +39,8 @@ export function EndpointsPage() {
     setThreatsFor(endpoint);
     setThreatsOpen(true);
   }, []);
+  // Stable too, so the open dialog skips rendering when a refresh changes only the list.
+  const closeThreats = useCallback(() => setThreatsOpen(false), []);
 
   const total = endpoints.data?.total;
 
@@ -87,11 +89,7 @@ export function EndpointsPage() {
         />
       )}
 
-      <ThreatsDialog
-        open={threatsOpen}
-        endpoint={threatsFor}
-        onClose={() => setThreatsOpen(false)}
-      />
+      <ThreatsDialog open={threatsOpen} endpoint={threatsFor} onClose={closeThreats} />
     </>
   );
 }

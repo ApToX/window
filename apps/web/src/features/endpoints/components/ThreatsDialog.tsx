@@ -16,7 +16,7 @@ import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import type { EndpointSummary } from '@window/contracts';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { MONOSPACE } from '../../../shared/styles';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { QueryError } from '../../../shared/components/QueryError';
@@ -34,7 +34,11 @@ interface ThreatsDialogProps {
 }
 
 /** Malicious hashes from an endpoint's last scan and their elimination status. */
-export function ThreatsDialog({ open, endpoint, onClose }: ThreatsDialogProps) {
+export const ThreatsDialog = memo(function ThreatsDialog({
+  open,
+  endpoint,
+  onClose,
+}: ThreatsDialogProps) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth aria-labelledby="threats-title">
       <DialogTitle id="threats-title" sx={{ pr: 7 }}>
@@ -63,7 +67,7 @@ export function ThreatsDialog({ open, endpoint, onClose }: ThreatsDialogProps) {
       </DialogContent>
     </Dialog>
   );
-}
+});
 
 function ThreatsList({ uuid }: { uuid: string }) {
   // 1-based, as the API expects.
