@@ -14,7 +14,7 @@ import {
 import type { MaliciousHash, Page } from '@window/contracts';
 import type { Response } from 'express';
 import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
-import { UpstreamClient, withQuery } from '../upstream/upstream.client.js';
+import { UpstreamClient, type UpstreamJson, withQuery } from '../upstream/upstream.client.js';
 
 /** UI API for the known-malicious list; hash-analyzer owns and validates it. */
 @Controller('malicious-hashes')
@@ -28,7 +28,7 @@ export class MaliciousHashesController {
   listMaliciousHashes(
     @Query() query: Record<string, string | string[]>,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<Page<MaliciousHash>> {
+  ): Promise<UpstreamJson<Page<MaliciousHash>>> {
     return this.upstream.request(
       this.config.hashAnalyzerUrl,
       withQuery('/malicious-hashes', query),
@@ -41,7 +41,7 @@ export class MaliciousHashesController {
   addMaliciousHash(
     @Body() newHash: Record<string, unknown>,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<MaliciousHash> {
+  ): Promise<UpstreamJson<MaliciousHash>> {
     return this.upstream.request(
       this.config.hashAnalyzerUrl,
       '/malicious-hashes',

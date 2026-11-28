@@ -9,6 +9,12 @@ import {
 import type { Response as ClientResponse } from 'express';
 import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
 
+/**
+ * The JSON text of a `T` from the upstream service, which Nest sends to the client as it came;
+ * undefined for an empty body (e.g. 204).
+ */
+export type UpstreamJson<T> = (string & { readonly json?: T }) | undefined;
+
 /** Forwards UI requests to the internal API of the service that owns the data. */
 @Injectable()
 export class UpstreamClient {
@@ -19,31 +25,42 @@ export class UpstreamClient {
   async request<T>(
     baseUrl: string,
     path: string,
-    options: RequestInit = {},
-    client?: ClientResponse,
-  ): Promise<T> {
+    options: RequestInit,
+    client: ClientResponse,
+  ): Promise<UpstreamJson<T>> {
     const { response, bodyText } = await this.send(baseUrl, path, options, client);
     // The only upstream header worth passing on.
     const retryAfter = response.headers.get('retry-after');
     if (retryAfter !== null) {
-      client?.setHeader('retry-after', retryAfter);
+      client.setHeader('retry-after', retryAfter);
     }
-    const body = this.parseJsonBody(bodyText, response.status, baseUrl, path);
 
     if (!response.ok) {
+      const body = this.parseJsonBody(bodyText, response.status, baseUrl, path);
       throw new HttpException(body ?? response.statusText, response.status);
     }
-    return body as T;
+    if (bodyText === '') {
+      return undefined;
+    }
+    // Passed on unparsed: the services answer with JSON.stringify output, which a parse and
+    // re-stringify would reproduce byte for byte. A body not labelled JSON, e.g. a page from a
+    // proxy in between, is still checked.
+    if (!response.headers.get('content-type')?.startsWith('application/json')) {
+      this.parseJsonBody(bodyText, response.status, baseUrl, path);
+    }
+    // Express adds the charset and the ETag as res.json does.
+    client.setHeader('content-type', 'application/json');
+    return bodyText;
   }
 
   private async send(
     baseUrl: string,
     path: string,
     options: RequestInit,
-    client: ClientResponse | undefined,
+    client: ClientResponse,
   ): Promise<{ response: Response; bodyText: string }> {
     const timeout = AbortSignal.timeout(this.config.upstreamTimeoutMs);
-    const clientGone = client ? abortedWhenGone(client) : undefined;
+    const clientGone = abortedWhenGone(client);
     // A write whose status arrived ran upstream, even if its body then breaks off.
     const isWrite = (options.method ?? 'GET') !== 'GET';
     let writeAnswered = false;
@@ -56,14 +73,14 @@ export class UpstreamClient {
             ? options.headers
             : // Callers pass headers as a plain object; a Headers instance would not spread.
               { 'content-type': 'application/json', ...options.headers },
-        signal: clientGone ? AbortSignal.any([timeout, clientGone]) : timeout,
+        signal: AbortSignal.any([timeout, clientGone]),
       });
       writeAnswered = isWrite;
       // Read here: the timeout and client abort also cover a body that stops arriving.
       return { response, bodyText: await response.text() };
     } catch (error) {
       const stack = error instanceof Error ? error.stack : String(error);
-      if (clientGone?.aborted) {
+      if (clientGone.aborted) {
         this.logger.warn(`${baseUrl}${path} aborted: the client went away`);
         throw new BadGatewayException('Client closed the request');
       }
