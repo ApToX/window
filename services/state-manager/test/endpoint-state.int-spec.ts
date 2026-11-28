@@ -1,5 +1,10 @@
 import { NotFoundException } from '@nestjs/common';
-import { EndpointState } from '@window/contracts';
+import {
+  ENDPOINT_SORT_FIELDS,
+  type EndpointSortField,
+  EndpointState,
+  type EndpointSummary,
+} from '@window/contracts';
 import type { Database, Queryable } from '@window/database';
 import { ConnectionsService } from '../src/connections/connections.service.js';
 import { EndpointsService } from '../src/endpoints/endpoints.service.js';
@@ -264,6 +269,148 @@ describe('EndpointsService', () => {
       });
 
       expect(await stateOf(ACTIVE)).toMatchObject({ state, connected });
+    });
+  });
+
+  describe('sorting with ties and nulls', () => {
+    const SAME_TIME = '2026-11-02T11:00:00Z';
+    // UUIDs whose order differs from insertion order, digits and letters mixed.
+    const DUE = 'f0000000-0000-4000-8000-000000000001';
+    const OVERDUE = '0a000000-0000-4000-8000-000000000002';
+    const AWAITING = 'a0000000-0000-4000-8000-000000000003';
+    const CONNECTED = '50000000-0000-4000-8000-000000000004';
+    const DISCONNECTED = 'b0000000-0000-4000-8000-000000000005';
+    const OLD = '0b000000-0000-4000-8000-000000000006';
+    const STATE_RANK = {
+      [EndpointState.Active]: 0,
+      [EndpointState.Unstable]: 1,
+      [EndpointState.Inactive]: 2,
+    };
+    const sortKey: Record<EndpointSortField, (item: EndpointSummary) => string | number | null> = {
+      uuid: (item) => item.uuid,
+      state: (item) => STATE_RANK[item.state],
+      lastSeenAt: (item) => item.lastSeenAt,
+      nextExpectedAt: (item) => item.nextExpectedAt,
+      threatsCount: (item) => item.threatsCount,
+      lastCommunicationType: (item) => item.lastCommunicationType,
+    };
+
+    async function seedTiesAndNulls(): Promise<void> {
+      const scan = async (endpointUuid: string, receivedAt: string, nextExpectedAt: string) => {
+        const event = scanEvent({ endpointUuid, receivedAt, nextExpectedAt });
+        await scans.recordScan(event);
+        return event.scanId;
+      };
+      const verdicts = (scanId: string, endpointUuid: string, maliciousHashes: string[]) =>
+        scans.recordVerdicts({ scanId, endpointUuid, maliciousHashes });
+
+      await verdicts(await scan(DUE, SAME_TIME, '2026-11-02T12:30:00Z'), DUE, []);
+      await verdicts(await scan(OVERDUE, SAME_TIME, '2026-11-02T11:10:00Z'), OVERDUE, [MALWARE]);
+      await scan(AWAITING, SAME_TIME, '2026-11-02T11:10:00Z');
+      await verdicts(await scan(OLD, '2026-10-30T11:00:00Z', '2026-10-30T11:10:00Z'), OLD, []);
+      await connections.recordConnection({
+        endpointUuid: CONNECTED,
+        connectionId: CONNECTION,
+        connectedAt: '2026-11-02T11:59:00Z',
+        connectedUntil: '2026-11-02T12:01:00Z',
+      });
+      const lease = { endpointUuid: DISCONNECTED, connectionId: CONNECTION };
+      await connections.recordConnection({
+        ...lease,
+        connectedAt: '2026-10-31T10:00:00Z',
+        connectedUntil: '2026-10-31T10:01:30Z',
+      });
+      await connections.recordDisconnection({ ...lease, disconnectedAt: '2026-10-31T10:01:00Z' });
+    }
+
+    it('derives the computed fields of every endpoint', async () => {
+      await seedTiesAndNulls();
+
+      const page = await endpoints.listEndpoints({ ...base, sortBy: 'uuid' }, NOW);
+
+      expect(
+        page.items.map(({ uuid, state, connected, threatsCount, nextExpectedAt }) => ({
+          uuid,
+          state,
+          connected,
+          threatsCount,
+          nextExpectedAt,
+        })),
+      ).toEqual([
+        {
+          uuid: OVERDUE,
+          state: 'unstable',
+          connected: false,
+          threatsCount: 1,
+          nextExpectedAt: '2026-11-02T11:10:00.000Z',
+        },
+        {
+          uuid: OLD,
+          state: 'inactive',
+          connected: false,
+          threatsCount: 0,
+          nextExpectedAt: '2026-10-30T11:10:00.000Z',
+        },
+        {
+          uuid: CONNECTED,
+          state: 'active',
+          connected: true,
+          threatsCount: 0,
+          nextExpectedAt: null,
+        },
+        {
+          uuid: AWAITING,
+          state: 'unstable',
+          connected: false,
+          threatsCount: null,
+          nextExpectedAt: '2026-11-02T11:10:00.000Z',
+        },
+        {
+          uuid: DISCONNECTED,
+          state: 'inactive',
+          connected: false,
+          threatsCount: 0,
+          nextExpectedAt: null,
+        },
+        {
+          uuid: DUE,
+          state: 'active',
+          connected: false,
+          threatsCount: 0,
+          nextExpectedAt: '2026-11-02T12:30:00.000Z',
+        },
+      ]);
+    });
+
+    it.each(
+      ENDPOINT_SORT_FIELDS.flatMap((sortBy) =>
+        (['asc', 'desc'] as const).map((sortDir) => [sortBy, sortDir] as const),
+      ),
+    )('sorts by %s %s with nulls last, ties by uuid, across pages', async (sortBy, sortDir) => {
+      await seedTiesAndNulls();
+      const key = sortKey[sortBy];
+      const sign = sortDir === 'asc' ? 1 : -1;
+
+      const all = await endpoints.listEndpoints({ page: 1, pageSize: 100, sortBy, sortDir }, NOW);
+      const paged = await Promise.all(
+        [1, 2, 3].map((page) =>
+          endpoints.listEndpoints({ page, pageSize: 2, sortBy, sortDir }, NOW),
+        ),
+      );
+
+      const expected = [...all.items].sort((a, b) => {
+        const [x, y] = [key(a), key(b)];
+        if (x !== y) {
+          if (x === null || y === null) {
+            return x === null ? 1 : -1;
+          }
+          return (x < y ? -1 : 1) * sign;
+        }
+        return a.uuid < b.uuid ? -1 : 1;
+      });
+      expect(all.items).toHaveLength(6);
+      expect(all.items).toEqual(expected);
+      expect(paged.flatMap((page) => page.items)).toEqual(expected);
     });
   });
 
