@@ -206,6 +206,10 @@ export class MessageBus {
       this.options.isDependencyOutage,
     );
     this.dispatchers.push(dispatcher);
+    // Deliveries held by an outage pause belong to the channel that delivered them.
+    await consumer.addSetup((channel: Channel) => {
+      channel.once('close', () => dispatcher.releaseHeld());
+    });
     await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
       prefetch: this.prefetch(),
     });
@@ -313,6 +317,10 @@ export class MessageBus {
       await this.consumer?.cancelAll();
     } catch (error) {
       this.logger.warn(`Could not stop consuming cleanly: ${String(error)}`);
+    }
+    // Held deliveries would wait out their pause and run during shutdown; the broker requeues them.
+    for (const dispatcher of this.dispatchers) {
+      dispatcher.releaseHeld();
     }
     await Promise.all(this.dispatchers.map((d) => d.idle()));
   }

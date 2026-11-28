@@ -462,6 +462,10 @@ A failed message is copied to `Q.retry` (with its attempt count) before the orig
 acknowledged, so a crash in between can only duplicate it, never lose it. RabbitMQ itself also
 parks a message that keeps crashing its consumer (quorum delivery limit of 50).
 
+A failure that means Postgres is down (ADR-009) is retried without counting an attempt, and the
+consumer then holds its next deliveries for 5 s before running them. During an outage the backlog
+waits in `Q`, and only up to `prefetch` (20) messages go through `Q.retry` every 5 s.
+
 How "messages must not be lost" is met:
 
 | Risk                                                    | Mitigation                                                                                                                                                                                                                                                                                                                               |
