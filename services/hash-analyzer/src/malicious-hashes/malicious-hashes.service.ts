@@ -12,6 +12,12 @@ import { MessageBus } from '@window/messaging';
 import { hashAnalyzerConfig, type HashAnalyzerConfig } from '../config/hash-analyzer.config.js';
 import { DATABASE } from '../database/database.constants.js';
 
+interface LocalChange {
+  seq: number;
+  hash: string;
+  listed: boolean;
+}
+
 interface MaliciousHashRow {
   hash: string;
   description: string | null;
@@ -30,9 +36,10 @@ interface PageRow {
  * The dynamic known-malicious list.
  *
  * Postgres is the source of truth; each instance keeps the whole list in a Set so a verdict is
- * an in-memory lookup. The Set is reloaded when any instance changes the list (`hashes.updated`
- * broadcast) and on a timer, in case a broadcast was missed. Every reload goes through
- * `reloadCache()`, which never runs two reads at once.
+ * an in-memory lookup. An instance applies its own changes to the Set as soon as they commit. The
+ * Set is reloaded when any instance changes the list (`hashes.updated` broadcast) and on a timer,
+ * in case a broadcast was missed. Every reload goes through `reloadCache()`, which never runs two
+ * reads at once.
  */
 @Injectable()
 export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
@@ -41,6 +48,8 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
   private refreshTimer?: NodeJS.Timeout;
   private runningReload?: Promise<void>;
   private queuedReload?: Promise<void>;
+  private localChanges: LocalChange[] = [];
+  private lastChangeSeq = 0;
 
   constructor(
     @Inject(DATABASE) private readonly db: Database,
@@ -103,8 +112,10 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
        RETURNING hash, description, created_at`,
       [hash.toLowerCase(), description],
     );
-    await this.reloadAndBroadcastChange();
-    return this.toMaliciousHash(insertResult.rows[0]);
+    const row = insertResult.rows[0];
+    this.applyLocalChange(row.hash, true);
+    await this.broadcastChange();
+    return this.toMaliciousHash(row);
   }
 
   /** `hash` is already validated and lowercased by `HashParamPipe`. */
@@ -116,12 +127,13 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException(`${hash} is not on the list`);
     }
 
-    await this.reloadAndBroadcastChange();
+    this.applyLocalChange(hash.toLowerCase(), false);
+    await this.broadcastChange();
   }
 
   /**
    * Reloads the cache. Resolves once a read that started after this call has been applied, so a
-   * caller that just committed a change sees it.
+   * caller sees every change committed before its call.
    *
    * At most one read runs and at most one waits behind it ("single-flight"):
    * - reads never overlap, so an older snapshot can never finish last and overwrite a newer one
@@ -175,6 +187,8 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
 
   /** Replaces the cache with the current list in one step, so lookups never see a partial list. */
   private async readHashesIntoCache(): Promise<void> {
+    // Taken before the query is sent, so every change up to here committed before its snapshot.
+    const readAfterSeq = this.lastChangeSeq;
     const queryStartedAt = performance.now();
     const hashesResult = await this.db.query<{ hash: string }>(
       'SELECT hash FROM intel.malicious_hashes',
@@ -185,7 +199,7 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
     for (const row of hashesResult.rows) {
       freshHashes.add(row.hash);
     }
-    this.cachedHashes = freshHashes;
+    this.swapInCache(freshHashes, readAfterSeq);
 
     // Building the Set is synchronous: verdicts and HTTP wait for it. The stress tests read this line.
     this.logger.debug(
@@ -195,16 +209,29 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The change is already committed, so neither step may fail the request: a 500 would make the
-   * client retry, and a retried DELETE would then answer a misleading 404.
+   * Changes that committed while the read ran may be missing from its snapshot, so they are
+   * re-applied on top, in the order their commits were acknowledged. Older changes committed
+   * before the read started, so the snapshot has them (or a later change by another instance).
    */
-  private async reloadAndBroadcastChange(): Promise<void> {
-    // One retry rides out a transient error; past that, the next timed refresh catches up.
-    await this.reloadCache()
-      .catch(() => this.reloadCache())
-      .catch((error: unknown) => {
-        this.logger.warn(`Reloading the hash list after a change failed: ${String(error)}`);
-      });
+  private swapInCache(freshHashes: Set<string>, readAfterSeq: number): void {
+    this.localChanges = this.localChanges.filter((change) => change.seq > readAfterSeq);
+    for (const change of this.localChanges) {
+      applyChange(freshHashes, change);
+    }
+    this.cachedHashes = freshHashes;
+  }
+
+  private applyLocalChange(hash: string, listed: boolean): void {
+    const change = { seq: ++this.lastChangeSeq, hash, listed };
+    this.localChanges.push(change);
+    applyChange(this.cachedHashes, change);
+  }
+
+  /**
+   * The change is already committed, so a failed broadcast must not fail the request: a 500 would
+   * make the client retry, and a retried DELETE would then answer a misleading 404.
+   */
+  private async broadcastChange(): Promise<void> {
     try {
       await this.bus.publish(ROUTING_KEY.HashesUpdated, { changedAt: new Date().toISOString() });
     } catch (error) {
@@ -219,5 +246,13 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
       description: row.description,
       createdAt: new Date(row.created_at).toISOString(),
     };
+  }
+}
+
+function applyChange(hashes: Set<string>, { hash, listed }: LocalChange): void {
+  if (listed) {
+    hashes.add(hash);
+  } else {
+    hashes.delete(hash);
   }
 }

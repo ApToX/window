@@ -49,10 +49,9 @@ Called by api-gateway only.
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
 | `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable; the Compose health check uses it |
 
-`POST` and `DELETE` answer only after **this** instance has reloaded its list, so the change is in
-effect here when the response arrives. If that reload fails after the change committed, it is
-retried once. If it fails again, the request still succeeds and `hashes.updated` is still
-broadcast; the failure is logged and this instance catches up on its next timed refresh.
+`POST` and `DELETE` apply the change to **this** instance's list as soon as it commits, then
+broadcast `hashes.updated` and answer, so the change is in effect here when the response arrives.
+They never wait for a full reload. Other instances apply it when the broadcast reaches them.
 
 ## Messaging
 
@@ -84,8 +83,8 @@ src/
 **Stateless verdicts.** The consumer keeps nothing per scan. A redelivered `scan.persisted`
 produces the same verdicts, and state-manager applies them once (`analyzed_at IS NULL`).
 
-**The cache is reloaded from three triggers:** the instance's own change, the `hashes.updated`
-broadcast from any instance, and the 30 s timer. All of them go through one single-flight
+**The cache is reloaded from two triggers:** the `hashes.updated` broadcast from any instance
+(including this one's own change), and the 30 s timer. Both go through one single-flight
 `reloadCache()`:
 
 - At most one read runs, and at most one waits behind it.
@@ -97,6 +96,17 @@ broadcast from any instance, and the 30 s timer. All of them go through one sing
 
 **Atomic swap.** A reload builds a new `Set` and replaces the old one in one assignment, so a
 lookup never sees a partial list.
+
+**Own changes apply at once and survive reloads.** An add or delete is applied to the current
+`Set` right after it commits, and recorded in a short change log with a sequence number. A reload
+notes the latest sequence number before it sends its query. When it finishes, it drops the logged
+changes up to that number (they committed before its snapshot, so the snapshot has them) and
+re-applies the newer ones on top of the fresh `Set` before swapping it in, in the order their
+commits were acknowledged. So a reload whose snapshot predates a change cannot undo it here, and
+a failed reload leaves both the `Set` and the log as they were. The broadcast this instance gets
+for its own change starts a read after the change, which prunes it from the log; until then the
+log holds only the changes since the last completed read. If another instance changes the same
+hash in between, this instance may keep its own version until that read completes.
 
 **A lost broadcast is not an error.** If publishing `hashes.updated` fails, the change is still
 committed and served here. The other instances pick it up on their next timer reload.
@@ -123,18 +133,18 @@ demo hashes. The endpoint simulator uses the same five, so its reports produce t
 - **Memory:** about 105 MB of heap per million SHA-256 hashes. The stress test (1M hashes, three
   instances on Docker Desktop) measured 400–600 MB per container after a reload, and up to 1.3 GB
   during a burst of changes.
-- **Reload cost grows with the list.** Each change is a full read on every instance. The changing
-  instance reads twice: once for its own change, once for its own broadcast. The timer re-reads an
-  unchanged list too. At 1M hashes a read takes 5–9 s, and building the `Set` blocks the event loop
-  for 2–11 s, pausing verdicts and HTTP meanwhile. An add or delete then outlasts api-gateway's 10 s
-  timeout: the change commits, but the UI gets `502`. Verdicts stay correct, and no message is
-  lost.
+- **Reload cost grows with the list.** Each change is a full read on every instance, triggered by
+  the broadcast. The timer re-reads an unchanged list too. At 1M hashes a read takes 5–9 s, and
+  building the `Set` blocks the event loop for 2–11 s, pausing verdicts and HTTP meanwhile. An add
+  or delete does not wait for a read, but it can still wait behind a `Set` build that is blocking
+  the event loop. Verdicts stay correct, and no message is lost.
 - **Next steps** (no decision yet, [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12): a version number checked before each read
-  (makes the timer nearly free), the version in the broadcast, answering a change without waiting
-  for the reload, a bulk import endpoint, an incremental change log. Beyond a few million hashes:
+  (makes the timer nearly free), the version in the broadcast, a bulk import endpoint, sending the
+  change itself in the broadcast so other instances skip the full read. Beyond a few million hashes:
   a Bloom filter in front of an indexed lookup, or sharding by hash prefix.
-- **Staleness window** after a change: milliseconds normally, up to `HASH_REFRESH_INTERVAL_MS` if a
-  broadcast is lost.
+- **Staleness window** after a change: none on the instance that made it. On the others, one full
+  read after the broadcast arrives (milliseconds for a small list, seconds at 1M hashes), up to
+  `HASH_REFRESH_INTERVAL_MS` if a broadcast is lost.
 
 ## Tests
 
@@ -144,6 +154,6 @@ npm test -w services/hash-analyzer
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.spec.ts` | Single-flight reload ordering, the analysis consumer, request schema validation |
-| Integration | `test/*.int-spec.ts` | PGlite: seeded matches regardless of case, add/remove take effect, picking up another instance's change, paging, reload on broadcast, surviving a failed broadcast |
+| Unit | `src/**/*.spec.ts` | Single-flight reload ordering, own changes kept through reloads that miss them or fail, the analysis consumer, request schema validation |
+| Integration | `test/*.int-spec.ts` | PGlite: seeded matches regardless of case, add/remove take effect without a full read, changes committed during a reload's older snapshot, picking up another instance's change, paging, reload on broadcast, surviving a failed broadcast |
 | Stress | `tools/stress/hash-list.mjs` | 1M-hash list, change bursts, scans during reloads, cross-instance correctness. Not part of `npm test` |

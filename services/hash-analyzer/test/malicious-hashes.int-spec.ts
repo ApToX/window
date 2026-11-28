@@ -95,25 +95,57 @@ describe('MaliciousHashesService', () => {
     await expect(service.addMaliciousHash(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
   });
 
-  it('still answers and broadcasts a committed change when the local reload fails', async () => {
-    vi.spyOn(service, 'reloadCache').mockRejectedValue(new Error('connection reset'));
-
-    await expect(service.addMaliciousHash(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
-    await expect(service.removeMaliciousHash(EICAR_MD5)).resolves.toBeUndefined();
-
-    expect(publish).toHaveBeenCalledTimes(2);
-    expect(publish).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Object));
-  });
-
-  it('retries a failed local reload once, so this instance matches the change at once', async () => {
-    const reload = vi
-      .spyOn(service, 'reloadCache')
-      .mockRejectedValueOnce(new Error('connection reset'));
+  it('answers a change without reading the whole list', async () => {
+    const query = vi.spyOn(db, 'query');
 
     await service.addMaliciousHash(NEW_HASH);
+    await service.removeMaliciousHash(EICAR_MD5);
 
-    expect(reload).toHaveBeenCalledTimes(2);
-    expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(service.filterMalicious([NEW_HASH, EICAR_MD5])).toEqual([NEW_HASH]);
+  });
+
+  /** Holds the next read of the list after its snapshot is taken, until `release` is called. */
+  function holdNextRead() {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const query = db.query.bind(db);
+    vi.spyOn(db, 'query').mockImplementation(async (sql: string, params?: unknown[]) => {
+      const result = await query(sql, params);
+      if (sql.startsWith('SELECT hash')) {
+        await released;
+      }
+      return result;
+    });
+    return release;
+  }
+
+  it('keeps changes that commit while a reload holds an older snapshot', async () => {
+    const release = holdNextRead();
+    const reload = service.reloadCache();
+    await vi.waitFor(() => expect(db.query).toHaveBeenCalledTimes(1));
+
+    await service.addMaliciousHash(NEW_HASH);
+    await service.removeMaliciousHash(EICAR_MD5);
+    release();
+    await reload;
+
+    expect(service.filterMalicious([NEW_HASH, EICAR_MD5])).toEqual([NEW_HASH]);
+  });
+
+  it('keeps a hash added and removed while a reload holds a snapshot that has it', async () => {
+    await service.addMaliciousHash(NEW_HASH);
+    const release = holdNextRead();
+    const reload = service.reloadCache();
+    await vi.waitFor(() => expect(db.query).toHaveBeenCalledTimes(1));
+
+    await service.removeMaliciousHash(NEW_HASH);
+    await service.addMaliciousHash(NEW_HASH);
+    await service.removeMaliciousHash(NEW_HASH);
+    release();
+    await reload;
+
+    expect(service.filterMalicious([NEW_HASH])).toEqual([]);
   });
 
   it('keeps the stored description when a hash is re-added without one', async () => {

@@ -1,3 +1,4 @@
+import { ROUTING_KEY } from '@window/contracts';
 import type { Database } from '@window/database';
 import type { MessageBus } from '@window/messaging';
 import { MaliciousHashesService } from './malicious-hashes.service.js';
@@ -5,19 +6,25 @@ import { MaliciousHashesService } from './malicious-hashes.service.js';
 const ADDED = 'ffffffffffffffffffffffffffffffff';
 const config = { port: 0, databaseUrl: '', rabbitmqUrl: '', refreshIntervalMs: 60_000 };
 
-/** A database whose reads of the list stay pending until the test settles them, in any order. */
+/**
+ * A database whose reads of the list stay pending until the test settles them, in any order.
+ * Inserts and deletes commit at once.
+ */
 function fakeDatabase() {
   const reads: { resolve: (hashes: string[]) => void; reject: (error: Error) => void }[] = [];
-  const query = vi.fn(
-    () =>
-      new Promise((resolve, reject) => {
-        reads.push({
-          resolve: (hashes) =>
-            resolve({ rows: hashes.map((hash) => ({ hash })), rowCount: hashes.length }),
-          reject,
-        });
-      }),
-  );
+  const query = vi.fn((sql: string, params: unknown[] = []) => {
+    if (!sql.startsWith('SELECT hash')) {
+      const row = { hash: params[0], description: null, created_at: new Date() };
+      return Promise.resolve({ rows: [row], rowCount: 1 });
+    }
+    return new Promise((resolve, reject) => {
+      reads.push({
+        resolve: (hashes) =>
+          resolve({ rows: hashes.map((hash) => ({ hash })), rowCount: hashes.length }),
+        reject,
+      });
+    });
+  });
   return { db: { query } as unknown as Database, query, reads };
 }
 
@@ -88,5 +95,95 @@ describe('MaliciousHashesService.reloadCache', () => {
     fake.reads[1].resolve([ADDED]);
     await expect(second).resolves.toBeUndefined();
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
+  });
+});
+
+describe('MaliciousHashesService changes on this instance', () => {
+  let fake: ReturnType<typeof fakeDatabase>;
+  let publish: ReturnType<typeof vi.fn>;
+  let service: MaliciousHashesService;
+
+  beforeEach(() => {
+    fake = fakeDatabase();
+    publish = vi.fn().mockResolvedValue(undefined);
+    service = new MaliciousHashesService(fake.db, config, { publish } as unknown as MessageBus);
+  });
+
+  const reads = () => fake.query.mock.calls.filter(([sql]) => sql.startsWith('SELECT hash'));
+
+  it('answers an add once it commits, without reading the list, and broadcasts it', async () => {
+    await service.addMaliciousHash(ADDED.toUpperCase());
+
+    expect(reads()).toHaveLength(0);
+    expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
+    expect(publish).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Object));
+  });
+
+  it('answers a change while a read of the list is still running', async () => {
+    const reload = service.reloadCache();
+
+    await service.addMaliciousHash(ADDED);
+    expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
+
+    fake.reads[0].resolve([]);
+    await reload;
+  });
+
+  it('keeps an add that committed while a read ran, when that read misses it', async () => {
+    const reload = service.reloadCache();
+    await service.addMaliciousHash(ADDED);
+
+    fake.reads[0].resolve([]);
+    await reload;
+
+    expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
+  });
+
+  it('keeps a delete that committed while a read ran, when that read still has the hash', async () => {
+    const initial = service.reloadCache();
+    fake.reads[0].resolve([ADDED]);
+    await initial;
+
+    const reload = service.reloadCache();
+    await service.removeMaliciousHash(ADDED);
+    expect(service.filterMalicious([ADDED])).toEqual([]);
+
+    fake.reads[1].resolve([ADDED]);
+    await reload;
+
+    expect(service.filterMalicious([ADDED])).toEqual([]);
+  });
+
+  it('applies an add then a delete during one read in the order they committed', async () => {
+    const reload = service.reloadCache();
+    await service.addMaliciousHash(ADDED);
+    await service.removeMaliciousHash(ADDED);
+
+    // Its snapshot was taken between the two commits.
+    fake.reads[0].resolve([ADDED]);
+    await reload;
+
+    expect(service.filterMalicious([ADDED])).toEqual([]);
+  });
+
+  it('keeps the changes made during a read that fails', async () => {
+    const reload = service.reloadCache();
+    await service.addMaliciousHash(ADDED);
+
+    fake.reads[0].reject(new Error('connection reset'));
+    await expect(reload).rejects.toThrow('connection reset');
+
+    expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
+  });
+
+  it('lets a read that started after a change decide, so another instance can undo it', async () => {
+    await service.addMaliciousHash(ADDED);
+
+    // Another instance deleted the hash after this add committed.
+    const reload = service.reloadCache();
+    fake.reads[0].resolve([]);
+    await reload;
+
+    expect(service.filterMalicious([ADDED])).toEqual([]);
   });
 });
