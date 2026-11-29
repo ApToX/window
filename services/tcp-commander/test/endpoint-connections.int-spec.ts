@@ -11,7 +11,7 @@ import { type Database, migrate, type OutboxRelay } from '@window/database';
 import { createInProcessDatabase } from '@window/database/testing';
 import { type MessageBus, type MessageHandler, NonRetryableError } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
-import { CommandsRepository } from '../src/commands/commands.repository.js';
+import { type Command, CommandsRepository } from '../src/commands/commands.repository.js';
 import type { TcpCommanderConfig } from '../src/config/tcp-commander.config.js';
 import { EndpointConnectionsService } from '../src/connections/endpoint-connections.service.js';
 import { CommandEventsConsumer } from '../src/connections/command-events.consumer.js';
@@ -708,6 +708,140 @@ describe('EndpointConnectionsService', () => {
       await first;
       await sweep();
       expect(findEndpoints).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('open commands on hello', () => {
+    const devices: TestEndpoint[] = [];
+
+    async function connectAs(endpointUuid: string): Promise<TestEndpoint> {
+      const device = await TestEndpoint.connect(port);
+      devices.push(device);
+      device.send({ type: 'hello', endpointUuid });
+      return device;
+    }
+
+    async function insertTerminate(endpointUuid: string, secondsAgo: number): Promise<string> {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO commander.commands (id, endpoint_uuid, type, payload, created_at, sent_at)
+         VALUES ($1, $2, 'terminate', $3, now() - $4 * interval '1 second', now())`,
+        [id, endpointUuid, JSON.stringify({ scanId: SCAN, hashes: [HASH] }), secondsAgo],
+      );
+      return id;
+    }
+
+    afterEach(() => {
+      devices.splice(0).forEach((device) => device.socket.destroy());
+    });
+
+    it('reads the commands of hellos that arrive during a read in one query, and sends each its own in order', async () => {
+      const endpoints = Array.from({ length: 20 }, () => randomUUID());
+      const expected = new Map<string, string[]>();
+      for (const endpointUuid of endpoints.slice(0, 3)) {
+        // Inserted newest first, so only created_at gives the order.
+        const newer = await insertTerminate(endpointUuid, 1);
+        const older = await insertTerminate(endpointUuid, 2);
+        expected.set(endpointUuid, [older, newer]);
+      }
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const read = store.findDueCommandsOf.bind(store);
+      const readMany = vi
+        .spyOn(store, 'findDueCommandsOf')
+        .mockImplementationOnce((uuids, resendAfterMs) =>
+          held.then(() => read(uuids, resendAfterMs)),
+        );
+      const readOne = vi.spyOn(store, 'findDueCommands');
+
+      const connected = await Promise.all(endpoints.map((uuid) => connectAs(uuid)));
+      await vi.waitFor(() =>
+        expect(
+          (readMany.mock.calls[0]?.[0].length ?? 0) +
+            (server['nextHelloRead']?.endpointUuids.length ?? 0),
+        ).toBe(endpoints.length),
+      );
+      release();
+
+      for (const [index, device] of connected.entries()) {
+        expect(await device.next()).toEqual({ type: 'welcome' });
+        for (const commandId of expected.get(endpoints[index]) ?? []) {
+          expect(await device.next()).toMatchObject({ type: 'terminate', commandId });
+        }
+      }
+      expect(readMany).toHaveBeenCalledTimes(2);
+      expect(readMany.mock.calls.flatMap(([uuids]) => uuids).sort()).toEqual([...endpoints].sort());
+      expect(readOne).not.toHaveBeenCalled();
+    });
+
+    it('reads for each connection on its own when the shared read fails', async () => {
+      const id = await insertTerminate(ENDPOINT, 1);
+      const logged = vi.spyOn(server['logger'], 'error').mockImplementation(() => undefined);
+      vi.spyOn(store, 'findDueCommandsOf').mockRejectedValueOnce(new Error('db down'));
+
+      const device = await connectAs(ENDPOINT);
+
+      expect(await device.next()).toEqual({ type: 'welcome' });
+      expect(await device.next()).toMatchObject({ type: 'terminate', commandId: id });
+      expect(logged).toHaveBeenCalledWith(
+        'Could not read the open commands of new connections',
+        'Error: db down',
+      );
+    });
+
+    it('handles a report sent right after hello once the commands are sent', async () => {
+      const id = await insertTerminate(ENDPOINT, 1);
+
+      const device = await connectAs(ENDPOINT);
+      device.send({
+        type: 'terminate_result',
+        commandId: id,
+        scanId: SCAN,
+        results: [{ hash: HASH, status: 'eliminated' }],
+      });
+
+      expect(await device.next()).toEqual({ type: 'welcome' });
+      expect(await device.next()).toMatchObject({ type: 'terminate', commandId: id });
+      expect(await device.next()).toEqual({ type: 'ack', ref: id });
+      expect(await openCommands()).toBe(0);
+    });
+
+    it('reads for a lone hello at once, in one query', async () => {
+      const id = await insertTerminate(ENDPOINT, 1);
+      const readMany = vi.spyOn(store, 'findDueCommandsOf');
+      const started = performance.now();
+
+      const device = await connectAs(ENDPOINT);
+
+      expect(await device.next()).toEqual({ type: 'welcome' });
+      expect(await device.next()).toMatchObject({ type: 'terminate', commandId: id });
+      expect(readMany.mock.calls).toEqual([[[ENDPOINT], 0]]);
+      // Generous for a slow CI machine; a batching window would be a fixed delay on every hello.
+      expect(performance.now() - started).toBeLessThan(1_000);
+    });
+
+    it('reads for many endpoints what findDueCommands reads for each', async () => {
+      const [never, sent, answered, none] = Array.from({ length: 4 }, () => randomUUID());
+      const neverIds = [await insertTerminate(never, 2), await insertTerminate(never, 1)];
+      await db.query(`UPDATE commander.commands SET sent_at = NULL WHERE id = $1`, [neverIds[0]]);
+      await insertTerminate(sent, 1);
+      const answeredId = await insertTerminate(answered, 1);
+      await store.completeCommand(answeredId, answered, 'terminate');
+      const endpoints = [never, sent, answered, none];
+
+      for (const resendAfterMs of [0, 60_000]) {
+        const each = new Map<string, Command[]>();
+        for (const endpointUuid of endpoints) {
+          const due = await store.findDueCommands(endpointUuid, resendAfterMs);
+          if (due.length > 0) {
+            each.set(endpointUuid, due);
+          }
+        }
+        expect(await store.findDueCommandsOf(endpoints, resendAfterMs)).toEqual(each);
+      }
+      expect(
+        (await store.findDueCommandsOf(endpoints, 0)).get(never)?.map((command) => command.id),
+      ).toEqual(neverIds);
     });
   });
 

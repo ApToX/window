@@ -15,7 +15,11 @@ import {
   toScanReceivedEvent,
 } from '@window/contracts';
 import { MessageBus, NonRetryableError } from '@window/messaging';
-import { CommandsRepository, toCommandFrame } from '../commands/commands.repository.js';
+import {
+  type Command,
+  CommandsRepository,
+  toCommandFrame,
+} from '../commands/commands.repository.js';
 import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
 import { EndpointConnection } from './endpoint-connection.js';
 import { parseEndpointFrame } from './endpoint-protocol.js';
@@ -46,6 +50,12 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   private readonly registering = new Set<string>();
   private readonly deliveryQueued = new WeakSet<EndpointConnection>();
   private sweeping = false;
+  /** Hellos waiting for the next read of open commands, which starts after the last one. */
+  private nextHelloRead?: {
+    endpointUuids: string[];
+    due: Promise<Map<string, Command[]> | undefined>;
+  };
+  private lastHelloRead: Promise<unknown> = Promise.resolve();
   private server?: Server;
   private sweepTimer?: NodeJS.Timeout;
   private presenceTimer?: NodeJS.Timeout;
@@ -227,7 +237,35 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     await connection.send({ type: 'welcome' });
 
     // Anything sent over a previous connection may have been lost with it, so resend everything.
-    await this.deliverDueCommands(connection, endpointUuid, 0);
+    const dueCommands =
+      (await this.readOpenCommandsOnHello(endpointUuid)) ??
+      (await this.commands.findDueCommands(endpointUuid, 0));
+    await this.sendInOrder(connection, dueCommands);
+  }
+
+  /**
+   * The endpoint's open commands, read within its hello like a read of its own would be. Hellos
+   * that arrive while the previous read runs share the next one, so a reconnect storm costs a few
+   * queries, not one per endpoint. Undefined if that read failed.
+   */
+  private async readOpenCommandsOnHello(endpointUuid: string): Promise<Command[] | undefined> {
+    if (!this.nextHelloRead) {
+      const endpointUuids: string[] = [];
+      const due = this.lastHelloRead.then(async () => {
+        this.nextHelloRead = undefined;
+        try {
+          return await this.commands.findDueCommandsOf(endpointUuids, 0);
+        } catch (error) {
+          this.logger.error('Could not read the open commands of new connections', String(error));
+          return undefined;
+        }
+      });
+      this.nextHelloRead = { endpointUuids, due };
+      this.lastHelloRead = due;
+    }
+    this.nextHelloRead.endpointUuids.push(endpointUuid);
+    const due = await this.nextHelloRead.due;
+    return due && (due.get(endpointUuid) ?? []);
   }
 
   /** Publishes a report, closes the command it answers, and acks it only once both are done. */
@@ -365,14 +403,20 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     }
   }
 
-  /** Sends the due commands in order; stops at the first one the connection cannot take. */
   private async deliverDueCommands(
     connection: EndpointConnection,
     endpointUuid: string,
     resendAfterMs: number,
   ): Promise<void> {
-    const dueCommands = await this.commands.findDueCommands(endpointUuid, resendAfterMs);
-    for (const command of dueCommands) {
+    await this.sendInOrder(
+      connection,
+      await this.commands.findDueCommands(endpointUuid, resendAfterMs),
+    );
+  }
+
+  /** Stops at the first command the connection cannot take. */
+  private async sendInOrder(connection: EndpointConnection, commands: Command[]): Promise<void> {
+    for (const command of commands) {
       const wasSent = await connection.send(toCommandFrame(command));
       if (!wasSent) {
         return;

@@ -109,22 +109,36 @@ export class CommandsRepository {
    * `resendAfterMs` (all sent ones when 0, e.g. on reconnect). A corrupt one is closed unsent.
    */
   async findDueCommands(endpointUuid: string, resendAfterMs: number): Promise<Command[]> {
+    const dueCommands = await this.findDueCommandsOf([endpointUuid], resendAfterMs);
+    return dueCommands.get(endpointUuid) ?? [];
+  }
+
+  /** `findDueCommands` of several endpoints in one query, keyed by those that have any. */
+  async findDueCommandsOf(
+    endpointUuids: string[],
+    resendAfterMs: number,
+  ): Promise<Map<string, Command[]>> {
     const dueResult = await this.db.query<CommandRow>(
       `SELECT id::text AS id, endpoint_uuid::text AS endpoint_uuid, type, payload
          FROM commander.commands
-        WHERE endpoint_uuid = $1
+        WHERE endpoint_uuid = ANY($1::uuid[])
           AND ${IS_DUE}
         ORDER BY created_at`,
-      [endpointUuid, resendAfterMs],
+      [endpointUuids, resendAfterMs],
     );
-    const dueCommands: Command[] = [];
+    const dueCommands = new Map<string, Command[]>();
     const corruptIds: string[] = [];
     for (const row of dueResult.rows) {
       const command = this.toCommand(row);
-      if (command) {
-        dueCommands.push(command);
-      } else {
+      if (!command) {
         corruptIds.push(row.id);
+        continue;
+      }
+      const endpointCommands = dueCommands.get(row.endpoint_uuid);
+      if (endpointCommands) {
+        endpointCommands.push(command);
+      } else {
+        dueCommands.set(row.endpoint_uuid, [command]);
       }
     }
     if (corruptIds.length > 0) {
