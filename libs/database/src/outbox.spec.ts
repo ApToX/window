@@ -66,6 +66,39 @@ describe('OutboxRelay.stop', () => {
     expect(batches()).toBe(1);
   }, 2_000);
 
+  it('resolves only once the batch in flight was confirmed', async () => {
+    const { db } = fakeDatabase(1);
+    let confirm!: () => void;
+    const confirmed = new Promise<void>((resolve) => (confirm = resolve));
+    const relay = new OutboxRelay(db, 'svc', () => confirmed, { batchSize: 1 });
+
+    relay.nudge();
+    let stopped = false;
+    const stopping = relay.stop().then(() => (stopped = true));
+    await tick();
+    expect(stopped).toBe(false);
+
+    confirm();
+    await stopping;
+  });
+
+  it('resolves after a pass that failed, and runs no pass after it', async () => {
+    const { db, batches } = fakeDatabase(1);
+    const warn = vi.fn();
+    const publish = async () => {
+      throw new Error('broker down');
+    };
+    const relay = new OutboxRelay(db, 'svc', publish, { logger: { warn } });
+
+    relay.nudge();
+    relay.nudge();
+    await relay.stop();
+    await tick();
+
+    expect(warn).toHaveBeenCalledWith('Outbox relay failed: Error: broker down');
+    expect(batches()).toBe(1);
+  });
+
   it('relays again after start() following stop()', async () => {
     const { db, batches } = fakeDatabase(0);
     const relay = new OutboxRelay(db, 'svc', async () => undefined);
