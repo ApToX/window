@@ -145,7 +145,8 @@ Messages published: `scan.received` (persistent, with publisher confirm).
 - **Rate limits** use `@nestjs/throttler` (a global guard). Reads are not counted; all UI writes of an
   address share one budget. Bodies are parsed after the guard (`configureApp`, with Nest's own
   body parser off), so a refused request costs no parsing, and malformed or oversized bodies
-  (`400`, `413`) count toward the limit too. The default storage is in memory, so each replica allows the full limit
+  (`400`, `413`) count toward the limit too. A refused body is read and dropped up to 2 MB; past
+  that the connection is closed. The default storage is in memory, so each replica allows the full limit
   ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks)). Load tests and `npm run stress` send from one address
   above the defaults: start their stack with `SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0`.
 

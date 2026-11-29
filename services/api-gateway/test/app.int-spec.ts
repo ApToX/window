@@ -1,9 +1,11 @@
+import type { AddressInfo, Socket } from 'node:net';
+import { connect } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { MessageBus } from '@window/messaging';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { configureApp, MAX_BODY_SIZE } from '../src/app.setup.js';
 import { gatewayConfig, type GatewayConfig } from '../src/config/gateway.config.js';
 
 describe('AppModule', () => {
@@ -87,9 +89,32 @@ describe('AppModule', () => {
       '203.0.113.4',
       JSON.stringify(report('11111111-1111-4111-8111-111111111115')),
     ).expect(202);
-    // Parsing this body would answer 413; the limit answers first.
-    const refused = await postRaw('203.0.113.4', overSizeLimit).expect(429);
+    // Parsing this body would answer 400; the limit answers first.
+    const refused = await postRaw('203.0.113.4', '{"scanId":').expect(429);
     expect(refused.headers['retry-after']).toBeDefined();
+  });
+
+  it('closes a request past the limit once its body passes the size limit', async () => {
+    await postRaw(
+      '203.0.113.6',
+      JSON.stringify(report('11111111-1111-4111-8111-111111111117')),
+    ).expect(202);
+    const server = app.getHttpServer();
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const accepted = new Promise<Socket>((resolve) => server.once('connection', resolve));
+    const body = Buffer.alloc(10 * 1024 * 1024, '0');
+    const client = connect((server.address() as AddressInfo).port, '127.0.0.1');
+    client.on('error', () => {});
+    client.write(
+      'POST /api/scan-results HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.6\r\n' +
+        `Content-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n`,
+    );
+    client.write(body);
+    const socket = await accepted;
+    await new Promise((resolve) => socket.once('close', resolve));
+
+    expect(socket.bytesRead).toBeLessThan(MAX_BODY_SIZE + 256 * 1024);
+    client.destroy();
   });
 
   it('refuses a body over the size limit, and counts it', async () => {

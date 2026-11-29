@@ -10,7 +10,7 @@ import type { GatewayConfig } from './config/gateway.config.js';
  * Largest accepted JSON body. The biggest valid scan report, 10,000 SHA-512 hashes, is about
  * 1.3 MB; Express's default of 100 kB would refuse reports long before validation sees them.
  */
-export const MAX_BODY_SIZE = '2mb';
+export const MAX_BODY_SIZE = 2 * 1024 * 1024;
 
 const parseJson = express.json({ limit: MAX_BODY_SIZE });
 
@@ -37,7 +37,15 @@ class AnswerAfterBody extends BaseExceptionFilter {
     // An answer sent mid-upload (a 429 from the guard) lets Node close a `Connection: close`
     // socket with the body unread, and the client sees a reset instead; discard the rest first.
     if (req.complete) return super.catch(exception, host);
-    finished(req.resume(), () => super.catch(exception, host));
+    let read = 0;
+    req.on('data', (chunk: Buffer) => {
+      read += chunk.length;
+      // No valid request is this large: close rather than read an unbounded body.
+      if (read > MAX_BODY_SIZE) req.socket.destroy();
+    });
+    finished(req, (error) => {
+      if (!error) super.catch(exception, host);
+    });
   }
 }
 
