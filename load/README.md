@@ -10,6 +10,10 @@ install is needed. They target a stack that is already running.
 docker compose up -d --build
 ```
 
+The `smoke` profile stays under the gateway's per-address rate limits. `load`, `stress` and `soak`
+send more from the one k6 address, so start their stack with the limits off:
+`SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0 docker compose up -d --build`.
+
 ```bash
 npm run test:load:smoke
 ```

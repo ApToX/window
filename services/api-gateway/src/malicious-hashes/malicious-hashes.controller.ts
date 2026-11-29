@@ -9,8 +9,10 @@ import {
   Param,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
 import type { MaliciousHash, Page } from '@window/contracts';
+import type { Response } from 'express';
 import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
 import { UpstreamClient, withQuery } from '../upstream/upstream.client.js';
 
@@ -23,28 +25,42 @@ export class MaliciousHashesController {
   ) {}
 
   @Get()
-  listMaliciousHashes(@Query() query: Record<string, string>): Promise<Page<MaliciousHash>> {
+  listMaliciousHashes(
+    @Query() query: Record<string, string | string[]>,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Page<MaliciousHash>> {
     return this.upstream.request(
       this.config.hashAnalyzerUrl,
       withQuery('/malicious-hashes', query),
+      {},
+      res,
     );
   }
 
   @Post()
-  addMaliciousHash(@Body() newHash: Record<string, unknown>): Promise<MaliciousHash> {
-    return this.upstream.request(this.config.hashAnalyzerUrl, '/malicious-hashes', {
-      method: 'POST',
-      body: JSON.stringify(newHash),
-    });
+  addMaliciousHash(
+    @Body() newHash: Record<string, unknown>,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MaliciousHash> {
+    return this.upstream.request(
+      this.config.hashAnalyzerUrl,
+      '/malicious-hashes',
+      { method: 'POST', body: JSON.stringify(newHash) },
+      res,
+    );
   }
 
   @Delete(':hash')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async removeMaliciousHash(@Param('hash') hash: string): Promise<void> {
+  async removeMaliciousHash(
+    @Param('hash') hash: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
     await this.upstream.request(
       this.config.hashAnalyzerUrl,
       `/malicious-hashes/${encodeURIComponent(hash)}`,
       { method: 'DELETE' },
+      res,
     );
   }
 }

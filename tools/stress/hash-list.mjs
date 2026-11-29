@@ -22,7 +22,7 @@
  * script adds to the list are marked with the description `stress-test` and removed at the end
  * (set KEEP=1 to keep them, so the next run skips seeding).
  *
- *   docker compose up -d --build --scale hash-analyzer=3
+ *   SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0 docker compose up -d --build --scale hash-analyzer=3
  *   npm run stress                     # LIST_SIZE=1000000 CHANGES=1000 by default
  *   LIST_SIZE=5000000 npm run stress
  *
