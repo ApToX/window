@@ -110,9 +110,11 @@ hash in between, this instance may keep its own version until that read complete
 
 **Batched read.** A reload reads the list through a cursor, 10,000 rows at a time, in one
 transaction, so the list comes from one snapshot. Verdicts and HTTP run between batches: with 1M
-hashes the longest event-loop pause during a reload is about 85 ms, where reading the whole result
-at once paused it for about 760 ms (`tools/perf/hash-reload.mjs`, one process on Linux). The
-price is a longer reload, about 2.5 s instead of 1.9 s, because the client and Postgres take turns.
+hashes the longest event-loop pause during a reload is about 70 ms, where reading the whole result
+at once paused it for about 710 ms (`tools/perf/hash-reload.mjs`, one process on Linux). The
+price is a longer reload, about 2.3 s instead of 1.8 s, because the client and Postgres take turns.
+An add or delete does not wait for it, but the other instances apply a change later: with 1M hashes
+and 3 instances, all of them had it 6.5–7.7 s after the request at the median, against 5.4–5.8 s.
 
 **A lost broadcast is not an error.** If publishing `hashes.updated` fails, the change is still
 committed and served here. The other instances pick it up on their next timer reload.
