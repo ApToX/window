@@ -105,6 +105,14 @@ export interface HashesUpdatedEvent {
   changedAt: string;
 }
 
+/**
+ * `commands.pending`: tcp-commander stored a command for the endpoint; every tcp-commander
+ * instance sends it now if it holds the endpoint's connection, instead of on its next sweep.
+ */
+export interface CommandsPendingEvent {
+  endpointUuid: string;
+}
+
 const hashListSchema = z.array(hashSchema);
 
 /**
@@ -169,4 +177,5 @@ export const EVENT_SCHEMAS = {
     connections: z.array(z.object({ endpointUuid: uuidSchema, connectionId: uuidSchema })),
   }),
   [ROUTING_KEY.HashesUpdated]: z.object({ changedAt: isoDateTimeSchema }),
+  [ROUTING_KEY.CommandsPending]: z.object({ endpointUuid: uuidSchema }),
 } satisfies { [K in RoutingKey]: z.ZodType<EventMap[K], unknown> };

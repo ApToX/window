@@ -27,10 +27,13 @@ describe.skipIf(!POSTGRES_SERVER_URL)('CommandsRepository on a real Postgres', (
 
     expect(results.filter((result) => !result.alreadyPending)).toHaveLength(1);
     expect(new Set(results.map((result) => result.commandId)).size).toBe(1);
-    const { rows } = await db.query<{ commands: number; announced: number }>(
+    const { rows } = await db.query<{ commands: number; announced: number; hinted: number }>(
       `SELECT (SELECT count(*)::int FROM commander.commands) AS commands,
-              (SELECT count(*)::int FROM commander.outbox) AS announced`,
+              (SELECT count(*)::int FROM commander.outbox
+                WHERE routing_key = 'scan.requested') AS announced,
+              (SELECT count(*)::int FROM commander.outbox
+                WHERE routing_key = 'commands.pending') AS hinted`,
     );
-    expect(rows[0]).toEqual({ commands: 1, announced: 1 });
+    expect(rows[0]).toEqual({ commands: 1, announced: 1, hinted: 1 });
   });
 });

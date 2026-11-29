@@ -1,4 +1,5 @@
 import type {
+  CommandsPendingEvent,
   ConnectionsPresentEvent,
   EliminationReportedEvent,
   EndpointConnectedEvent,
@@ -33,6 +34,7 @@ export const ROUTING_KEY = {
   EndpointDisconnected: 'endpoint.disconnected',
   ConnectionsPresent: 'connections.present',
   HashesUpdated: 'hashes.updated',
+  CommandsPending: 'commands.pending',
 } as const;
 
 export type RoutingKey = (typeof ROUTING_KEY)[keyof typeof ROUTING_KEY];
@@ -49,6 +51,7 @@ export interface EventMap {
   [ROUTING_KEY.EndpointDisconnected]: EndpointDisconnectedEvent;
   [ROUTING_KEY.ConnectionsPresent]: ConnectionsPresentEvent;
   [ROUTING_KEY.HashesUpdated]: HashesUpdatedEvent;
+  [ROUTING_KEY.CommandsPending]: CommandsPendingEvent;
 }
 
 /** Durable work queues, one per consuming service. Instances of a service compete on its queue. */
@@ -81,4 +84,7 @@ export const SUBSCRIPTIONS: Record<Queue, readonly RoutingKey[]> = {
 };
 
 /** Routing keys sent on the broadcast exchange instead of the work queues. */
-export const BROADCAST_KEYS: readonly RoutingKey[] = [ROUTING_KEY.HashesUpdated];
+export const BROADCAST_KEYS: readonly RoutingKey[] = [
+  ROUTING_KEY.HashesUpdated,
+  ROUTING_KEY.CommandsPending,
+];

@@ -80,6 +80,13 @@ describe('POST /endpoints/:uuid/scan', () => {
         payload: expect.objectContaining({ endpointUuid: OTHER }),
       },
     ]);
+    const hints = await db.query<{ payload: unknown }>(
+      `SELECT payload FROM commander.outbox WHERE routing_key = 'commands.pending' ORDER BY id`,
+    );
+    expect(hints.rows.map((row) => row.payload)).toEqual([
+      { endpointUuid: ENDPOINT },
+      { endpointUuid: OTHER },
+    ]);
   });
 
   it('queues a new scan once the previous one was answered', async () => {

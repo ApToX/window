@@ -1,4 +1,5 @@
 import { CommunicationType, QUEUE, ROUTING_KEY, type ScanReceivedEvent } from '@window/contracts';
+import type { OutboxRelay } from '@window/database';
 import { NonRetryableError } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
 import type { CommandsRepository } from '../commands/commands.repository.js';
@@ -17,15 +18,18 @@ describe('CommandEventsConsumer', () => {
     completeCommand: ReturnType<typeof vi.fn>;
   };
   let connections: { deliverPending: ReturnType<typeof vi.fn> };
+  let relay: { nudge: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     bus = new FakeMessageBus(QUEUE.TcpCommander);
     commands = { saveCommand: vi.fn(), completeCommand: vi.fn() };
     connections = { deliverPending: vi.fn() };
+    relay = { nudge: vi.fn() };
     new CommandEventsConsumer(
       bus.asBus(),
       commands as unknown as CommandsRepository,
       connections as unknown as EndpointConnectionsService,
+      relay as unknown as OutboxRelay,
     ).onModuleInit();
   });
 
@@ -53,6 +57,13 @@ describe('CommandEventsConsumer', () => {
       scanId: SCAN,
       hashes: [HASH],
     });
+    expect(relay.nudge).toHaveBeenCalled();
+    expect(connections.deliverPending).toHaveBeenCalledWith(ENDPOINT);
+  });
+
+  it('hands the endpoint of a commands.pending hint to the connections to send', async () => {
+    await bus.deliver(ROUTING_KEY.CommandsPending, { endpointUuid: ENDPOINT });
+
     expect(connections.deliverPending).toHaveBeenCalledWith(ENDPOINT);
   });
 
