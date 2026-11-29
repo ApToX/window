@@ -129,7 +129,7 @@ export class OutboxRelay {
     this.runningPass = this.runPass();
   }
 
-  /** Publishes until the outbox is empty. */
+  /** Publishes until the outbox is empty, or until the relay is stopping. */
   async drain(): Promise<void> {
     let publishedCount: number;
     do {
