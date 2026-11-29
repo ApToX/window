@@ -92,7 +92,8 @@ to RabbitMQ:
   overlap within one instance, and a nudge during a pass schedules one more.
 - `stop()` (also `onModuleDestroy`) lets the running pass finish its current batch and resolves
   once it ends. Nudges after it are ignored, so no pass touches the pool after shutdown; rows
-  committed meanwhile wait in the outbox for the next `start()` (of any instance).
+  committed meanwhile stay in the outbox. Another running instance relays them on its next pass,
+  or this one after its next `start()`.
 - Published rows are deleted after `retentionMs` (24 h), checked at most once an hour.
 
 **Same SQL in tests and production.** `createInProcessDatabase` runs PGlite behind the same interface. It

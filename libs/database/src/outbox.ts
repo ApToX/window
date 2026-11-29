@@ -101,7 +101,7 @@ export class OutboxRelay {
     this.pollTimer = setInterval(() => this.nudge(), this.intervalMs);
   }
 
-  /** Rows committed after this wait in the outbox for the next `start()`. */
+  /** Rows committed after this stay in the outbox for another instance, or the next `start()`. */
   async stop(): Promise<void> {
     clearInterval(this.pollTimer);
     this.pollTimer = undefined;
