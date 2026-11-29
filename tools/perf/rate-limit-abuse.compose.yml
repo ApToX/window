@@ -1,0 +1,10 @@
+# Gateway settings for tools/perf/rate-limit-abuse.mjs: a scan-report limit the abusive client (50/s)
+# passes within a second and the well-behaved one (1/s for 20 s) never reaches, and the event-loop
+# delay probe. GATEWAY_IMAGE picks the build under test.
+services:
+  api-gateway:
+    image: ${GATEWAY_IMAGE:-perf-api-gateway}
+    environment:
+      SCAN_RESULTS_RATE_LIMIT: 30
+      NODE_OPTIONS: --import=/perf/event-loop-delay.mjs
+    volumes: ['./tools/perf:/perf:ro']
