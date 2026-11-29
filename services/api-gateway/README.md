@@ -143,7 +143,9 @@ Messages published: `scan.received` (persistent, with publisher confirm).
 - **Security:** there is no authentication and no TLS (an open question). `helmet` sets security
   headers, and CORS allows only `WEB_ORIGIN`.
 - **Rate limits** use `@nestjs/throttler` (a global guard). Reads are not counted; all UI writes of an
-  address share one budget. The default storage is in memory, so each replica allows the full limit
+  address share one budget. Bodies are parsed after the guard (`configureApp`, with Nest's own
+  body parser off), so a refused request costs no parsing, and malformed or oversized bodies
+  (`400`, `413`) count toward the limit too. The default storage is in memory, so each replica allows the full limit
   ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks)). Load tests and `npm run stress` send from one address
   above the defaults: start their stack with `SCAN_RESULTS_RATE_LIMIT=0 UI_WRITE_RATE_LIMIT=0`.
 
@@ -156,4 +158,4 @@ npm test -w services/api-gateway
 | Level | Files | Covers |
 | --- | --- | --- |
 | Unit (`npm run test:unit`) | `src/**/*.spec.ts` | Report body schema (`scanResultSchema`), controller payload mapping and 503 on an unconfirmed publish, `UpstreamClient` error mapping |
-| Integration (`npm run test:int`) | `test/*.int-spec.ts` | The real Nest HTTP app with `configureApp`: routing, validation, body limit, forwarding, readiness |
+| Integration (`npm run test:int`) | `test/*.int-spec.ts` | The real Nest HTTP app with `configureApp`: routing, validation, body limit, rate limits, forwarding, readiness |

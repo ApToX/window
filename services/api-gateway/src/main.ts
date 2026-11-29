@@ -6,7 +6,7 @@ import { configureApp } from './app.setup.js';
 import { gatewayConfig, type GatewayConfig } from './config/gateway.config.js';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
   const config = app.get<GatewayConfig>(gatewayConfig.KEY);
 
   app.enableShutdownHooks();
