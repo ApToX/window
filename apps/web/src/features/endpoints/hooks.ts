@@ -1,5 +1,14 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  type QueryFilters,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type { EndpointQuery, EndpointSummary, Page, PageQuery } from '@window/contracts';
+import { ApiError, RequestTimeoutError } from '../../shared/api/http';
+import { shorten } from '../../shared/format';
+import { useNotify } from '../../shared/notifications/useNotify';
 import { fetchEndpoints, fetchThreats, requestScan } from './api';
 
 export const endpointKeys = {
@@ -12,7 +21,7 @@ export const endpointKeys = {
 export function useEndpoints(query: EndpointQuery) {
   return useQuery({
     queryKey: endpointKeys.list(query),
-    queryFn: () => fetchEndpoints(query),
+    queryFn: ({ signal }) => fetchEndpoints(query, signal),
     // Keeps the current rows on screen while the next page or sort order loads.
     placeholderData: keepPreviousData,
   });
@@ -21,30 +30,71 @@ export function useEndpoints(query: EndpointQuery) {
 export function useThreats(endpointUuid: string, query: PageQuery) {
   return useQuery({
     queryKey: endpointKeys.threats(endpointUuid, query),
-    queryFn: () => fetchThreats(endpointUuid, query),
+    queryFn: ({ signal }) => fetchThreats(endpointUuid, query, signal),
     placeholderData: keepPreviousData,
   });
 }
 
 export function useRequestScan() {
   const queryClient = useQueryClient();
+  const notify = useNotify();
   return useMutation({
-    mutationFn: requestScan,
-    // Shows the scan as pending right away; the next refresh brings the server's time.
-    onSuccess: (_, uuid) => {
+    mutationFn: (endpoint: EndpointSummary) => requestScan(endpoint.uuid),
+    onSuccess: async ({ alreadyPending }, endpoint) => {
+      const name = shorten(endpoint.uuid);
+      notify(
+        alreadyPending
+          ? `A scan is already waiting for ${name}.`
+          : endpoint.connected
+            ? `Scan sent to ${name}; waiting for it to answer.`
+            : `Scan queued for ${name}; the endpoint is offline, it is sent when it connects.`,
+        alreadyPending ? 'info' : 'success',
+      );
+      // Shows the scan as pending right away; the next refresh brings the server's time. A refresh
+      // already in flight started before the request and would undo this, so it is cancelled. Only
+      // lists with data, the ones updated here: a first load (a page or sort just chosen) goes on.
+      const lists: QueryFilters = {
+        queryKey: [...endpointKeys.all, 'list'],
+        predicate: (query) => query.state.data !== undefined,
+      };
+      await queryClient.cancelQueries(lists);
       const requestedAt = new Date().toISOString();
       queryClient.setQueriesData<Page<EndpointSummary>>(
-        { queryKey: [...endpointKeys.all, 'list'] },
+        lists,
         (page) =>
           page && {
             ...page,
             items: page.items.map((item) =>
-              item.uuid === uuid
+              item.uuid === endpoint.uuid
                 ? { ...item, scanRequestedAt: item.scanRequestedAt ?? requestedAt }
                 : item,
             ),
           },
       );
     },
+    onError: (error, endpoint) =>
+      notify(
+        `Could not request a scan for ${shorten(endpoint.uuid)}: ${scanFailure(error)}.`,
+        'error',
+      ),
   });
+}
+
+function scanFailure(error: Error): string {
+  if (error instanceof RequestTimeoutError) {
+    return `${error.message}; the scan may still be requested, refresh to see`;
+  }
+  if (!(error instanceof ApiError)) {
+    return 'the Window server is unreachable';
+  }
+  if (error.status === 504) {
+    return 'the scan service did not answer in full, refresh to see if the scan was queued';
+  }
+  if (error.status === 502 || error.status === 503) {
+    return 'the scan service is unavailable, try again shortly';
+  }
+  if (error.status >= 500) {
+    return `the server failed (${error.status})`;
+  }
+  return error.message;
 }

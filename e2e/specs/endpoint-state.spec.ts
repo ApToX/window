@@ -53,9 +53,11 @@ test.describe('endpoint state', () => {
     page,
     request,
   }) => {
+    // Long enough for a slow (dev-mode) page load to still see the endpoint Active first.
+    test.setTimeout(90_000);
     const endpoints = new EndpointsPage(page);
     const endpointUuid = randomUUID();
-    await reportScan(request, { endpointUuid, nextExpectedAt: inSeconds(4) });
+    await reportScan(request, { endpointUuid, nextExpectedAt: inSeconds(20) });
 
     await endpoints.goto();
     await endpoints.eventually(() =>
@@ -63,8 +65,10 @@ test.describe('endpoint state', () => {
     );
     await expect(endpoints.row(endpointUuid)).toContainText(CommunicationType.Rest);
 
-    await endpoints.eventually(() =>
-      expect(endpoints.stateOf(endpointUuid)).toContainText(CONTENT.STATE_UNSTABLE),
+    // Up to 20 s until the next expected time passes, plus refresh time.
+    await endpoints.eventually(
+      () => expect(endpoints.stateOf(endpointUuid)).toContainText(CONTENT.STATE_UNSTABLE),
+      45_000,
     );
   });
 
