@@ -94,4 +94,13 @@ export const MIGRATIONS: readonly Migration[] = [
         ON state.endpoints (next_expected_at DESC NULLS LAST);
     `,
   },
+  {
+    // last_seen_at is NOT NULL, so the list sorts it without NULLS LAST and the ascending index read
+    // backwards serves the descending sort. This index was then only an extra write on every
+    // last_seen_at move: reports, hellos and the connections.present batch every 30 s. DROP INDEX
+    // locks endpoints (ACCESS EXCLUSIVE) until the migration transaction commits; short, and
+    // migrations run at startup.
+    id: '005-drop-endpoints-last-seen-desc-index',
+    sql: `DROP INDEX state.endpoints_last_seen_desc_idx;`,
+  },
 ];

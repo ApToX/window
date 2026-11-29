@@ -466,33 +466,52 @@ describe('EndpointsService', () => {
   });
 
   it.each([
-    ['lastSeenAt', 'asc'],
-    ['lastSeenAt', 'desc'],
-    ['nextExpectedAt', 'asc'],
-    ['nextExpectedAt', 'desc'],
-  ] as const)('reads the endpoint list sorted by %s %s in index order', async (sortBy, sortDir) => {
-    let listSql = '';
-    let listParams: unknown[] = [];
-    const capture: Queryable = {
-      query: async <T>(sql: string, params?: unknown[]) => {
-        if (sql.includes('ORDER BY')) {
-          [listSql, listParams] = [sql, params ?? []];
-        }
-        return { rows: [] as T[], rowCount: 0 };
-      },
-    };
-    await new EndpointsService(
-      { ...capture, transaction: (work) => work(capture), close: async () => undefined },
-      config,
-    ).listEndpoints({ page: 1, pageSize: 20, sortBy, sortDir });
+    ['uuid', 'asc', 'Index Scan using endpoints_pkey'],
+    ['uuid', 'desc', 'Index Scan Backward using endpoints_pkey'],
+    ['lastSeenAt', 'asc', 'Index Scan using endpoints_last_seen_idx'],
+    ['lastSeenAt', 'desc', 'Index Scan Backward using endpoints_last_seen_idx'],
+    ['nextExpectedAt', 'asc', 'Index Scan using endpoints_next_expected_idx'],
+    ['nextExpectedAt', 'desc', 'Index Scan using endpoints_next_expected_desc_idx'],
+  ] as const)(
+    'reads the endpoint list sorted by %s %s in index order',
+    async (sortBy, sortDir, scan) => {
+      let listSql = '';
+      let listParams: unknown[] = [];
+      const capture: Queryable = {
+        query: async <T>(sql: string, params?: unknown[]) => {
+          if (sql.includes('ORDER BY')) {
+            [listSql, listParams] = [sql, params ?? []];
+          }
+          return { rows: [] as T[], rowCount: 0 };
+        },
+      };
+      await new EndpointsService(
+        { ...capture, transaction: (work) => work(capture), close: async () => undefined },
+        config,
+      ).listEndpoints({ page: 1, pageSize: 20, sortBy, sortDir });
 
-    // Seq scans off, so the planner picks an index and the plan shows whether its order fits.
-    const plan = await db.transaction(async (tx) => {
-      await tx.query('SET LOCAL enable_seqscan = off');
-      const { rows } = await tx.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${listSql}`, listParams);
-      return rows.map((row) => row['QUERY PLAN']).join('\n');
-    });
+      // Seq scans off, so the planner picks an index and the plan shows whether its order fits.
+      const plan = await db.transaction(async (tx) => {
+        await tx.query('SET LOCAL enable_seqscan = off');
+        const { rows } = await tx.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${listSql}`, listParams);
+        return rows.map((row) => row['QUERY PLAN']).join('\n');
+      });
 
-    expect(plan).toContain('Presorted Key');
+      expect(plan).toContain(scan);
+    },
+  );
+
+  it('indexes endpoints by uuid, last seen and next expected in both directions', async () => {
+    const { rows } = await db.query<{ indexname: string }>(
+      `SELECT indexname FROM pg_indexes
+        WHERE schemaname = 'state' AND tablename = 'endpoints' ORDER BY indexname`,
+    );
+
+    expect(rows.map((row) => row.indexname)).toEqual([
+      'endpoints_last_seen_idx',
+      'endpoints_next_expected_desc_idx',
+      'endpoints_next_expected_idx',
+      'endpoints_pkey',
+    ]);
   });
 });

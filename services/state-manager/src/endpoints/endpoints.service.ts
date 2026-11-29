@@ -25,6 +25,14 @@ const SORT_COLUMNS: Record<EndpointSortField, string> = {
   lastCommunicationType: 'last_communication_type',
 };
 
+// Postgres matches an index to an ORDER BY by its NULLS placement even on a NOT NULL column, so
+// only the columns that can be NULL say NULLS LAST; the others read their ascending index (uuid,
+// last_seen_at) backwards for a descending sort.
+const NULLABLE_SORT_FIELDS: ReadonlySet<EndpointSortField> = new Set([
+  'nextExpectedAt',
+  'threatsCount',
+]);
+
 /** Indexed by the `state_rank` the endpoint list query computes (0, 1, 2). */
 const ENDPOINT_STATE_BY_RANK = [
   EndpointState.Active,
@@ -73,7 +81,8 @@ export class EndpointsService {
     const sortColumn = SORT_COLUMNS[query.sortBy];
     const sortDirection = query.sortDir === 'asc' ? 'ASC' : 'DESC';
     const offset = (query.page - 1) * query.pageSize;
-    const order = `ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, uuid ASC`;
+    const nulls = NULLABLE_SORT_FIELDS.has(query.sortBy) ? ' NULLS LAST' : '';
+    const order = `ORDER BY ${sortColumn} ${sortDirection}${nulls}, uuid ASC`;
     const page = `${order} LIMIT $3 OFFSET $4`;
     // Only threats_count needs the scans join to sort; every other sort pages the endpoints alone
     // (served by their indexes where they exist) and joins the last scan for the page rows only.
