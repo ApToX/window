@@ -34,14 +34,14 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `endpointFrameSchema` and the `EndpointFrame` derived from it (endpoint → Window), `WindowFrame` (Window → endpoint) |
 | `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema`, `isoDateTimeSchema`; `MAX_SCAN_HASHES` (10,000) |
-| `src/events.ts` | One payload interface per event (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`) next to `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it |
+| `src/events.ts` | One payload interface per event (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`, `CommandsPendingEvent`) next to `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it |
 
 ## Messaging topology defined here
 
 | Exchange | Type | Use |
 | --- | --- | --- |
 | `window.events` | topic | Every domain event; its alternate exchange is `window.unroutable` |
-| `window.broadcast` | topic | Hints every instance must see (`hashes.updated`) |
+| `window.broadcast` | topic | Hints every instance must see (`hashes.updated`, `commands.pending`) |
 | `window.unroutable` | fanout | Catches events no queue is bound for |
 
 | Queue | Bound to |

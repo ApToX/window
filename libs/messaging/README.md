@@ -136,8 +136,8 @@ rejects after `publishTimeoutMs`. Messages carry `type` (= routing key), `messag
 `contentType: application/json` and a timestamp. Callers pass a stable `messageId` derived from
 business ids, so logs and consumers can recognise a redelivery.
 
-**Broadcasts** (`hashes.updated`) are non-persistent and never retried. They are hints, and losing
-one only delays a periodic refresh.
+**Broadcasts** (`hashes.updated`, `commands.pending`) are non-persistent and never retried. They
+are hints, and losing one only delays work a periodic timer does anyway (a cache refresh, a sweep).
 
 ## Performance
 
