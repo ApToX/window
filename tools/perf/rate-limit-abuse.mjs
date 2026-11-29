@@ -8,7 +8,7 @@
 // MODE=valid sends largest-size scan reports (10,000 SHA-512 hashes, about 1.3 MB), MODE=malformed the
 // same body cut short by one byte, MODE=good small reports. Prints one JSON line: status counts and
 // latency. Gateway CPU comes from its cgroup (`cat /sys/fs/cgroup/cpu.stat`) and event-loop delay from
-// event-loop-delay.mjs (`podman kill --signal USR2 <gateway>`, then read /tmp/event-loop-delay.json).
+// event-loop-delay.mjs (`podman kill --signal WINCH <gateway>`, then read /tmp/event-loop-delay.json).
 import { randomBytes, randomUUID } from 'node:crypto';
 
 const API_URL = process.env.API_URL ?? 'http://api-gateway:3000/api';
