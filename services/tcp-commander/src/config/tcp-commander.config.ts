@@ -21,7 +21,8 @@ const envSchema = z.object({
   COMMAND_RESEND_AFTER_MS: positiveInt.default(60_000),
   PRESENCE_INTERVAL_MS: timerMs.positive().default(30_000),
   PRESENCE_LEASE_MS: positiveInt.default(90_000),
-  MAX_FRAME_BYTES: positiveInt.default(1024 * 1024),
+  // Above the largest valid scan_result (10,000 128-char hashes, about 1.3 MB), like REST's 2mb.
+  MAX_FRAME_BYTES: positiveInt.default(2 * 1024 * 1024),
 });
 
 /** Runtime settings, read once from the environment; an invalid value stops the service at boot. */

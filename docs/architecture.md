@@ -371,7 +371,7 @@ registered on that instance is refused. Endpoints are not authenticated, so this
 who knows a UUID take over the connection. A connection with no `hello` within 10 s is closed, one
 whose writes the device does not take within `TCP_STALL_TIMEOUT_MS` (30 s) is closed, and each
 instance accepts at most `TCP_MAX_CONNECTIONS`. A frame longer than `MAX_FRAME_BYTES`
-(1 MiB) closes the connection.
+(2 MiB) closes the connection.
 
 ### 5.5 Failure handling: retry, then park
 
