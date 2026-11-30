@@ -20,18 +20,35 @@ export class ProtocolError extends Error {
  */
 export class FrameDecoder {
   private buffer = '';
+  private bufferBytes = 0;
   /** Holds back the bytes of a UTF-8 character split across two chunks. */
   private readonly utf8 = new StringDecoder('utf8');
 
   constructor(private readonly maxFrameBytes: number) {}
 
-  /** Returns the complete lines in `chunk`, keeping any trailing partial line for the next call. */
+  /**
+   * The limit counts the decoded UTF-8, so an invalid byte counts as the 3 bytes of U+FFFD.
+   * Sockets pass Buffers; a string chunk must not split a surrogate pair, or it is overcounted.
+   */
   push(chunk: Buffer | string): string[] {
-    this.buffer += typeof chunk === 'string' ? chunk : this.utf8.write(chunk);
-    const lines = this.buffer.split('\n');
-    this.buffer = lines.pop() ?? '';
+    // Only the new chunk is split and measured, so a frame dripped in tiny chunks costs linear work.
+    const lines = (typeof chunk === 'string' ? chunk : this.utf8.write(chunk)).split('\n');
+    const tail = lines.pop() ?? '';
+    if (lines.length > 0) {
+      lines[0] = this.buffer + lines[0];
+      this.buffer = '';
+      this.bufferBytes = 0;
+    }
+    this.buffer += tail;
+    this.bufferBytes += Buffer.byteLength(tail);
 
-    if (Buffer.byteLength(this.buffer) > this.maxFrameBytes) {
+    if (
+      this.bufferBytes > this.maxFrameBytes ||
+      lines.some((line) => Buffer.byteLength(line) > this.maxFrameBytes)
+    ) {
+      this.buffer = '';
+      this.bufferBytes = 0;
+      this.utf8.end();
       throw new ProtocolError(`Frame exceeds ${this.maxFrameBytes} bytes`);
     }
     return lines.map((line) => line.trim()).filter((line) => line.length > 0);
