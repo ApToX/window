@@ -160,8 +160,10 @@ open question.
 - **Consumers scale horizontally** as competing consumers on one queue. Correctness comes from the
   database (upserts, guarded updates), not from message order. Each instance holds up to 20
   unacknowledged messages (prefetch) and a pool of 10 Postgres connections.
-- **Each event is one short transaction** with 1–3 statements. Threats and connection batches are
-  written in one statement each with `unnest`, not row by row.
+- **Each event is one short transaction** with 1–3 statements. A clean verdict and an elimination
+  answer are one autocommit statement each (the answer as a data-modifying CTE): every round trip
+  saved matters there, and they enqueue no event. Threats and connection batches are written in one
+  statement each with `unnest`, not row by row.
 - **The endpoint list is one query plus a `count(*)`**, run in parallel. State and threats count
   are computed per row, so sorting by `state` or `threatsCount` scans every endpoint. That is fine
   for thousands of endpoints. Beyond that the options are: keyset instead of offset pagination,
