@@ -1,5 +1,5 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
-import { CommunicationType, ROUTING_KEY } from '@window/contracts';
+import { CommunicationType, ROUTING_KEY, SCHEDULED_SCAN_KEY } from '@window/contracts';
 import type { MessageBus } from '@window/messaging';
 import { ScanResultsController } from './scan-results.controller.js';
 
@@ -42,7 +42,26 @@ describe('ScanResultsController', () => {
         receivedAt: expect.any(String),
       },
       // The same id for a retried report, so the broker side recognises the duplicate.
-      { messageId: `scan:${SCAN}` },
+      // Answering no command, it is routed past tcp-commander.
+      { messageId: `scan:${SCAN}`, routingKey: SCHEDULED_SCAN_KEY },
+    );
+  });
+
+  it('routes a report that answers a scan command to tcp-commander too', async () => {
+    const COMMAND = '22222222-2222-4222-8222-222222222222';
+
+    await controller.receiveScanResult({
+      scanId: SCAN,
+      commandId: COMMAND,
+      endpointUuid: ENDPOINT,
+      hashes: [],
+      nextExpectedAt: '2026-11-02T10:05:00Z',
+    });
+
+    expect(publish).toHaveBeenCalledWith(
+      ROUTING_KEY.ScanReceived,
+      expect.objectContaining({ commandId: COMMAND }),
+      { messageId: `scan:${SCAN}`, routingKey: ROUTING_KEY.ScanReceived },
     );
   });
 

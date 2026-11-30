@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto';
 import amqp, { type AmqpConnectionManager, type ChannelWrapper } from 'amqp-connection-manager';
 import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
 import {
+  BINDINGS,
   BROADCAST_KEYS,
   EXCHANGE,
   type EventMap,
   type Queue,
   type RoutingKey,
-  SUBSCRIPTIONS,
 } from '@window/contracts';
 import {
   type BusLogger,
@@ -42,6 +42,8 @@ export interface MessageBusOptions {
 export interface PublishOptions {
   /** Stable id so consumers and logs can recognise a redelivered message. */
   messageId?: string;
+  /** Routes the message by a narrower key than its type, e.g. `scanReceivedRoutingKey(event)`. */
+  routingKey?: string;
 }
 
 /**
@@ -91,7 +93,7 @@ export class MessageBus {
     this.publisher = connection.createChannel({
       confirm: true,
       publishTimeout: this.options.publishTimeoutMs ?? 5_000,
-      setup: (channel: ConfirmChannel) => declareTopology(channel, SUBSCRIPTIONS),
+      setup: (channel: ConfirmChannel) => declareTopology(channel, BINDINGS),
     });
     await this.publisher.waitForConnect();
 
@@ -131,14 +133,19 @@ export class MessageBus {
       exchange = EXCHANGE.Broadcast;
     }
 
-    await this.publisher.publish(exchange, routingKey, Buffer.from(JSON.stringify(payload)), {
-      // Broadcasts are hints; losing one only delays a periodic cache refresh.
-      persistent: !isBroadcast,
-      contentType: 'application/json',
-      type: routingKey,
-      messageId: options.messageId ?? randomUUID(),
-      timestamp: Math.floor(Date.now() / 1000),
-    });
+    await this.publisher.publish(
+      exchange,
+      options.routingKey ?? routingKey,
+      Buffer.from(JSON.stringify(payload)),
+      {
+        // Broadcasts are hints; losing one only delays a periodic cache refresh.
+        persistent: !isBroadcast,
+        contentType: 'application/json',
+        type: routingKey,
+        messageId: options.messageId ?? randomUUID(),
+        timestamp: Math.floor(Date.now() / 1000),
+      },
+    );
   }
 
   /** True while the connection to RabbitMQ is up; for readiness checks. */

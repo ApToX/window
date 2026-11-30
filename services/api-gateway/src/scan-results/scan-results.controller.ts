@@ -12,6 +12,7 @@ import {
   ROUTING_KEY,
   type ScanResult,
   scanReceivedMessageId,
+  scanReceivedRoutingKey,
   scanResultSchema,
   toScanReceivedEvent,
 } from '@window/contracts';
@@ -39,6 +40,7 @@ export class ScanResultsController {
     try {
       await this.bus.publish(ROUTING_KEY.ScanReceived, scanReceived, {
         messageId: scanReceivedMessageId(scanReceived.scanId),
+        routingKey: scanReceivedRoutingKey(scanReceived),
       });
     } catch (error) {
       this.logger.error(

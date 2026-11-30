@@ -12,6 +12,7 @@ import {
   type EndpointFrame,
   ROUTING_KEY,
   scanReceivedMessageId,
+  scanReceivedRoutingKey,
   toScanReceivedEvent,
 } from '@window/contracts';
 import { MessageBus, NonRetryableError } from '@window/messaging';
@@ -326,6 +327,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     const scanReceived = toScanReceivedEvent({ ...frame, endpointUuid }, CommunicationType.Tcp);
     await this.bus.publish(ROUTING_KEY.ScanReceived, scanReceived, {
       messageId: scanReceivedMessageId(scanReceived.scanId),
+      routingKey: scanReceivedRoutingKey(scanReceived),
     });
   }
 

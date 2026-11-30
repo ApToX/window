@@ -92,7 +92,7 @@ Queue `window.tcp-commander` (quorum), shared by all instances.
 | `connections.present` | Every `PRESENCE_INTERVAL_MS`, listing the connections this instance holds | random |
 | `elimination.reported` | On `terminate_result`, before `ack` | `eliminated:<commandId>` |
 | `scan.requested` | When a new `scan` command is stored (transactional outbox, not a direct publish) | the `commandId` |
-| `scan.received` | On a TCP `scan_result`, before `ack` | `scan:<scanId>` |
+| `scan.received` | On a TCP `scan_result`, before `ack`; routed by `scan.received.scheduled` when it answers no command | `scan:<scanId>` |
 
 ## Architecture
 
