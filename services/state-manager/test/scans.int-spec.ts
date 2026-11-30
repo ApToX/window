@@ -206,7 +206,7 @@ describe('ScansService', () => {
     },
   );
 
-  it('applies elimination results and counts the answer as TCP contact', async () => {
+  it('applies elimination results and counts the answer as TCP contact, in one statement', async () => {
     const scan = scanEvent({ receivedAt: '2026-11-02T10:00:00.000Z' });
     await scans.recordScan(scan);
     await scans.recordVerdicts({
@@ -214,6 +214,7 @@ describe('ScansService', () => {
       endpointUuid: ENDPOINT,
       maliciousHashes: [MALWARE],
     });
+    const transaction = vi.spyOn(db, 'transaction');
 
     await scans.recordElimination({
       commandId: 'c-1',
@@ -236,6 +237,7 @@ describe('ScansService', () => {
       next_expected_at: new Date('2026-11-02T10:30:00.000Z'),
       last_communication_type: CommunicationType.Tcp,
     });
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it("ignores elimination results for another endpoint's scan", async () => {

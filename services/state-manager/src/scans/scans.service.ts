@@ -132,37 +132,33 @@ export class ScansService {
       FINAL_ELIMINATION_STATUSES.includes(result.status as FinalEliminationStatus),
     );
 
-    await this.db.transaction(async (tx) => {
-      // Only an existing endpoint: the command was sent because it reported before.
-      await tx.query(
-        `UPDATE state.endpoints SET
+    // One statement, so the contact and the results commit together without a transaction.
+    // Only an existing endpoint: the command was sent because it reported before.
+    await this.db.query(
+      `WITH contact AS (
+         UPDATE state.endpoints SET
            last_seen_at = GREATEST(last_seen_at, $2),
            last_contact_at = GREATEST(last_contact_at, $2),
            last_communication_type = CASE WHEN last_contact_at <= $2
              THEN $3 ELSE last_communication_type END,
            next_expected_at = CASE WHEN last_contact_at <= $2
              THEN COALESCE($4, next_expected_at) ELSE next_expected_at END
-         WHERE uuid = $1`,
-        [event.endpointUuid, event.receivedAt, CommunicationType.Tcp, event.nextExpectedAt ?? null],
-      );
-
-      if (finalResults.length === 0) {
-        return;
-      }
-
-      await tx.query(
-        `UPDATE state.threats AS t SET status = r.status, updated_at = now()
-           FROM unnest($2::text[], $3::text[]) AS r (hash, status)
-          WHERE t.scan_id = $1 AND t.endpoint_uuid = $4 AND t.hash = lower(r.hash)
-            AND t.status <> r.status AND t.status <> 'eliminated'`,
-        [
-          event.scanId,
-          finalResults.map((result) => result.hash),
-          finalResults.map((result) => result.status),
-          event.endpointUuid,
-        ],
-      );
-    });
+         WHERE uuid = $1
+       )
+       UPDATE state.threats AS t SET status = r.status, updated_at = now()
+         FROM unnest($6::text[], $7::text[]) AS r (hash, status)
+        WHERE t.scan_id = $5 AND t.endpoint_uuid = $1 AND t.hash = lower(r.hash)
+          AND t.status <> r.status AND t.status <> 'eliminated'`,
+      [
+        event.endpointUuid,
+        event.receivedAt,
+        CommunicationType.Tcp,
+        event.nextExpectedAt ?? null,
+        event.scanId,
+        finalResults.map((result) => result.hash),
+        finalResults.map((result) => result.status),
+      ],
+    );
   }
 
   /**
