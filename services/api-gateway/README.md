@@ -113,6 +113,11 @@ body that is not JSON, such as an HTML page from a proxy in between, and `504` w
 answer in time or a write's answer breaks off after the status: a write may then have committed, so the message says the outcome is unknown and to
 refresh. Only `Retry-After` is copied from the upstream response headers, and the upstream request
 is aborted when the client disconnects.
+Identical reads in flight together share one upstream request: while a `GET` for an upstream URL
+is pending, the same `GET` waits for its answer instead of sending another (many dashboards poll
+the same first page every 10 s). Nothing is kept once it settles, so no answer is older than one
+upstream round trip. Each client still gets its own `ETag` check, and the shared request is
+aborted only when every client waiting for it has disconnected. Writes are never shared.
 
 **Publish-only bus.** The gateway consumes no queue, but `MessageBus.start()` still declares the
 whole topology, so a report published before any consumer has started still reaches a durable
