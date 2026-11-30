@@ -91,22 +91,15 @@ export class ScansService {
   async recordVerdicts(event: ScanAnalyzedEvent): Promise<boolean> {
     const maliciousHashes = normalizeHashes(event.maliciousHashes);
 
-    return this.db.transaction(async (tx) => {
-      // The stored scan names its endpoint; the event's copy is not trusted for where threats go.
-      const markAnalyzedResult = await tx.query<{ endpoint_uuid: string }>(
-        `UPDATE state.scans SET analyzed_at = now(), malicious_count = $2
-          WHERE id = $1 AND analyzed_at IS NULL
-          RETURNING endpoint_uuid::text`,
-        [event.scanId, maliciousHashes.length],
-      );
-      const endpointUuid = markAnalyzedResult.rows[0]?.endpoint_uuid;
-      if (endpointUuid === undefined) {
-        await this.throwIfScanIsUnknown(tx, event.scanId);
-        return false;
-      }
+    if (maliciousHashes.length === 0) {
+      // A clean verdict writes one row and no event, so the statement commits on its own.
+      return (await this.markAnalyzed(this.db, event.scanId, 0)) !== undefined;
+    }
 
-      if (maliciousHashes.length === 0) {
-        return true;
+    return this.db.transaction(async (tx) => {
+      const endpointUuid = await this.markAnalyzed(tx, event.scanId, maliciousHashes.length);
+      if (endpointUuid === undefined) {
+        return false;
       }
 
       await tx.query(
@@ -265,9 +258,29 @@ export class ScansService {
     }
   }
 
+  /** Returns the stored scan's endpoint, or undefined when its verdicts were already recorded. */
+  private async markAnalyzed(
+    db: Queryable,
+    scanId: string,
+    maliciousCount: number,
+  ): Promise<string | undefined> {
+    // The stored scan names its endpoint; the event's copy is not trusted for where threats go.
+    const markAnalyzedResult = await db.query<{ endpoint_uuid: string }>(
+      `UPDATE state.scans SET analyzed_at = now(), malicious_count = $2
+        WHERE id = $1 AND analyzed_at IS NULL
+        RETURNING endpoint_uuid::text`,
+      [scanId, maliciousCount],
+    );
+    const endpointUuid = markAnalyzedResult.rows[0]?.endpoint_uuid;
+    if (endpointUuid === undefined) {
+      await this.throwIfScanIsUnknown(db, scanId);
+    }
+    return endpointUuid;
+  }
+
   /** Verdicts for a scan that was never stored can never apply, so they are parked, not retried. */
-  private async throwIfScanIsUnknown(tx: Queryable, scanId: string): Promise<void> {
-    const scanResult = await tx.query('SELECT 1 FROM state.scans WHERE id = $1', [scanId]);
+  private async throwIfScanIsUnknown(db: Queryable, scanId: string): Promise<void> {
+    const scanResult = await db.query('SELECT 1 FROM state.scans WHERE id = $1', [scanId]);
     if (scanResult.rowCount === 0) {
       throw new NonRetryableError(`Verdicts for unknown scan ${scanId}`);
     }
