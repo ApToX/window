@@ -44,7 +44,7 @@ the deepest module first, so an endpoint can never report before Window can publ
 | `COMMAND_RESEND_AFTER_MS` | `60000` | A sent, unanswered command is sent again after this |
 | `PRESENCE_INTERVAL_MS` | `30000` | How often held connections are announced (`connections.present`); must be shorter than `PRESENCE_LEASE_MS` (checked at boot) |
 | `PRESENCE_LEASE_MS` | `90000` | How long a connection counts as open after an announcement |
-| `MAX_FRAME_BYTES` | `1048576` | Longest accepted frame; a longer one closes the connection |
+| `MAX_FRAME_BYTES` | `2097152` | Longest accepted frame; a longer one closes the connection |
 
 ## TCP protocol
 
@@ -171,8 +171,13 @@ endpoint gets `error {ref, "send it again later"}` and resends. An event the bus
 is closed with `"Not accepted: invalid hello"`, so the endpoint does not resend it forever.
 
 **Defensive parsing.** `FrameDecoder` reassembles frames split across TCP chunks (including a UTF-8
-character split between two chunks) and splits chunks that hold several frames. A partial line
-longer than `MAX_FRAME_BYTES` closes the connection. A zod schema per frame type validates and
+character split between two chunks) and splits chunks that hold several frames. A line, complete
+or partial, longer than `MAX_FRAME_BYTES` closes the connection. A rejection that closes the
+connection (this one, a report before `hello`, a refused `hello`) drops the frames still queued
+and anything sent after it, then sends the `error` frame and its FIN. The socket closes when the
+device answers with its own FIN (until then its data is read and dropped, so no reset loses the
+`error` frame), or is destroyed after a second, so a device that never closes its side cannot
+keep the connection open. A zod schema per frame type validates and
 normalizes UUIDs (RFC 9562, as on REST), hashes (32–128 hex) and dates (lowercase, ISO-8601 with a
 required timezone offset) before anything is published. The field schemas come from
 `@window/contracts`, and `scan_result` reuses the REST report's fields, so both channels apply the
