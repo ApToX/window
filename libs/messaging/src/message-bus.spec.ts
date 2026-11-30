@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { ConsumeMessage } from 'amqplib';
 import { QUEUE, ROUTING_KEY, type ScanAnalyzedEvent } from '@window/contracts';
-import type { BusLogger } from './dispatcher.js';
+import { NonRetryableError, type BusLogger } from './dispatcher.js';
 import { MessageBus } from './message-bus.js';
 
 class FakeChannel extends EventEmitter {
@@ -108,9 +108,9 @@ const message = {
   properties: { type: ROUTING_KEY.ScanAnalyzed, headers: {} },
 } as unknown as ConsumeMessage;
 
-async function startConsumer(handler: () => Promise<void>) {
+async function startConsumer(handler: () => Promise<void>, logger: BusLogger = silent) {
   wrappers.length = 0;
-  const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger: silent });
+  const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger });
   bus.on(ROUTING_KEY.ScanAnalyzed, handler);
   const starting = bus.start();
   // wrappers[0] is the publisher, wrappers[1] the consumer; connect the consumer like the library.
@@ -151,6 +151,51 @@ describe('MessageBus consumer channel', () => {
     expect(secondChannel.ack).not.toHaveBeenCalled();
     expect(secondChannel.nack).not.toHaveBeenCalled();
     expect(firstChannel.ack).not.toHaveBeenCalled();
+  });
+
+  it('nacks a parked message on the channel that delivered it', async () => {
+    const { consumer, firstChannel } = await startConsumer(async () => {
+      throw new NonRetryableError('unusable');
+    });
+
+    consumer.deliver(message);
+    await flush();
+
+    expect(firstChannel.nack).toHaveBeenCalledWith(message, false, false);
+  });
+
+  it('does not nack a parked message on the channel that replaced the one that delivered it', async () => {
+    let failHandler!: (error: Error) => void;
+    const { consumer, firstChannel } = await startConsumer(
+      () => new Promise<void>((_resolve, reject) => (failHandler = reject)),
+    );
+
+    consumer.deliver(message);
+    await flush();
+    firstChannel.emit('close');
+    const secondChannel = await consumer.open();
+    failHandler(new NonRetryableError('unusable'));
+    await flush();
+
+    expect(secondChannel.nack).not.toHaveBeenCalled();
+    expect(firstChannel.nack).not.toHaveBeenCalled();
+  });
+
+  it('warns when it leaves a message unsettled because its channel closed', async () => {
+    let finishHandler!: () => void;
+    const warn = vi.fn<(message: string) => void>();
+    const { consumer, firstChannel } = await startConsumer(
+      () => new Promise<void>((resolve) => (finishHandler = resolve)),
+      { ...silent, warn },
+    );
+
+    consumer.deliver(message);
+    await flush();
+    firstChannel.emit('close');
+    finishHandler();
+    await flush();
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('its channel closed'));
   });
 
   it('is not ready while the consumer channel is closed, and ready again once reopened', async () => {
