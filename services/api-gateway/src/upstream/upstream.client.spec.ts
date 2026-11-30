@@ -218,6 +218,143 @@ describe('UpstreamClient', () => {
     });
   });
 
+  describe('with identical reads in flight', () => {
+    const json = (body: string, init: ResponseInit = { status: 200 }) =>
+      new Response(body, {
+        ...init,
+        headers: { 'content-type': 'application/json; charset=utf-8', ...init.headers },
+      });
+    // Holds the upstream answer until the test releases it; an abort fails it as fetch does.
+    const holdUpstream = () => {
+      const pending: ((response: Response) => void)[] = [];
+      fetchMock.mockImplementation(
+        (_url, init) =>
+          new Promise((resolve, reject) => {
+            pending.push(resolve);
+            init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+          }),
+      );
+      return pending;
+    };
+
+    it('sends one upstream request and gives every client its body and content type', async () => {
+      const pending = holdUpstream();
+      const first = clientResponse();
+      const second = clientResponse();
+
+      const answers = Promise.all([
+        get('http://sm', '/endpoints?page=1', first),
+        get('http://sm', '/endpoints?page=1', second),
+      ]);
+      pending[0]!(json('{"total":1}'));
+
+      await expect(answers).resolves.toEqual(['{"total":1}', '{"total":1}']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(first.setHeader).toHaveBeenCalledWith('content-type', 'application/json');
+      expect(second.setHeader).toHaveBeenCalledWith('content-type', 'application/json');
+    });
+
+    it('sends reads with a different query or service separately', async () => {
+      const pending = holdUpstream();
+
+      const answers = Promise.all([
+        get('http://sm', '/endpoints?page=1'),
+        get('http://sm', '/endpoints?page=2'),
+        get('http://ha', '/endpoints?page=1'),
+      ]);
+      pending.forEach((release) => release(json('{}')));
+
+      await answers;
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('sends every write upstream', async () => {
+      const pending = holdUpstream();
+      const post = () =>
+        client.request(
+          'http://ha',
+          '/malicious-hashes',
+          { method: 'POST', body: '{}' },
+          clientResponse(),
+        );
+
+      const answers = Promise.all([post(), post()]);
+      pending.forEach((release) => release(json('{}', { status: 201 })));
+
+      await answers;
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('relays an upstream error and its Retry-After to every client', async () => {
+      const pending = holdUpstream();
+      const first = clientResponse();
+      const second = clientResponse();
+
+      const errors = Promise.all(
+        [first, second].map((res) =>
+          get('http://sm', '/endpoints', res).then(
+            () => undefined,
+            (e: unknown) => e as HttpException,
+          ),
+        ),
+      );
+      pending[0]!(json('{"message":"busy"}', { status: 503, headers: { 'retry-after': '5' } }));
+
+      for (const error of await errors) {
+        expect(error).toBeInstanceOf(HttpException);
+        expect(error!.getStatus()).toBe(503);
+        expect(error!.getResponse()).toEqual({ message: 'busy' });
+      }
+      expect(first.setHeader).toHaveBeenCalledWith('retry-after', '5');
+      expect(second.setHeader).toHaveBeenCalledWith('retry-after', '5');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the upstream request for the clients still waiting when one goes away', async () => {
+      const pending = holdUpstream();
+      const leaving = clientResponse();
+      const staying = clientResponse();
+
+      const left = get('http://sm', '/endpoints', leaving).catch(() => undefined);
+      const answer = get('http://sm', '/endpoints', staying);
+      leaving.emit('close');
+      const signal = fetchMock.mock.calls[0]![1]!.signal!;
+      expect(signal.aborted).toBe(false);
+      pending[0]!(json('{"total":2}'));
+
+      await expect(answer).resolves.toBe('{"total":2}');
+      await left;
+    });
+
+    it('aborts the upstream request once every client has gone, and starts afresh after', async () => {
+      holdUpstream();
+      const clients = [clientResponse(), clientResponse()];
+
+      const answers = clients.map((res) =>
+        get('http://sm', '/endpoints', res).catch((e: unknown) => e),
+      );
+      clients.forEach((res) => res.emit('close'));
+
+      expect(fetchMock.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+      for (const error of await Promise.all(answers)) {
+        expect(error).toBeInstanceOf(BadGatewayException);
+      }
+      respond(200, '{}');
+      await expect(get('http://sm', '/endpoints')).resolves.toBe('{}');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('sends the next identical read upstream once the previous one has settled', async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+      await expect(get('http://sm', '/endpoints')).rejects.toBeInstanceOf(BadGatewayException);
+      fetchMock.mockImplementation(async () => json('{"total":3}'));
+
+      await expect(get('http://sm', '/endpoints')).resolves.toBe('{"total":3}');
+      await expect(get('http://sm', '/endpoints')).resolves.toBe('{"total":3}');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it('accepts an empty body', async () => {
     respond(204, '');
 

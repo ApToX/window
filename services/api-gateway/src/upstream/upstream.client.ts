@@ -15,10 +15,22 @@ import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
  */
 export type UpstreamJson<T> = (string & { readonly json?: T }) | undefined;
 
+interface Sent {
+  response: Response;
+  bodyText: string;
+}
+
+interface Call {
+  result: Promise<Sent>;
+  waiting: number;
+  clientsGone: AbortController;
+}
+
 /** Forwards UI requests to the internal API of the service that owns the data. */
 @Injectable()
 export class UpstreamClient {
   private readonly logger = new Logger(UpstreamClient.name);
+  private readonly readsInFlight = new Map<string, Call>();
 
   constructor(@Inject(gatewayConfig.KEY) private readonly config: GatewayConfig) {}
 
@@ -53,46 +65,84 @@ export class UpstreamClient {
     return bodyText;
   }
 
-  private async send(
+  private send(
     baseUrl: string,
     path: string,
     options: RequestInit,
     client: ClientResponse,
-  ): Promise<{ response: Response; bodyText: string }> {
+  ): Promise<Sent> {
+    const url = new URL(path, baseUrl);
+    // Reads carry no body or per-client headers, so the URL is the whole key: identical reads in
+    // flight together share one upstream request. Nothing is kept once it settles.
+    const key = (options.method ?? 'GET') === 'GET' ? url.href : undefined;
+    let call = key === undefined ? undefined : this.readsInFlight.get(key);
+    if (call === undefined) {
+      const clientsGone = new AbortController();
+      const started: Call = {
+        clientsGone,
+        waiting: 0,
+        result: this.fetchOnce(url, options, clientsGone.signal).finally(() =>
+          this.forget(key, started),
+        ),
+      };
+      if (key !== undefined) {
+        this.readsInFlight.set(key, started);
+      }
+      call = started;
+    }
+
+    const joined = call;
+    joined.waiting += 1;
+    // Aborted only once every client sharing it has gone; a later identical read starts afresh.
+    client.once('close', () => {
+      if (!client.writableFinished && --joined.waiting === 0) {
+        this.forget(key, joined);
+        joined.clientsGone.abort();
+      }
+    });
+    return joined.result;
+  }
+
+  private forget(key: string | undefined, call: Call): void {
+    if (key !== undefined && this.readsInFlight.get(key) === call) {
+      this.readsInFlight.delete(key);
+    }
+  }
+
+  private async fetchOnce(url: URL, options: RequestInit, clientsGone: AbortSignal): Promise<Sent> {
     const timeout = AbortSignal.timeout(this.config.upstreamTimeoutMs);
-    const clientGone = abortedWhenGone(client);
     // A write whose status arrived ran upstream, even if its body then breaks off.
     const isWrite = (options.method ?? 'GET') !== 'GET';
     let writeAnswered = false;
 
     try {
-      const response = await fetch(new URL(path, baseUrl), {
+      const response = await fetch(url, {
         ...options,
         headers:
           options.body === undefined
             ? options.headers
             : // Callers pass headers as a plain object; a Headers instance would not spread.
               { 'content-type': 'application/json', ...options.headers },
-        signal: AbortSignal.any([timeout, clientGone]),
+        signal: AbortSignal.any([timeout, clientsGone]),
       });
       writeAnswered = isWrite;
       // Read here: the timeout and client abort also cover a body that stops arriving.
       return { response, bodyText: await response.text() };
     } catch (error) {
       const stack = error instanceof Error ? error.stack : String(error);
-      if (clientGone.aborted) {
-        this.logger.warn(`${baseUrl}${path} aborted: the client went away`);
+      if (clientsGone.aborted) {
+        this.logger.warn(`${url.href} aborted: the client went away`);
         throw new BadGatewayException('Client closed the request');
       }
       // No answer in time, or a write's answer broke off after its status: a write may have
       // committed upstream, so the outcome is unknown.
       if (writeAnswered || (error instanceof Error && error.name === 'TimeoutError')) {
-        this.logger.error(`${baseUrl}${path} did not answer in full`, stack);
+        this.logger.error(`${url.href} did not answer in full`, stack);
         throw new GatewayTimeoutException(
           'Upstream service did not answer in full; the outcome is unknown, refresh to check',
         );
       }
-      this.logger.error(`${baseUrl}${path} unreachable`, stack);
+      this.logger.error(`${url.href} unreachable`, stack);
       throw new BadGatewayException('Upstream service unavailable');
     }
   }
@@ -111,16 +161,6 @@ export class UpstreamClient {
       throw new BadGatewayException('Upstream service sent an invalid response');
     }
   }
-}
-
-function abortedWhenGone(client: ClientResponse): AbortSignal {
-  const controller = new AbortController();
-  client.once('close', () => {
-    if (!client.writableFinished) {
-      controller.abort();
-    }
-  });
-  return controller.signal;
 }
 
 /** Rebuilds a query string from parsed query parameters. */
