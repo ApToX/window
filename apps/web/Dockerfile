@@ -16,5 +16,7 @@ RUN npm ci && ARCH="$(node -p process.arch)" && npm install --no-save --ignore-s
 RUN npm run build -w @window/web
 
 FROM nginx:1.29-alpine
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+# The entrypoint puts the container's DNS server in NGINX_LOCAL_RESOLVERS and renders the template.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY apps/web/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html

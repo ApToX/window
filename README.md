@@ -126,7 +126,7 @@ positive whole number; an empty value), naming the variable.
 | tcp-commander | `TCP_MAX_CONNECTIONS`       | 10,000  | Open TCP connections above which new ones are refused      |
 | tcp-commander | `PRESENCE_INTERVAL_MS`      | 30 s    | How often open connections are announced                   |
 | tcp-commander | `PRESENCE_LEASE_MS`         | 90 s    | How long a connection counts as open after an announcement |
-| tcp-commander | `MAX_FRAME_BYTES`           | 1 MiB   | Longest accepted TCP frame                                 |
+| tcp-commander | `MAX_FRAME_BYTES`           | 2 MiB   | Longest accepted TCP frame                                 |
 | api-gateway   | `PUBLISH_TIMEOUT_MS`        | 5 s     | Wait for the broker's confirm before answering `503`       |
 | api-gateway   | `UPSTREAM_TIMEOUT_MS`       | 10 s    | Wait for an internal service before answering `504`        |
 | api-gateway   | `SCAN_RESULTS_RATE_LIMIT`   | 600     | Scan reports per client address per minute (`0` = off)     |
