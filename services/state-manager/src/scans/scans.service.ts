@@ -45,7 +45,6 @@ export class ScansService {
 
       const isNewScan = await this.insertScan(tx, event, hashes, isEmptyScan);
       if (!isNewScan) {
-        // Parking also drops this report's contact and command closure; accepted for a collision.
         await this.throwIfScanIsOwnedByAnotherEndpoint(tx, event);
         return false;
       }
