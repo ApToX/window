@@ -46,7 +46,7 @@ Called by api-gateway only. Unknown query parameters are rejected (`400`).
 | `GET` | `/endpoints` | `page` (≥ 1, default 1), `pageSize` (1–100, default 20), `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`, default `lastSeenAt`), `sortDir` (default `desc`) → `Page<EndpointSummary>` |
 | `GET` | `/endpoints/:uuid/threats` | `page` (≥ 1, default 1), `pageSize` (1–100, default 20) → `Page<Threat>` of the endpoint's last scan, ordered by hash; `404` for an unknown endpoint |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
-| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable, within 2 s when Postgres does not answer; the Compose health check uses it |
+| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable or the RabbitMQ consumer channel is closed, within 2 s when Postgres does not answer; the Compose health check uses it |
 
 ## Messaging
 
