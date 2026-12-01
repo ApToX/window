@@ -15,11 +15,6 @@ export function normalizeHashes(hashes: readonly string[]): string[] {
   return [...uniqueHashes];
 }
 
-/**
- * `scanId` is generated on the endpoint, so a retried report counts once; `commandId` is set when
- * the report answers a TCP `scan` command; `hashes` are de-duplicated; `nextExpectedAt` is when the
- * endpoint will contact Window next.
- */
 export type ScanResult = z.output<typeof scanResultSchema>;
 
 export type EliminationResult = z.output<typeof eliminationResultSchema>;

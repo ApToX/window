@@ -12,10 +12,8 @@ export const eliminationResultSchema = z.object({
 
 /**
  * Unknown fields are ignored (z.object, not z.strictObject), so a producer may add an optional
- * field before its consumers are deployed. The payload types below are derived from these schemas,
- * so a type cannot declare a field its schema would strip. `publish` is typed with the schema
- * output, so a transform here must not change a field's type. Field notes live on the payload
- * types: the declaration build drops comments inside these literals.
+ * field before its consumers are deployed. `publish` is typed with the schema output, so a
+ * transform here must not change a field's type.
  */
 export const EVENT_SCHEMAS = {
   [ROUTING_KEY.ScanReceived]: z.object({
@@ -78,38 +76,28 @@ export const EVENT_SCHEMAS = {
 
 type PayloadOf<K extends RoutingKey> = EventMap[K];
 
-/**
- * `commandId`: the `scan` command this report answers, if any; tcp-commander closes it.
- * `receivedAt`: when Window received the report; this, not processing time, is the endpoint's
- * "last seen".
- */
+/** `receivedAt`, not the processing time, is the endpoint's "last seen". */
 export type ScanReceivedEvent = PayloadOf<typeof ROUTING_KEY.ScanReceived>;
 
-/** The `scan` command stays open until a report answers it. */
 export type ScanRequestedEvent = PayloadOf<typeof ROUTING_KEY.ScanRequested>;
 
 export type ScanPersistedEvent = PayloadOf<typeof ROUTING_KEY.ScanPersisted>;
 
 export type ScanAnalyzedEvent = PayloadOf<typeof ROUTING_KEY.ScanAnalyzed>;
 
-/**
- * `commandId`: stable id of the resulting `terminate` command, so redelivery never sends it twice.
- */
+/** `commandId` is the `terminate` command's id, so redelivery never sends it twice. */
 export type ThreatsDetectedEvent = PayloadOf<typeof ROUTING_KEY.ThreatsDetected>;
 
-/** `receivedAt`: when Window received the answer; it counts as contact. */
 export type EliminationReportedEvent = PayloadOf<typeof ROUTING_KEY.EliminationReported>;
 
 /**
- * `connectionId`: identifies this connection, so a late event of an older connection changes nothing.
- * `connectedUntil`: the connection counts as open until then unless a presence event extends it, so
- * a connection whose `endpoint.disconnected` was lost (a crashed instance) expires on its own.
+ * `connectionId` lets a late event of an older connection change nothing. `connectedUntil` makes a
+ * connection whose `endpoint.disconnected` was lost (a crashed instance) expire on its own.
  */
 export type EndpointConnectedEvent = PayloadOf<typeof ROUTING_KEY.EndpointConnected>;
 
 export type EndpointDisconnectedEvent = PayloadOf<typeof ROUTING_KEY.EndpointDisconnected>;
 
-/** Published periodically to extend each listed connection's `connectedUntil`. */
 export type ConnectionsPresentEvent = PayloadOf<typeof ROUTING_KEY.ConnectionsPresent>;
 
 export type HashesUpdatedEvent = PayloadOf<typeof ROUTING_KEY.HashesUpdated>;
