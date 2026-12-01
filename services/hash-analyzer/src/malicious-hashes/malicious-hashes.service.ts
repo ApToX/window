@@ -6,7 +6,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { HASH_PATTERN, type MaliciousHash, type Page, ROUTING_KEY } from '@window/contracts';
+import { type MaliciousHash, type Page, ROUTING_KEY, STORED_HASH_PATTERN } from '@window/contracts';
 import type { Database } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { hashAnalyzerConfig, type HashAnalyzerConfig } from '../config/hash-analyzer.config.js';
@@ -94,7 +94,8 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
 
   async removeMaliciousHash(hash: string): Promise<void> {
     // A string that is not a hash can never be on the list, so it is "not found" rather than invalid.
-    if (!HASH_PATTERN.test(hash)) {
+    // STORED_HASH_PATTERN, so an entry of any length the column allows stays removable.
+    if (!STORED_HASH_PATTERN.test(hash)) {
       throw new NotFoundException(`${hash} is not on the list`);
     }
 
