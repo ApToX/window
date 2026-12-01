@@ -1,7 +1,9 @@
 import { connect, type Socket } from 'node:net';
 import {
   CommunicationType,
+  type ConnectionsPresentEvent,
   type EndpointConnectedEvent,
+  MAX_PRESENT_CONNECTIONS,
   QUEUE,
   ROUTING_KEY,
   type WindowFrame,
@@ -325,6 +327,39 @@ describe('EndpointConnectionsService', () => {
         connections: [{ endpointUuid: ENDPOINT, connectionId: connected.connectionId }],
       }),
     );
+  });
+
+  describe('with more connections than one announcement may list', () => {
+    let held: Map<string, { id: string }>;
+    const announcedSizes = () =>
+      publish.mock.calls
+        .filter(([key]) => key === ROUTING_KEY.ConnectionsPresent)
+        .map(([, event]) => (event as ConnectionsPresentEvent).connections.length);
+
+    beforeEach(() => {
+      held = (server as unknown as { connections: Map<string, { id: string }> }).connections;
+      for (let i = 0; i <= MAX_PRESENT_CONNECTIONS; i++) {
+        held.set(`endpoint-${i}`, { id: `connection-${i}` });
+      }
+    });
+
+    afterEach(() => {
+      held.clear();
+    });
+
+    it('splits the announcement so no event lists more than MAX_PRESENT_CONNECTIONS', async () => {
+      await server.announcePresence();
+
+      expect(announcedSizes()).toEqual([MAX_PRESENT_CONNECTIONS, 1]);
+    });
+
+    it('still announces the other chunks when one fails', async () => {
+      publish.mockRejectedValueOnce(new Error('confirm timeout'));
+
+      await server.announcePresence();
+
+      expect(announcedSizes()).toEqual([MAX_PRESENT_CONNECTIONS, 1]);
+    });
   });
 
   it('pushes a requested scan to a connected endpoint right away', async () => {
