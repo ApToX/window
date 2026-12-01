@@ -1,15 +1,5 @@
-import type {
-  ConnectionsPresentEvent,
-  EliminationReportedEvent,
-  EndpointConnectedEvent,
-  EndpointDisconnectedEvent,
-  HashesUpdatedEvent,
-  ScanAnalyzedEvent,
-  ScanPersistedEvent,
-  ScanReceivedEvent,
-  ScanRequestedEvent,
-  ThreatsDetectedEvent,
-} from './events.js';
+import type { z } from 'zod';
+import type { EVENT_SCHEMAS } from './events.js';
 
 /** RabbitMQ exchanges. */
 export const EXCHANGE = {
@@ -37,19 +27,7 @@ export const ROUTING_KEY = {
 
 export type RoutingKey = (typeof ROUTING_KEY)[keyof typeof ROUTING_KEY];
 
-/** Payload carried by each routing key. */
-export interface EventMap {
-  [ROUTING_KEY.ScanReceived]: ScanReceivedEvent;
-  [ROUTING_KEY.ScanRequested]: ScanRequestedEvent;
-  [ROUTING_KEY.ScanPersisted]: ScanPersistedEvent;
-  [ROUTING_KEY.ScanAnalyzed]: ScanAnalyzedEvent;
-  [ROUTING_KEY.ThreatsDetected]: ThreatsDetectedEvent;
-  [ROUTING_KEY.EliminationReported]: EliminationReportedEvent;
-  [ROUTING_KEY.EndpointConnected]: EndpointConnectedEvent;
-  [ROUTING_KEY.EndpointDisconnected]: EndpointDisconnectedEvent;
-  [ROUTING_KEY.ConnectionsPresent]: ConnectionsPresentEvent;
-  [ROUTING_KEY.HashesUpdated]: HashesUpdatedEvent;
-}
+export type EventMap = { [K in RoutingKey]: z.output<(typeof EVENT_SCHEMAS)[K]> };
 
 /** Durable work queues, one per consuming service. Instances of a service compete on its queue. */
 export const QUEUE = {

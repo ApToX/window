@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ISO_DATE_TIME_WITH_OFFSET } from './endpoint.js';
-import { HASH_PATTERN, normalizeHashes, type ScanResult } from './scan.js';
+import { HASH_PATTERN, normalizeHashes } from './scan.js';
 
 /** One message per problem, prefixed with its field path (`hashes 0 must be …`), as the API returns them. */
 export function issueMessages(error: z.ZodError): string[] {
@@ -59,7 +59,11 @@ export const scanResultSchema = z.strictObject({
   /** Generated on the endpoint, so a retried report is recognised and counted once. */
   scanId: uuidSchema,
   /** Set when this report answers a `scan` command received over TCP; `null` means absent. */
-  commandId: uuidSchema.nullish().transform((id) => id ?? undefined),
+  commandId: uuidSchema
+    .nullish()
+    .transform((id) => id ?? undefined)
+    // No runtime effect: only makes ScanResult's key optional (`commandId?:`) after the transform.
+    .optional(),
   /** UUID generated on the endpoint device, not on Window. */
   endpointUuid: uuidSchema,
   /** Hashes of the files which executed on the endpoint, de-duplicated; empty when nothing ran. */
@@ -69,4 +73,4 @@ export const scanResultSchema = z.strictObject({
     .transform(normalizeHashes),
   /** When this endpoint will contact Window next. */
   nextExpectedAt: isoDateTimeSchema,
-}) satisfies z.ZodType<ScanResult, unknown>;
+});
