@@ -54,7 +54,7 @@ export function validated<K extends RoutingKey>(
       const problems = issueMessages(result.error).join('; ');
       throw new NonRetryableError(`invalid ${routingKey} payload: ${problems}`);
     }
-    // EVENT_SCHEMAS[K] is checked against EventMap[K]; TypeScript cannot correlate the generic.
+    // EventMap[K] is z.output of EVENT_SCHEMAS[K]; TypeScript cannot correlate the generic.
     return handler(result.data as EventMap[K], meta);
   };
 }

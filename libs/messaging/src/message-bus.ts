@@ -63,6 +63,8 @@ export class MessageBus {
   private connection?: AmqpConnectionManager;
   private publisher?: ChannelWrapper;
   private consumer?: ChannelWrapper;
+  private consumerChannel?: Channel;
+  private readonly deliveredOn = new WeakMap<ConsumeMessage, Channel>();
   private readonly handlers = new Map<string, MessageHandler>();
   private readonly broadcastHandlers = new Map<string, MessageHandler>();
   private readonly logger: BusLogger;
@@ -112,7 +114,18 @@ export class MessageBus {
         return;
       }
 
-      const consumer = connection.createChannel({ confirm: false });
+      const consumer = connection.createChannel({
+        confirm: false,
+        // Runs on every channel the wrapper opens, before its consumers resume on it.
+        setup: (channel: Channel) => {
+          this.consumerChannel = channel;
+          channel.once('close', () => {
+            if (this.consumerChannel === channel) {
+              this.consumerChannel = undefined;
+            }
+          });
+        },
+      });
       this.consumer = consumer;
       const consumerName = `consumer of ${this.options.queue ?? 'broadcasts'}`;
       await this.watch(consumer, consumerName);
@@ -181,6 +194,8 @@ export class MessageBus {
       }
     } finally {
       clearTimeout(timer);
+      // A closing amqplib channel throws on ack until the broker confirms; the broker requeues anyway.
+      this.consumerChannel = undefined;
       // Closes the channels too.
       await this.connection?.close();
     }
@@ -199,14 +214,14 @@ export class MessageBus {
     }
 
     const dispatcher = new Dispatcher(
-      this.deliveryChannel(consumer),
+      this.deliveryChannel(),
       this.handlers,
       this.options.maxRetries ?? 10,
       this.logger,
       this.options.isDependencyOutage,
     );
     this.dispatchers.push(dispatcher);
-    await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
+    await consumer.consume(queue, this.receive(dispatcher), {
       prefetch: this.prefetch(),
     });
   }
@@ -227,7 +242,7 @@ export class MessageBus {
 
     // Broadcast handlers are never retried (0 retries): a failed hint is dropped and logged.
     const dispatcher = new Dispatcher(
-      this.deliveryChannel(consumer),
+      this.deliveryChannel(),
       this.broadcastHandlers,
       0,
       this.logger,
@@ -235,15 +250,45 @@ export class MessageBus {
       true,
     );
     this.dispatchers.push(dispatcher);
-    await consumer.consume(queue, (message) => void dispatcher.dispatch(message), {
+    await consumer.consume(queue, this.receive(dispatcher), {
       prefetch: this.prefetch(),
     });
   }
 
-  private deliveryChannel(consumer: ChannelWrapper): DeliveryChannel {
+  /**
+   * The current channel is the delivering one: the library runs our setup on a new channel before
+   * it resumes consumers there, and amqplib delivers nothing on a channel after its 'close'.
+   */
+  private receive(dispatcher: Dispatcher): (message: ConsumeMessage) => void {
+    return (message) => {
+      if (this.consumerChannel) {
+        this.deliveredOn.set(message, this.consumerChannel);
+      }
+      void dispatcher.dispatch(message);
+    };
+  }
+
+  /**
+   * ChannelWrapper.ack/nack go to whichever channel is current, and delivery tags restart on each
+   * channel, so settling after a reconnect would ack another, unprocessed message. When the
+   * delivering channel is gone the broker has already requeued the message: settling is a no-op.
+   */
+  private deliveryChannel(): DeliveryChannel {
+    const onDeliveringChannel = (message: ConsumeMessage, settle: (channel: Channel) => void) => {
+      const channel = this.deliveredOn.get(message);
+      if (channel && channel === this.consumerChannel) {
+        settle(channel);
+        return;
+      }
+      // A retry copy may already be queued, so the requeued original will run twice.
+      this.logger.warn(
+        `Not settling ${message.fields.routingKey} ${message.properties.messageId ?? ''}: its channel closed; the broker requeued it`,
+      );
+    };
     return {
-      ack: (message) => consumer.ack(message),
-      nack: (message, allUpTo, requeue) => consumer.nack(message, allUpTo, requeue),
+      ack: (message) => onDeliveringChannel(message, (channel) => channel.ack(message)),
+      nack: (message, allUpTo, requeue) =>
+        onDeliveringChannel(message, (channel) => channel.nack(message, allUpTo, requeue)),
       retry: (message, attempt) => this.sendToRetry(message, attempt),
     };
   }
