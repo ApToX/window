@@ -30,11 +30,11 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 | File | Exports |
 | --- | --- |
 | `src/endpoint.ts` | `EndpointState` (active, unstable, inactive), `CommunicationType` (REST, TCP), `EliminationStatus` (pending, eliminated, failed); API models `EndpointSummary`, `Threat`, `MaliciousHash`, `ScanCommandResult`, `Page<T>`; `ENDPOINT_SORT_FIELDS`, `EndpointSortField`, `SortDirection`; limits shared by the services: `MAX_ENDPOINT_PAGE_SIZE` (100), `MAX_MALICIOUS_HASH_PAGE_SIZE` (500), `MAX_HASH_DESCRIPTION_LENGTH` (500) |
-| `src/scan.ts` | `ScanResult` (REST body), `EliminationResult`, `HASH_PATTERN`, `STORED_HASH_PATTERN`, `normalizeHashes`, `toScanReceivedEvent`, `scanReceivedMessageId` |
+| `src/scan.ts` | `ScanResult` (output of `scanResultSchema`), `EliminationResult` (output of `eliminationResultSchema`), `HASH_PATTERN`, `STORED_HASH_PATTERN`, `normalizeHashes`, `toScanReceivedEvent`, `scanReceivedMessageId` |
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `EndpointFrame` (endpoint → Window), `WindowFrame` (Window → endpoint) |
 | `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema` (new hashes: `HASH_PATTERN`), `storedHashSchema` (any hash Window may hold, `STORED_HASH_PATTERN`; events and `terminate_result`), `isoDateTimeSchema`, `nextExpectedAtSchema` (clamped to `MAX_NEXT_EXPECTED_DAYS`, 30, ahead); `MAX_SCAN_HASHES` (10,000) |
-| `src/events.ts` | One payload interface per event (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`) next to `EVENT_SCHEMAS`: one zod schema per routing key, type-checked against `EventMap`; `MessageBus` validates every delivery with it. Hash lists hold at most `MAX_SCAN_HASHES`; `connections.present` lists at most `MAX_PRESENT_CONNECTIONS` (10,000), tcp-commander splits a larger set |
+| `src/events.ts` | One payload type per event, derived from its schema (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`), `eliminationResultSchema` and `EVENT_SCHEMAS`: one zod schema per routing key, the source of `EventMap`; `MessageBus` validates every delivery with it. Hash lists hold at most `MAX_SCAN_HASHES`; `connections.present` lists at most `MAX_PRESENT_CONNECTIONS` (10,000), tcp-commander splits a larger set |
 
 ## Messaging topology defined here
 
@@ -74,13 +74,13 @@ edge), and enum values are the strings shown above.
 Services are built from one repository, but they may be deployed one at a time. Keep changes
 backward compatible:
 
-1. Add new fields as optional (in the interface and in `EVENT_SCHEMAS`), and deploy the consumers
+1. Add new fields as optional in `EVENT_SCHEMAS` (the payload types follow), and deploy the consumers
    first. Event schemas ignore unknown fields, so an older consumer accepts the new field.
 2. Make producers send the field.
 3. Remove a field only after nothing reads it.
-4. A new event needs its routing key in `ROUTING_KEY`, its payload in `EventMap`, its schema in
-   `EVENT_SCHEMAS` (a compile error until it is added), and its binding in `SUBSCRIPTIONS`. RabbitMQ
-   applies a new binding on the next start of any service.
+4. A new event needs its routing key in `ROUTING_KEY`, its schema in `EVENT_SCHEMAS` (a compile
+   error until it is added; `EventMap` and the payload type derive from it), and its binding in
+   `SUBSCRIPTIONS`. RabbitMQ applies a new binding on the next start of any service.
 
 Bindings can be added but are never removed automatically. Removing one requires a manual unbind
 on the broker.
