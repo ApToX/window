@@ -145,8 +145,16 @@ Answers to the questions asked so far, and how each is implemented.
 Each lists the assumption implemented until it is clarified. The design-level questions for the
 team lead are in [architecture.md § 13](architecture.md#13-points-for-discussion).
 
-1. **Scan content.** _Assumed:_ an empty hash list is a valid, clean scan; hashes are hex, 32–128
-   characters (MD5 to SHA-512), case-insensitive; at most 10,000 hashes per report.
+1. **Scan content.** _Assumed:_ an empty hash list is a valid, clean scan; hashes are hex, 32, 40,
+   56, 64, 96 or 128 characters (MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512), case-insensitive;
+   at most 10,000 hashes per report. New reports can no longer claim more than 30 days of quiet: a later
+   `nextExpectedAt` is clamped to 30 days ahead (`MAX_NEXT_EXPECTED_DAYS`) rather than refused, so a
+   far-future date cannot keep an endpoint active forever and the report is not lost; a past
+   date is accepted (the endpoint is simply overdue). Hours run 00–23, and a date outside years 1–9999 (in UTC) is refused. Hashes already stored with another
+   length of 32–128 characters (accepted before) can still be removed and still flow through events
+   and `terminate_result`, but a new report or list entry, including updating such an entry's
+   description, needs a standard length. Agents must send standard digests: one hash of another
+   length refuses the whole report.
 2. **Inactivity threshold.** _Assumed:_ one global setting (`INACTIVE_AFTER_MS`), not per endpoint.
 3. **Scan for a UUID Window has never seen.** _Assumed:_ accepted and kept until that endpoint
    connects. The UI lists the endpoint once it connects or reports, but does not mark that scan as
