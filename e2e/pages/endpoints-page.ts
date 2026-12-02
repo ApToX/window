@@ -58,7 +58,7 @@ export class EndpointsPage {
     await expect(this.heading).toBeVisible();
   }
 
-  /** Clicks Refresh and re-checks `assertion` until it passes, instead of waiting for polling. */
+  /** Clicks Refresh and re-checks `assertion` until it passes, so a test never waits for the polling interval. */
   eventually(assertion: () => Promise<void>, timeout?: number): Promise<void> {
     return refreshUntilPasses(this.refreshButton, assertion, timeout);
   }

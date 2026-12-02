@@ -61,7 +61,7 @@ export class EndpointConnection {
       .catch((error: unknown) => this.logger.error('Connection task failed', String(error)));
   }
 
-  /** Resolves false instead of throwing when the connection can no longer be written to. */
+  /** Resolves false, without throwing, when the connection is closed or not writable. */
   send(frame: WindowFrame): Promise<boolean> {
     if (this.socket.destroyed || !this.socket.writable) {
       return Promise.resolve(false);

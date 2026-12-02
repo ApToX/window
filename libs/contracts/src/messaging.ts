@@ -80,5 +80,5 @@ export const SUBSCRIPTIONS: Record<Queue, readonly RoutingKey[]> = {
   [QUEUE.TcpCommander]: [ROUTING_KEY.ThreatsDetected, ROUTING_KEY.ScanReceived],
 };
 
-/** Routing keys sent on the broadcast exchange instead of the work queues. */
+/** Routing keys sent on the broadcast exchange; every other key goes to the work queues. */
 export const BROADCAST_KEYS: readonly RoutingKey[] = [ROUTING_KEY.HashesUpdated];

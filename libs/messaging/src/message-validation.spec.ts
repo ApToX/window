@@ -57,7 +57,7 @@ describe('event payload validation', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('parks an invalid message instead of retrying it', async () => {
+  it('parks an invalid message without retrying it', async () => {
     const channel = { ack: vi.fn(), nack: vi.fn(), retry: vi.fn() };
     const handlers = new Map([
       [ROUTING_KEY.ScanAnalyzed, validated(ROUTING_KEY.ScanAnalyzed, vi.fn())],

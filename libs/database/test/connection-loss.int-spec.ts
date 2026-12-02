@@ -43,7 +43,7 @@ describe.skipIf(!POSTGRES_SERVER_URL)('PgDatabase on a real Postgres', () => {
     });
 
     // The server's own reason, not the bare "not queryable" of the next statement, so the message
-    // bus retries it as an outage instead of using up an attempt.
+    // bus retries it as an outage without using up an attempt.
     const error: unknown = await transaction.catch((rejection: unknown) => rejection);
     expect(error).toMatchObject({ code: '57P01' });
     expect(isDbUnavailable(error)).toBe(true);

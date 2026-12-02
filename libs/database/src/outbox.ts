@@ -149,7 +149,7 @@ export class OutboxRelay {
 
       // Every publish goes out before any confirm is awaited: one broker round trip per batch,
       // not one per row. The async callback turns a synchronous throw into a rejection, so it
-      // fails only its own row instead of escaping the transaction after earlier rows were sent.
+      // fails only its own row and cannot escape the transaction after earlier rows were sent.
       const publishResults = await Promise.allSettled(
         claimedResult.rows.map(async (row) =>
           this.publish(row.routing_key, row.payload, row.message_id),

@@ -23,7 +23,7 @@ export class ScanRequestsService {
       return scanCommand;
     }
 
-    // Publishes `scan.requested` now instead of on the relay's next poll.
+    // Publishes `scan.requested` right away, without waiting for the relay's next poll.
     this.relay.nudge();
     this.connections.deliverPending(endpointUuid);
     return scanCommand;

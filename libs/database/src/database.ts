@@ -79,7 +79,7 @@ export class PgDatabase implements Database {
     } finally {
       client.off('error', rememberConnectionError);
       // A connection that broke, or whose transaction may still be open, must not be reused:
-      // `release(true)` destroys it instead of returning it to the pool.
+      // `release(true)` destroys it, keeping it out of the pool.
       const mustDestroyConnection = connectionError !== undefined || !rolledBack;
       client.release(mustDestroyConnection);
     }

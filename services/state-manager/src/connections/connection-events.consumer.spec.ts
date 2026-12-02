@@ -68,7 +68,7 @@ describe('ConnectionEventsConsumer', () => {
     expect(connections.extendConnectionLeases).toHaveBeenCalledWith(present);
   });
 
-  it('parks an event the database rejects as invalid instead of retrying it', async () => {
+  it('parks an event the database rejects as invalid without retrying it', async () => {
     connections.recordConnection.mockRejectedValue(
       Object.assign(new Error('value too long for type'), { code: '22001' }),
     );

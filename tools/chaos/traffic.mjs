@@ -35,7 +35,7 @@ export class Traffic {
     await Promise.all(this.loops);
   }
 
-  /** Closes the TCP connections, once the checks no longer need the endpoints connected. */
+  /** Closes the TCP connections, once the checks are done with the connected endpoints. */
   disconnect() {
     for (const endpoint of this.endpoints) endpoint.disconnect();
   }

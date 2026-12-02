@@ -13,7 +13,7 @@ const POLL_INTERVAL_SECONDS = 0.25;
 
 /**
  * The probe scenario's `gracefulStop`: longer than one probe's wait, so a probe still waiting when
- * the scenario ends is counted as a sample or a timeout instead of being cut off.
+ * the scenario ends still finishes and counts as a sample or a timeout.
  */
 export const PROBE_GRACEFUL_STOP = `${TIMEOUT_MS / 1000 + 10}s`;
 

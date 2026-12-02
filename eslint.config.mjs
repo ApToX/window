@@ -99,5 +99,29 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    files: ['**/*.spec.ts', '**/*.int-spec.ts', '**/*.test.{ts,tsx}', '**/*.perf.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          'Literal:first-child[value=/no longer|instead of/i]',
+          'TemplateLiteral:first-child > TemplateElement[value.raw=/no longer|instead of/i]',
+        ].map((title) => ({
+          selector: `CallExpression:matches([callee.name=/^(it|test|describe)$/], [callee.object.name=/^(it|test|describe)$/], [callee.object.object.name=/^(it|test|describe)$/], [callee.callee.object.name=/^(it|test|describe)$/]) > ${title}`,
+          message: 'Describe current behavior on its own terms, not in contrast to an earlier one.',
+        })),
+      ],
+    },
+  },
+  {
+    files: ['**/*.{ts,tsx,mjs}'],
+    rules: {
+      'no-warning-comments': [
+        'error',
+        { terms: ['no longer', 'instead of'], location: 'anywhere' },
+      ],
+    },
+  },
   prettier,
 );

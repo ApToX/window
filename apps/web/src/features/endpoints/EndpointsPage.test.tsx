@@ -77,7 +77,7 @@ describe('EndpointsPage', () => {
     expect(screen.getByText(/2 endpoints ·/)).toBeInTheDocument();
   });
 
-  it('shows a report still being analysed instead of a threat count', async () => {
+  it('shows a report still being analysed as Analysing… with no threats button', async () => {
     mockApi({
       'GET /api/endpoints': () => ({
         items: [{ ...endpoint, threatsCount: null }],

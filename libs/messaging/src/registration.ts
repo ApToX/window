@@ -29,7 +29,7 @@ export function assertBroadcast(routingKey: RoutingKey): void {
 
 /**
  * Checks the payload against its routing key's schema before the handler runs. A payload that
- * does not match never will, so it is parked at once instead of retried.
+ * does not match never will, so it is parked at once, with no retry.
  */
 export function validated<K extends RoutingKey>(
   routingKey: K,

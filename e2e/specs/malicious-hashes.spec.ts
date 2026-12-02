@@ -14,7 +14,7 @@ test.describe('malicious hash list', () => {
     await removeMaliciousHash(request, hash);
   });
 
-  test('a hash added in the UI is detected in later reports, and no longer once removed', async ({
+  test('a hash added in the UI is detected in later reports until it is removed', async ({
     page,
     request,
   }) => {
