@@ -17,7 +17,12 @@ import {
   type MessageHandler,
   RETRY_COUNT_HEADER,
 } from './dispatcher.js';
-import { assertBroadcast, assertSubscribed, validated } from './registration.js';
+import {
+  assertBroadcast,
+  assertSubscribed,
+  assertValidPayload,
+  validated,
+} from './registration.js';
 import { declareTopology, retryQueue } from './topology.js';
 
 export interface MessageBusOptions {
@@ -38,6 +43,9 @@ export interface MessageBusOptions {
   publishTimeoutMs?: number;
   logger?: BusLogger;
 }
+
+/** The broker redelivers whatever is still in flight after this. */
+const SHUTDOWN_DRAIN_MS = 5_000;
 
 export interface PublishOptions {
   /** Stable id so consumers and logs can recognise a redelivered message. */
@@ -60,6 +68,8 @@ export class MessageBus {
   private readonly handlers = new Map<string, MessageHandler>();
   private readonly broadcastHandlers = new Map<string, MessageHandler>();
   private readonly logger: BusLogger;
+  private readonly dispatchers: Dispatcher[] = [];
+  private readonly channelsDown = new Set<string>();
 
   constructor(private readonly options: MessageBusOptions) {
     this.logger = options.logger ?? console;
@@ -90,33 +100,45 @@ export class MessageBus {
     });
     this.connection = connection;
 
-    this.publisher = connection.createChannel({
-      confirm: true,
-      publishTimeout: this.options.publishTimeoutMs ?? 5_000,
-      setup: (channel: ConfirmChannel) => declareTopology(channel, SUBSCRIPTIONS),
-    });
-    await this.publisher.waitForConnect();
+    try {
+      this.publisher = connection.createChannel({
+        confirm: true,
+        publishTimeout: this.options.publishTimeoutMs ?? 5_000,
+        setup: (channel: ConfirmChannel) => declareTopology(channel, SUBSCRIPTIONS),
+      });
+      await this.watch(this.publisher, 'publisher');
+      await this.connected(this.publisher, 'publisher');
 
-    const hasHandlers = this.handlers.size > 0 || this.broadcastHandlers.size > 0;
-    if (!hasHandlers) {
-      return;
+      const hasHandlers = this.handlers.size > 0 || this.broadcastHandlers.size > 0;
+      if (!hasHandlers) {
+        return;
+      }
+
+      const consumer = connection.createChannel({
+        confirm: false,
+        // Runs on every channel the wrapper opens, before its consumers resume on it.
+        setup: (channel: Channel) => {
+          this.consumerChannel = channel;
+          channel.once('close', () => {
+            if (this.consumerChannel === channel) {
+              this.consumerChannel = undefined;
+            }
+          });
+        },
+      });
+      this.consumer = consumer;
+      const consumerName = `consumer of ${this.options.queue ?? 'broadcasts'}`;
+      await this.watch(consumer, consumerName);
+      // Listening before the consumers are added, which can already raise a setup error.
+      const consumerReady = this.connected(consumer, consumerName);
+      consumerReady.catch(() => {}); // awaited below; this only marks it handled meanwhile
+      await this.consumeWorkQueue(consumer);
+      await this.consumeBroadcasts(consumer);
+      await consumerReady;
+    } catch (error) {
+      await this.close();
+      throw error;
     }
-
-    const consumer = connection.createChannel({
-      confirm: false,
-      // Runs on every channel the wrapper opens, before its consumers resume on it.
-      setup: (channel: Channel) => {
-        this.consumerChannel = channel;
-        channel.once('close', () => {
-          if (this.consumerChannel === channel) {
-            this.consumerChannel = undefined;
-          }
-        });
-      },
-    });
-    this.consumer = consumer;
-    await this.consumeWorkQueue(consumer);
-    await this.consumeBroadcasts(consumer);
   }
 
   /** Publishes and resolves once the broker confirmed the message; rejects on timeout. */
@@ -125,6 +147,8 @@ export class MessageBus {
     payload: EventMap[K],
     options: PublishOptions = {},
   ): Promise<void> {
+    // Its consumer would park it, so failing here shows the bug to the producer.
+    assertValidPayload(routingKey, payload);
     await this.publishRaw(routingKey, payload, options);
   }
 
@@ -154,21 +178,27 @@ export class MessageBus {
     });
   }
 
-  /**
-   * A channel closed by a channel-level error is reopened only on the next reconnect, so until then
-   * nothing is consumed.
-   */
   isConnected(): boolean {
-    const connected = this.connection?.isConnected() ?? false;
-    return connected && (!this.consumer || this.consumerChannel !== undefined);
+    return (this.connection?.isConnected() ?? false) && this.channelsDown.size === 0;
   }
 
   async close(): Promise<void> {
-    // A closing amqplib channel throws on ack until the broker confirms; the broker requeues anyway.
-    this.consumerChannel = undefined;
-    await this.consumer?.close();
-    await this.publisher?.close();
-    await this.connection?.close();
+    let timer: NodeJS.Timeout | undefined;
+    // One limit for both steps: cancelling hangs on a half-open connection until the heartbeat fails.
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), SHUTDOWN_DRAIN_MS);
+    });
+    try {
+      if (await Promise.race([this.stopConsuming().then(() => false), timedOut])) {
+        this.logger.warn('Closing with deliveries still in flight; the broker will redeliver them');
+      }
+    } finally {
+      clearTimeout(timer);
+      // A closing amqplib channel throws on ack until the broker confirms; the broker requeues anyway.
+      this.consumerChannel = undefined;
+      // Closes the channels too.
+      await this.connection?.close();
+    }
   }
 
   /** Lets Nest close the connection on shutdown when the bus is registered as a provider. */
@@ -190,6 +220,7 @@ export class MessageBus {
       this.logger,
       this.options.isDependencyOutage,
     );
+    this.dispatchers.push(dispatcher);
     await consumer.consume(queue, this.receive(dispatcher), {
       prefetch: this.prefetch(),
     });
@@ -215,7 +246,10 @@ export class MessageBus {
       this.broadcastHandlers,
       0,
       this.logger,
+      undefined,
+      true,
     );
+    this.dispatchers.push(dispatcher);
     await consumer.consume(queue, this.receive(dispatcher), {
       prefetch: this.prefetch(),
     });
@@ -265,14 +299,67 @@ export class MessageBus {
     }
 
     const properties = message.properties;
+    // The broker's own headers; on the copy they would only grow with every retry.
+    const headers = Object.fromEntries(
+      Object.entries(properties.headers ?? {}).filter(([name]) => !isBrokerHeader(name)),
+    );
     await this.publisher.sendToQueue(retryQueue(this.options.queue), message.content, {
       persistent: true,
       contentType: properties.contentType,
-      type: properties.type,
+      // The dispatcher falls back to the routing key, and the copy is routed by queue name.
+      type: properties.type ?? message.fields.routingKey,
       messageId: properties.messageId,
       timestamp: properties.timestamp,
-      headers: { ...properties.headers, [RETRY_COUNT_HEADER]: attempt },
+      headers: { ...headers, [RETRY_COUNT_HEADER]: attempt },
     });
+  }
+
+  /**
+   * Unlistened, the wrapper's errors (a failed setup, such as a queue declared with other
+   * arguments) would be unhandled 'error' events. A channel the broker closes needs no reopening
+   * here: amqplib escalates the unhandled channel error to the connection, and
+   * amqp-connection-manager reconnects.
+   */
+  private async watch(wrapper: ChannelWrapper, name: string): Promise<void> {
+    this.channelsDown.add(name);
+    wrapper.on('error', (error: unknown) => {
+      this.logger.error(`RabbitMQ ${name} channel failed: ${String(error)}`);
+    });
+    // Emitted once every setup ran and the consumers resumed on the new channel.
+    wrapper.on('connect', () => this.channelsDown.delete(name));
+    await wrapper.addSetup((channel: Channel) => {
+      channel.once('close', () => this.channelsDown.add(name));
+    });
+  }
+
+  /**
+   * Watches 'error' because the library still connects after a failed setup (a 406 for a queue
+   * declared with other arguments, or a client-side throw). An error from the connection dropping
+   * is ignored: the reconnect clears it.
+   */
+  private connected(wrapper: ChannelWrapper, name: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const fail = (error: unknown) => {
+        if (!isCutOffByDisconnect(error)) {
+          wrapper.off('error', fail);
+          reject(new Error(`RabbitMQ ${name} channel setup failed: ${String(error)}`));
+        }
+      };
+      wrapper.on('error', fail);
+      wrapper.waitForConnect().then(() => {
+        wrapper.off('error', fail);
+        resolve();
+      }, reject);
+    });
+  }
+
+  private async stopConsuming(): Promise<void> {
+    try {
+      await this.consumer?.cancelAll();
+    } catch (error) {
+      this.logger.warn(`Could not stop consuming cleanly: ${String(error)}`);
+    }
+    await Promise.all(this.dispatchers.map((d) => d.idle()));
   }
 
   private prefetch(): number {
@@ -284,4 +371,22 @@ export class MessageBus {
     const instanceSuffix = randomUUID().slice(0, 8);
     return `${EXCHANGE.Broadcast}.${owner}.${hostname()}.${instanceSuffix}`;
   }
+}
+
+function isBrokerHeader(name: string): boolean {
+  return (
+    name === 'x-death' ||
+    name === 'x-delivery-count' ||
+    name.startsWith('x-first-death-') ||
+    name.startsWith('x-last-death-')
+  );
+}
+
+function isCutOffByDisconnect(error: unknown): boolean {
+  const { name, message } = (error ?? {}) as { name?: unknown; message?: unknown };
+  return (
+    name === 'IllegalOperationError' ||
+    message === 'Connection closed' ||
+    (typeof message === 'string' && message.startsWith('Channel ended'))
+  );
 }
