@@ -144,14 +144,14 @@ internal read APIs of the other services. It gives one public entry point, so va
 
 All through api-gateway, prefix `/api`.
 
-| Method                | Path                            | Notes                                                                                                                                                                                                                                                                                                                   |
-| --------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST`                | `/scan-results`                 | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}` after the broker confirms; `503` (no confirm in 5 s) or `429` (rate limit): retry, same `scanId`. `commandId` when answering a `scan` command. Up to 10,000 hashes, 2 MB body. `nextExpectedAt` must carry a timezone offset. |
-| `GET`                 | `/endpoints`                    | `page`, `pageSize` (≤ 100), `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`), `sortDir`. `state` sorts by severity. Proxied to state-manager.                                                                                                                             |
-| `GET`                 | `/endpoints/:uuid/threats`      | `page`, `pageSize` (≤ 100). One page of the threats of the endpoint's last scan with their elimination status, ordered by hash, with the `total`. `404` for an unknown endpoint.                                                                                                                                        |
-| `POST`                | `/endpoints/:uuid/scan`         | Queues a `scan` command, sent over TCP now or when the endpoint connects → `202 {commandId, alreadyPending}` (a scan still waiting is reused). Proxied to tcp-commander.                                                                                                                                                |
-| `GET` `POST` `DELETE` | `/malicious-hashes[/:hash]`     | Manage the known-malicious list. `GET` takes `page` and `pageSize` (default 50, ≤ 500). Proxied to hash-analyzer.                                                                                                                                                                                                       |
-| `GET`                 | `/health/live`, `/health/ready` | Liveness · readiness (`503` while RabbitMQ is unreachable).                                                                                                                                                                                                                                                             |
+| Method                | Path                            | Notes                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST`                | `/scan-results`                 | `{scanId, commandId?, endpointUuid, hashes[], nextExpectedAt}` → `202 {accepted, scanId}` after the broker confirms; `503` (no confirm in 5 s) or `429` (rate limit): retry, same `scanId`. `commandId` when answering a `scan` command. Up to 10,000 hashes (32, 40, 56, 64, 96 or 128 hex characters), 2 MB body. `nextExpectedAt` must carry a timezone offset; more than 30 days ahead is clamped to 30 days. |
+| `GET`                 | `/endpoints`                    | `page`, `pageSize` (≤ 100), `sortBy` (`uuid` `state` `lastSeenAt` `nextExpectedAt` `threatsCount` `lastCommunicationType`), `sortDir`. `state` sorts by severity. Proxied to state-manager.                                                                                                                                                                                                                       |
+| `GET`                 | `/endpoints/:uuid/threats`      | `page`, `pageSize` (≤ 100). One page of the threats of the endpoint's last scan with their elimination status, ordered by hash, with the `total`. `404` for an unknown endpoint.                                                                                                                                                                                                                                  |
+| `POST`                | `/endpoints/:uuid/scan`         | Queues a `scan` command, sent over TCP now or when the endpoint connects → `202 {commandId, alreadyPending}` (a scan still waiting is reused). Proxied to tcp-commander.                                                                                                                                                                                                                                          |
+| `GET` `POST` `DELETE` | `/malicious-hashes[/:hash]`     | Manage the known-malicious list. `GET` takes `page` and `pageSize` (default 50, ≤ 500). Proxied to hash-analyzer.                                                                                                                                                                                                                                                                                                 |
+| `GET`                 | `/health/live`, `/health/ready` | Liveness · readiness (`503` while RabbitMQ is unreachable).                                                                                                                                                                                                                                                                                                                                                       |
 
 ### 3.4 Health checks
 
@@ -264,6 +264,9 @@ sequenceDiagram
 - The `commandId` of `threats.detected` is generated once, inside the outbox row, so every
   redelivery carries the same id and tcp-commander stores the `terminate` once.
 - Verdicts for a scan state-manager does not know are parked at once (`NonRetryableError`).
+- `scanId` comes from the endpoint, so it is checked against the reporting endpoint: a report
+  reusing another endpoint's `scanId` is parked at once, and elimination results only change the
+  reporting endpoint's threats.
 
 ### 5.2 On-demand scan
 
@@ -366,7 +369,7 @@ sequenceDiagram
 Each event names its connection, so a late or repeated event of an older connection changes
 nothing: a reconnect replaces the connection id, and a disconnect clears it, so a presence event
 still in flight cannot revive it. When an endpoint reconnects before its old socket timed out,
-tcp-commander closes the old socket. A frame longer than `MAX_FRAME_BYTES` (1 MiB) closes the
+tcp-commander closes the old socket. A frame longer than `MAX_FRAME_BYTES` (2 MiB) closes the
 connection.
 
 ### 5.5 Failure handling: retry, then park
@@ -611,7 +614,7 @@ erDiagram
     timestamptz published_at "NULL until relayed, purged after 24 h"
   }
   MALICIOUS_HASHES {
-    text hash PK "intel schema, lowercase hex, 32-128 chars"
+    text hash PK "intel schema, any 32-128 lowercase hex; new entries MD5 to SHA-512"
     text description "nullable"
     timestamptz created_at
   }

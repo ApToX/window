@@ -6,7 +6,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { HASH_PATTERN, type MaliciousHash, type Page, ROUTING_KEY } from '@window/contracts';
+import { type MaliciousHash, type Page, ROUTING_KEY } from '@window/contracts';
 import type { Database } from '@window/database';
 import { MessageBus } from '@window/messaging';
 import { hashAnalyzerConfig, type HashAnalyzerConfig } from '../config/hash-analyzer.config.js';
@@ -16,10 +16,6 @@ interface MaliciousHashRow {
   hash: string;
   description: string | null;
   created_at: Date;
-}
-
-interface CountRow {
-  total: number;
 }
 
 /**
@@ -63,28 +59,27 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
   async listMaliciousHashes(page: number, pageSize: number): Promise<Page<MaliciousHash>> {
     const offset = (page - 1) * pageSize;
 
-    const [hashesResult, countResult] = await Promise.all([
-      this.db.query<MaliciousHashRow>(
-        `SELECT hash, description, created_at FROM intel.malicious_hashes
-          ORDER BY created_at DESC, hash LIMIT $1 OFFSET $2`,
-        [pageSize, offset],
-      ),
-      this.db.query<CountRow>('SELECT count(*)::int AS total FROM intel.malicious_hashes'),
-    ]);
+    const { rows } = await this.db.query<MaliciousHashRow & { total: number }>(
+      `SELECT hash, description, created_at, count(*) OVER ()::int AS total
+         FROM intel.malicious_hashes
+        ORDER BY created_at DESC, hash LIMIT $1 OFFSET $2`,
+      [pageSize, offset],
+    );
 
     return {
-      items: hashesResult.rows.map((row) => this.toMaliciousHash(row)),
-      total: countResult.rows[0]?.total ?? 0,
+      items: rows.map((row) => this.toMaliciousHash(row)),
+      // A page past the end has no row to carry the total.
+      total: rows[0]?.total ?? (await this.countMaliciousHashes()),
       page,
       pageSize,
     };
   }
 
-  /** Adds a hash, or updates its description when it is already listed. */
   async addMaliciousHash(hash: string, description: string | null = null): Promise<MaliciousHash> {
     const insertResult = await this.db.query<MaliciousHashRow>(
-      `INSERT INTO intel.malicious_hashes (hash, description) VALUES ($1, $2)
-       ON CONFLICT (hash) DO UPDATE SET description = EXCLUDED.description
+      `INSERT INTO intel.malicious_hashes (hash, description) VALUES ($1, NULLIF($2, ''))
+       ON CONFLICT (hash) DO UPDATE
+         SET description = COALESCE(EXCLUDED.description, intel.malicious_hashes.description)
        RETURNING hash, description, created_at`,
       [hash.toLowerCase(), description],
     );
@@ -93,11 +88,6 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
   }
 
   async removeMaliciousHash(hash: string): Promise<void> {
-    // A string that is not a hash can never be on the list, so it is "not found" rather than invalid.
-    if (!HASH_PATTERN.test(hash)) {
-      throw new NotFoundException(`${hash} is not on the list`);
-    }
-
     const deleteResult = await this.db.query('DELETE FROM intel.malicious_hashes WHERE hash = $1', [
       hash.toLowerCase(),
     ]);
@@ -183,14 +173,29 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /**
+   * The change is already committed, so neither step may fail the request: a 500 would make the
+   * client retry, and a retried DELETE would then answer a misleading 404.
+   */
   private async reloadAndBroadcastChange(): Promise<void> {
-    await this.reloadCache();
+    await this.reloadCache()
+      .catch(() => this.reloadCache())
+      .catch((error: unknown) => {
+        this.logger.warn(`Reloading the hash list after a change failed: ${String(error)}`);
+      });
     try {
       await this.bus.publish(ROUTING_KEY.HashesUpdated, { changedAt: new Date().toISOString() });
     } catch (error) {
       // Other instances still converge on their next timed refresh.
       this.logger.warn(`Could not broadcast the hash list change: ${String(error)}`);
     }
+  }
+
+  private async countMaliciousHashes(): Promise<number> {
+    const { rows } = await this.db.query<{ total: number }>(
+      'SELECT count(*)::int AS total FROM intel.malicious_hashes',
+    );
+    return rows[0].total;
   }
 
   private toMaliciousHash(row: MaliciousHashRow): MaliciousHash {

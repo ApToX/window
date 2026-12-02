@@ -19,6 +19,7 @@ export class EndpointConnection {
   endpointUuid?: string;
   /** Frames and deliveries of one connection run one after another, in order. */
   private taskQueue: Promise<void> = Promise.resolve();
+  private closing = false;
 
   constructor(
     private readonly socket: Socket,
@@ -31,6 +32,9 @@ export class EndpointConnection {
 
     const decoder = new FrameDecoder(maxFrameBytes);
     socket.on('data', (chunk) => {
+      if (this.closing) {
+        return;
+      }
       let lines: string[];
       try {
         lines = decoder.push(chunk);
@@ -39,7 +43,13 @@ export class EndpointConnection {
         return;
       }
       for (const line of lines) {
-        this.runInOrder(() => handlers.onLine(this, line));
+        // A closing rejection drops every line still queued, even one received before it; the
+        // endpoint resends whatever it saw no `ack` for.
+        this.runInOrder(async () => {
+          if (!this.closing) {
+            await handlers.onLine(this, line);
+          }
+        });
       }
     });
     socket.on('error', (error) => logger.warn(`Socket error: ${error.message}`));
@@ -77,10 +87,17 @@ export class EndpointConnection {
     void this.send({ type: 'error', message });
   }
 
-  /** Like `reject`, then closes the connection. */
+  // The socket closes when the device answers our FIN with its own (data until then is read and
+  // dropped, so no reset loses the error frame), or is destroyed after a second: `end()` alone
+  // leaves it open to a device that never closes.
   rejectAndClose(message: string): void {
+    if (this.closing) {
+      return;
+    }
+    this.closing = true;
     this.reject(message);
     this.socket.end();
+    setTimeout(() => this.destroy(), 1_000).unref();
   }
 
   destroy(): void {

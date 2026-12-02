@@ -23,7 +23,7 @@ From the repository root:
 
 The browser always stays on one origin, so there is no CORS in practice. In development, Vite
 proxies `/api` to `API_URL` (default `http://localhost:3000`). In Docker, nginx proxies `/api/` to
-`api-gateway:3000` and allows bodies up to 2 MB, matching the gateway. Other paths fall back to
+`api-gateway:3000` and allows bodies up to 2 MB, matching the gateway. It looks the gateway up again every 10 s through the container's DNS server, so a recreated gateway is reached at its new address. Other paths fall back to
 `index.html`. nginx also sends security headers (a CSP allowing only same-origin resources, plus
 inline styles for Emotion; no framing; `nosniff`; no referrer) and cache headers: fingerprinted
 `/assets/` are immutable, everything else is revalidated so a deploy is picked up.

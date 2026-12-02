@@ -8,6 +8,8 @@ class FakeChannel extends EventEmitter {
   assertExchange = vi.fn(async () => {});
   assertQueue = vi.fn(async () => {});
   bindQueue = vi.fn(async () => {});
+  ack = vi.fn();
+  nack = vi.fn();
 }
 
 class FakeWrapper extends EventEmitter {
@@ -17,8 +19,6 @@ class FakeWrapper extends EventEmitter {
   setupError?: Error;
   publish = vi.fn(async () => {});
   sendToQueue = vi.fn(async () => {});
-  ack = vi.fn();
-  nack = vi.fn();
   cancelAll = vi.fn(async () => {});
   close = vi.fn(async () => {
     this.channel?.emit('close');
@@ -316,7 +316,7 @@ describe('MessageBus.close', () => {
       () => new Promise<void>((resolve) => (finish = resolve)),
     );
     consumer.cancelAll.mockImplementation(async () => void order.push('cancel'));
-    consumer.ack.mockImplementation(() => order.push('ack'));
+    consumer.channel!.ack.mockImplementation(() => order.push('ack'));
     connection.close.mockImplementation(async () => void order.push('close'));
     consumer.deliver(delivery());
 
@@ -335,7 +335,7 @@ describe('MessageBus.close', () => {
       () => new Promise<void>((resolve) => (finish = resolve)),
     );
     consumer.cancelAll.mockRejectedValue(new Error('Channel closed'));
-    consumer.ack.mockImplementation(() => order.push('ack'));
+    consumer.channel!.ack.mockImplementation(() => order.push('ack'));
     connection.close.mockImplementation(async () => void order.push('close'));
     consumer.deliver(delivery());
 
