@@ -10,6 +10,7 @@ import {
   Query,
 } from '@nestjs/common';
 import type { MaliciousHash, Page, PageQuery } from '@window/contracts';
+import { HashParamPipe } from '../validation/hash-param.pipe.js';
 import { ZodValidationPipe } from '../validation/zod-validation.pipe.js';
 import {
   type CreateMaliciousHash,
@@ -39,7 +40,7 @@ export class MaliciousHashesController {
 
   @Delete(':hash')
   @HttpCode(HttpStatus.NO_CONTENT)
-  removeMaliciousHash(@Param('hash') hash: string): Promise<void> {
+  removeMaliciousHash(@Param('hash', HashParamPipe) hash: string): Promise<void> {
     return this.maliciousHashes.removeMaliciousHash(hash);
   }
 }
