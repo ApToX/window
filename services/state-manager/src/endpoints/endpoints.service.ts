@@ -10,7 +10,7 @@ import {
   type PageQuery,
   type Threat,
 } from '@window/contracts';
-import type { Database, Queryable } from '@window/database';
+import type { Database } from '@window/database';
 import { stateManagerConfig, type StateManagerConfig } from '../config/state-manager.config.js';
 import { DATABASE } from '../database/database.constants.js';
 
@@ -50,9 +50,8 @@ interface ThreatRow {
   updated_at: Date;
 }
 
-interface CountRow {
-  total: number;
-}
+/** Past the last page the one row has only `total`; its other columns are null. */
+type PageRow<Row> = { total: number } & { [Column in keyof Row]: Row[Column] | null };
 
 /**
  * Read side backing the UI.
@@ -82,44 +81,52 @@ export class EndpointsService {
     // text form, which sorts the same as it is fixed-width lowercase hex.
     const pageAfterJoin = query.sortBy === 'threatsCount';
 
-    const [endpointsResult, countResult] = await this.readOneSnapshot(async (tx) => [
-      await tx.query<EndpointRow>(
-        `SELECT e.uuid::text AS uuid,
-                e.last_seen_at,
-                e.next_expected_at,
-                e.last_communication_type,
-                e.scan_requested_at,
-                e.connected,
-                -- NULL while the last scan awaits its verdicts, so "not checked" never looks clean.
-                CASE WHEN e.last_scan_id IS NULL THEN 0 ELSE s.malicious_count END AS threats_count,
-                e.state_rank
-           FROM (
-             SELECT e.uuid,
-                    e.last_seen_at,
-                    e.next_expected_at,
-                    e.last_communication_type,
-                    e.scan_requested_at,
-                    e.last_scan_id,
-                    COALESCE(e.connected_until > $1::timestamptz, false) AS connected,
-                    CASE
-                      WHEN e.connected_until > $1::timestamptz THEN 0
-                      WHEN $1::timestamptz <= e.next_expected_at THEN 0
-                      WHEN $1::timestamptz - e.last_seen_at < $2::bigint * interval '1 millisecond' THEN 1
-                      ELSE 2
-                    END AS state_rank
-               FROM state.endpoints e
-               ${pageAfterJoin ? '' : page}
-           ) e
-           LEFT JOIN state.scans s ON s.id = e.last_scan_id
-          ${pageAfterJoin ? page : order}`,
-        [now.toISOString(), this.config.inactiveAfterMs, query.pageSize, offset],
-      ),
-      await tx.query<CountRow>('SELECT count(*)::int AS total FROM state.endpoints'),
-    ]);
+    // One statement, so the page and its total come from the same snapshot. The page is a
+    // materialized CTE: as the inner side of the join below it would have to be rescannable, and a
+    // sort that spills to disk then writes its whole result out once more.
+    const { rows } = await this.db.query<PageRow<EndpointRow>>(
+      `WITH endpoint AS MATERIALIZED (
+           SELECT e.uuid::text AS uuid,
+                  e.last_seen_at,
+                  e.next_expected_at,
+                  e.last_communication_type,
+                  e.scan_requested_at,
+                  e.connected,
+                  -- NULL while the last scan awaits its verdicts, so "not checked" never looks clean.
+                  CASE WHEN e.last_scan_id IS NULL THEN 0 ELSE s.malicious_count END AS threats_count,
+                  e.state_rank
+             FROM (
+               SELECT e.uuid,
+                      e.last_seen_at,
+                      e.next_expected_at,
+                      e.last_communication_type,
+                      e.scan_requested_at,
+                      e.last_scan_id,
+                      COALESCE(e.connected_until > $1::timestamptz, false) AS connected,
+                      CASE
+                        WHEN e.connected_until > $1::timestamptz THEN 0
+                        WHEN $1::timestamptz <= e.next_expected_at THEN 0
+                        WHEN $1::timestamptz - e.last_seen_at < $2::bigint * interval '1 millisecond' THEN 1
+                        ELSE 2
+                      END AS state_rank
+                 FROM state.endpoints e
+                 ${pageAfterJoin ? '' : page}
+             ) e
+             LEFT JOIN state.scans s ON s.id = e.last_scan_id
+            ${pageAfterJoin ? page : ''}
+         )
+       SELECT counted.total, endpoint.*
+         FROM (SELECT count(*)::int AS total FROM state.endpoints) counted
+         LEFT JOIN endpoint ON true
+        ${order}`,
+      [now.toISOString(), this.config.inactiveAfterMs, query.pageSize, offset],
+    );
 
     return {
-      items: endpointsResult.rows.map((row) => this.toEndpointSummary(row)),
-      total: countResult.rows[0]?.total ?? 0,
+      items: rows.flatMap((row) =>
+        row.uuid === null ? [] : [this.toEndpointSummary(row as EndpointRow)],
+      ),
+      total: rows[0]?.total ?? 0,
       page: query.page,
       pageSize: query.pageSize,
     };
@@ -129,51 +136,41 @@ export class EndpointsService {
   async listLastScanThreats(endpointUuid: string, query: PageQuery): Promise<Page<Threat>> {
     const offset = (query.page - 1) * query.pageSize;
 
-    const [countResult, threatsResult] = await this.readOneSnapshot(async (tx) => [
-      // Grouped so an unknown endpoint gives no row rather than a count of 0.
-      await tx.query<CountRow>(
-        `SELECT count(t.hash)::int AS total
-           FROM state.endpoints e
-           LEFT JOIN state.threats t ON t.scan_id = e.last_scan_id
-          WHERE e.uuid = $1
-          GROUP BY e.uuid`,
-        [endpointUuid],
-      ),
-      // A hash is unique within a scan (primary key (scan_id, hash)), so this order is total and
-      // pages never overlap; the primary key index serves it.
-      await tx.query<ThreatRow>(
-        `SELECT t.hash, t.status, t.detected_at, t.updated_at
-           FROM state.endpoints e
-           JOIN state.threats t ON t.scan_id = e.last_scan_id
-          WHERE e.uuid = $1
-          ORDER BY t.hash
-          LIMIT $2 OFFSET $3`,
-        [endpointUuid, query.pageSize, offset],
-      ),
-    ]);
+    // One statement, so the page and its total come from the same snapshot. Grouped so an unknown
+    // endpoint gives no row rather than a count of 0.
+    const { rows } = await this.db.query<PageRow<ThreatRow>>(
+      `SELECT counted.total, threat.*
+         FROM (
+           SELECT e.last_scan_id, count(t.hash)::int AS total
+             FROM state.endpoints e
+             LEFT JOIN state.threats t ON t.scan_id = e.last_scan_id
+            WHERE e.uuid = $1
+            GROUP BY e.uuid
+         ) counted
+         LEFT JOIN LATERAL (
+           -- A hash is unique within a scan (primary key (scan_id, hash)), so this order is total
+           -- and pages never overlap; the primary key index serves it.
+           SELECT t.hash, t.status, t.detected_at, t.updated_at
+             FROM state.threats t
+            WHERE t.scan_id = counted.last_scan_id
+            ORDER BY t.hash
+            LIMIT $2 OFFSET $3
+         ) threat ON true
+        ORDER BY threat.hash`,
+      [endpointUuid, query.pageSize, offset],
+    );
 
-    const endpointThreatCount = countResult.rows[0];
+    const endpointThreatCount = rows[0];
     if (!endpointThreatCount) {
       throw new NotFoundException(`Endpoint ${endpointUuid} is not known`);
     }
 
     return {
-      items: threatsResult.rows.map((row) => this.toThreat(row)),
+      items: rows.flatMap((row) => (row.hash === null ? [] : [this.toThreat(row as ThreatRow)])),
       total: endpointThreatCount.total,
       page: query.page,
       pageSize: query.pageSize,
     };
-  }
-
-  /**
-   * One snapshot, so the total matches the page. Queries on it are awaited in turn: pg
-   * deprecates queueing on a busy client.
-   */
-  private readOneSnapshot<T>(read: (tx: Queryable) => Promise<T>): Promise<T> {
-    return this.db.transaction(async (tx) => {
-      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      return read(tx);
-    });
   }
 
   private toEndpointSummary(row: EndpointRow): EndpointSummary {

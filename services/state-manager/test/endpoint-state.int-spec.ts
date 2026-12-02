@@ -105,6 +105,55 @@ describe('EndpointsService', () => {
     expect(page.items.map((item) => item.uuid)).toEqual([INACTIVE]);
   });
 
+  it.each(ENDPOINT_SORT_FIELDS)(
+    'reports the total for a page past the last one, sorted by %s',
+    async (sortBy) => {
+      await expect(
+        endpoints.listEndpoints({ page: 1, pageSize: 2, sortBy, sortDir: 'asc' }, NOW),
+      ).resolves.toMatchObject({ items: [], total: 0 });
+
+      await seedThreeStates();
+
+      await expect(
+        endpoints.listEndpoints({ page: 3, pageSize: 2, sortBy, sortDir: 'asc' }, NOW),
+      ).resolves.toMatchObject({ items: [], total: 3 });
+    },
+  );
+
+  it('reads a page and its total in one statement', async () => {
+    await seedThreeStates();
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: [MALWARE],
+    });
+    const statements: string[] = [];
+    const counting: Database = {
+      query: (sql, params) => {
+        statements.push(sql);
+        return db.query(sql, params);
+      },
+      transaction: () => Promise.reject(new Error('the page and its total need no transaction')),
+      close: () => db.close(),
+    };
+    const reader = new EndpointsService(counting, config);
+
+    await expect(
+      reader.listEndpoints({ page: 1, pageSize: 2, sortBy: 'lastSeenAt', sortDir: 'desc' }, NOW),
+    ).resolves.toMatchObject({ total: 4, items: [{}, {}] });
+    await expect(
+      reader.listEndpoints({ page: 1, pageSize: 2, sortBy: 'threatsCount', sortDir: 'desc' }, NOW),
+    ).resolves.toMatchObject({ total: 4, items: [{ uuid: ENDPOINT, threatsCount: 1 }, {}] });
+    await expect(reader.listLastScanThreats(ENDPOINT, FIRST_PAGE)).resolves.toMatchObject({
+      total: 1,
+      items: [{ hash: MALWARE }],
+    });
+
+    expect(statements).toHaveLength(3);
+  });
+
   it('counts the threats of the last scan only', async () => {
     const first = scanEvent({ receivedAt: '2026-11-02T10:00:00Z' });
     await scans.recordScan(first);
@@ -226,14 +275,16 @@ describe('EndpointsService', () => {
     });
 
     const pages = await Promise.all(
-      [1, 2].map((page) => endpoints.listLastScanThreats(ENDPOINT, { page, pageSize: 2 })),
+      [1, 2, 3].map((page) => endpoints.listLastScanThreats(ENDPOINT, { page, pageSize: 2 })),
     );
 
     expect(pages.map((page) => page.items.map((threat) => threat.hash[0]))).toEqual([
       ['a', 'b'],
       ['c'],
+      [],
     ]);
     expect(pages[1]).toMatchObject({ total: 3, page: 2, pageSize: 2 });
+    expect(pages[2]).toMatchObject({ total: 3, page: 3, pageSize: 2 });
   });
 
   it('rejects the threats of an unknown endpoint as not found', async () => {

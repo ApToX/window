@@ -162,8 +162,9 @@ open question.
   unacknowledged messages (prefetch) and a pool of 10 Postgres connections.
 - **Each event is one short transaction** with 1–3 statements. Threats and connection batches are
   written in one statement each with `unnest`, not row by row.
-- **The endpoint list is one query plus a `count(*)`**, in one snapshot. It picks the page from
-  `endpoints` alone and joins the last scan for the page rows only; sorting by `threatsCount`
+- **The endpoint list is one statement**: the page and its `count(*)`, so one snapshot and one
+  round trip (the threats read likewise). It picks the page from `endpoints` alone and joins the
+  last scan for the page rows only; sorting by `threatsCount`
   joins every endpoint to its last scan first. State is computed per row, so sorting by `state`
   reads every endpoint, and offset pagination reads every row before the page. Beyond that the
   options are: keyset instead of offset pagination, read replicas, a materialised state column
