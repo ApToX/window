@@ -54,6 +54,13 @@ describe('MaliciousHashesService', () => {
     expect(service.filterMalicious([EICAR_MD5])).toEqual([]);
   });
 
+  it('removes a stored hash of a non-standard digest length', async () => {
+    const legacy = 'a'.repeat(33);
+    await db.query('INSERT INTO intel.malicious_hashes (hash) VALUES ($1)', [legacy]);
+
+    await expect(service.removeMaliciousHash(legacy.toUpperCase())).resolves.toBeUndefined();
+  });
+
   it('picks up a change made by another instance on reload', async () => {
     await db.query('INSERT INTO intel.malicious_hashes (hash) VALUES ($1)', [NEW_HASH]);
     expect(service.filterMalicious([NEW_HASH])).toEqual([]);

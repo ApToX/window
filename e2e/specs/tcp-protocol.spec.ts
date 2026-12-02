@@ -65,8 +65,16 @@ test.describe('TCP protocol', () => {
     const device = new EndpointDevice();
     await device.open();
 
-    // No newline: one partial frame over the 1 MiB default.
-    void device.write('x'.repeat(1_100_000));
+    // No newline: one partial frame that grows until Window refuses it, whatever the limit.
+    let closed = false;
+    void device.closed().then(() => (closed = true));
+    const chunk = 'x'.repeat(64 * 1024);
+    for (let sent = 0; sent < 16 * 1024 * 1024; sent += chunk.length) {
+      if (closed || device.received('error').length > 0) {
+        break;
+      }
+      await device.write(chunk);
+    }
 
     expect((await device.next('error')).message).toMatch(CONTENT.FRAME_TOO_LONG_ERROR);
     await device.closed();
