@@ -11,6 +11,14 @@ export interface ConnectionHandlers {
   onClose(connection: EndpointConnection): void;
 }
 
+export interface ConnectionLimits {
+  helloTimeoutMs: number;
+  idleTimeoutMs: number;
+  stallTimeoutMs: number;
+}
+
+const MAX_PENDING_TASKS = 32;
+
 /** One endpoint device's TCP connection: its identity, its socket, its framing and task queue. */
 export class EndpointConnection {
   /** Distinguishes this connection from the endpoint's earlier and later ones in events. */
@@ -26,6 +34,7 @@ export class EndpointConnection {
     private readonly logger: Logger,
     maxFrameBytes: number,
     handlers: ConnectionHandlers,
+    private readonly limits: ConnectionLimits,
   ) {
     socket.setKeepAlive(true, 30_000);
     socket.setNoDelay(true);
@@ -53,7 +62,35 @@ export class EndpointConnection {
       }
     });
     socket.on('error', (error) => logger.warn(`Socket error: ${error.message}`));
-    socket.on('close', () => handlers.onClose(this));
+    socket.on('close', () => {
+      clearTimeout(this.helloDeadline);
+      handlers.onClose(this);
+    });
+
+    this.helloDeadline = setTimeout(() => {
+      logger.warn(`No hello within ${limits.helloTimeoutMs} ms, closing the connection`);
+      this.destroy();
+    }, limits.helloTimeoutMs).unref();
+    if (limits.idleTimeoutMs > 0) {
+      socket.setTimeout(limits.idleTimeoutMs);
+      socket.on('timeout', () => {
+        // Not reading because of backpressure is not the device's silence; the stall timeout
+        // reaps a device that stopped reading.
+        if (socket.isPaused()) {
+          socket.setTimeout(limits.idleTimeoutMs);
+          return;
+        }
+        logger.warn(`${this.endpointUuid ?? 'Unidentified'} idle for ${limits.idleTimeoutMs} ms`);
+        this.destroy();
+      });
+    }
+  }
+
+  private pendingTasks = 0;
+  private readonly helloDeadline: NodeJS.Timeout;
+
+  helloReceived(): void {
+    clearTimeout(this.helloDeadline);
   }
 
   /** True once the socket is gone: its `close` event has run or is about to. */
@@ -66,25 +103,49 @@ export class EndpointConnection {
    * A failed task is logged and does not stop the ones queued after it.
    */
   runInOrder(task: () => Promise<void>): void {
+    // Backpressure: a device sending faster than its frames are handled is not read meanwhile.
+    if (++this.pendingTasks > MAX_PENDING_TASKS) {
+      this.socket.pause();
+    }
     this.taskQueue = this.taskQueue
       .then(task)
-      .catch((error: unknown) => this.logger.error('Connection task failed', String(error)));
+      .catch((error: unknown) => this.logger.error('Connection task failed', String(error)))
+      .finally(() => {
+        if (--this.pendingTasks <= MAX_PENDING_TASKS / 2 && this.socket.isPaused()) {
+          this.socket.resume();
+        }
+      });
   }
 
-  /** Resolves false instead of throwing when the connection can no longer be written to. */
+  /**
+   * A write the device does not take within the stall timeout (it stopped reading) destroys the
+   * socket, which fails the write, so the task waiting on it ends and the connection's slot is freed.
+   */
   send(frame: WindowFrame): Promise<boolean> {
     if (this.socket.destroyed || !this.socket.writable) {
       return Promise.resolve(false);
     }
+    const stall = setTimeout(() => {
+      this.logger.warn(
+        `${this.endpointUuid ?? 'Unidentified'} took no data for ${this.limits.stallTimeoutMs} ms, closing the connection`,
+      );
+      this.destroy();
+    }, this.limits.stallTimeoutMs).unref();
     return new Promise((resolve) => {
-      this.socket.write(`${JSON.stringify(frame)}\n`, (error) => resolve(!error));
+      this.socket.write(`${JSON.stringify(frame)}\n`, (error) => {
+        clearTimeout(stall);
+        resolve(!error);
+      });
     });
   }
 
-  /** Answers a frame Window will not take with an `error` frame; the connection stays open. */
-  reject(message: string): void {
+  /** Resolves once written, so a device that does not read its errors is paused by backpressure. */
+  async reject(message: string): Promise<void> {
+    if (this.closed) {
+      return;
+    }
     this.logger.warn(`Protocol error from ${this.endpointUuid ?? 'unidentified'}: ${message}`);
-    void this.send({ type: 'error', message });
+    await this.send({ type: 'error', message });
   }
 
   // The socket closes when the device answers our FIN with its own (data until then is read and
@@ -95,7 +156,7 @@ export class EndpointConnection {
       return;
     }
     this.closing = true;
-    this.reject(message);
+    void this.reject(message);
     this.socket.end();
     setTimeout(() => this.destroy(), 1_000).unref();
   }
