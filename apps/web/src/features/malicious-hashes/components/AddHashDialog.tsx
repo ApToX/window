@@ -63,7 +63,7 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
             helperText={
               touched && invalid
                 ? 'Must be a hex hash, MD5 to SHA-512.'
-                : 'Hex digest of 32, 40, 56, 64, 96 or 128 characters (MD5 to SHA-512). An existing hash gets its description updated.'
+                : 'Hex digest of 32, 40, 56, 64, 96 or 128 characters (MD5 to SHA-512). An existing hash keeps its description unless you enter a new one.'
             }
             required
             autoFocus
