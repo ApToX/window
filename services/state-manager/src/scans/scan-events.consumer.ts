@@ -15,7 +15,7 @@ import { ScansService } from './scans.service.js';
  * Subscribes state-manager to the scan chain; the bus acknowledges once a handler resolves.
  *
  * After a write that may have added an outbox row, the relay is nudged so the next event is
- * published right away instead of on the relay's next poll.
+ * published right away, without waiting for the relay's next poll.
  */
 @Injectable()
 export class ScanEventsConsumer implements OnModuleInit {

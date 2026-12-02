@@ -13,7 +13,7 @@ import { API_URL } from '../config/targets.ts';
 
 /**
  * Typed calls to api-gateway. Every request carries a `name` tag, so thresholds and the summary
- * group by route instead of by URL (which holds UUIDs and hashes).
+ * group by route; the URL holds UUIDs and hashes, so grouping by it gives every request its own group.
  */
 
 const JSON_HEADERS = { 'content-type': 'application/json' };

@@ -33,7 +33,7 @@ test.describe('on-demand scans', () => {
     // The answer closes the pending scan, so it can be requested again.
     await endpoints.eventually(() => expect(endpoints.scanButton(device.uuid)).toBeEnabled());
 
-    // Answered, so the next request queues a new scan instead of reusing it.
+    // Answered, so the next request queues a new scan (`alreadyPending` false).
     await expect
       .poll(async () => (await requestScan(request, device.uuid)).alreadyPending, {
         timeout: 15_000,

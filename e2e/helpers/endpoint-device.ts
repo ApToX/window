@@ -16,7 +16,7 @@ export class EndpointDevice {
   private partialLine = '';
   /** Frames received and not yet taken by `next`, oldest first. */
   private readonly receivedFrames: WindowFrame[] = [];
-  /** Lines from Window that are not JSON; `next` fails on them instead of the worker crashing. */
+  /** Lines from Window that are not JSON; `next` fails on them, which keeps the worker alive. */
   private readonly nonJsonLines: string[] = [];
   /** Wakes every pending `next` call when new data arrives. */
   private readonly frameWaiters = new Set<() => void>();

@@ -1,6 +1,6 @@
 import { expect, type Locator } from '@playwright/test';
 
-/** Clicks Refresh and re-checks `assertion` until it passes, instead of waiting for polling. */
+/** Clicks Refresh and re-checks `assertion` until it passes, so a test never waits for the polling interval. */
 export async function refreshUntilPasses(
   refreshButton: Locator,
   assertion: () => Promise<void>,

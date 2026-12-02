@@ -43,7 +43,7 @@ describe.skipIf(!POSTGRES_SERVER_URL)('outbox on a real Postgres', () => {
 
     expect(published).toHaveLength(ROWS);
     expect(new Set(published).size).toBe(ROWS);
-    // SKIP LOCKED let the relays share the work instead of queueing behind one another.
+    // SKIP LOCKED lets the relays share the work: more than one of them publishes.
     expect(publishedBy.filter((count) => count > 0).length).toBeGreaterThan(1);
   });
 });

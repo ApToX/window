@@ -2,7 +2,7 @@
 export const ENDPOINTS_PAGE_CONTENT = {
   STATE_ACTIVE: 'Active',
   STATE_UNSTABLE: 'Unstable',
-  /** Shown instead of a time when the endpoint has not said when it will report. */
+  /** Shown as the next expected time when the endpoint has not said when it will report. */
   NO_NEXT_EXPECTED_TIME: '—',
   SCAN_QUEUED_STATUS: 'Scan queued',
   SCAN_SENT_NOTICE: /^Scan sent to/,

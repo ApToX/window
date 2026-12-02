@@ -21,7 +21,7 @@ type BusSurface = Pick<MessageBus, 'on' | 'onBroadcast' | 'publish'>;
 /**
  * In-memory stand-in for `MessageBus` in tests. Registering a handler applies the same rules
  * (the queue must be subscribed in `SUBSCRIPTIONS`) and delivering applies the same payload
- * validation, so a missing binding or an invalid fixture fails the test instead of the deploy.
+ * validation, so a missing binding or an invalid fixture fails the test before it can reach a deploy.
  * `publish` records the message; `vi.spyOn(bus, 'publish')` makes it fail or wait.
  */
 export class FakeMessageBus implements BusSurface {
