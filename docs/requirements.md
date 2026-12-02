@@ -132,7 +132,10 @@ Answers to the questions asked so far, and how each is implemented.
     delivered after a newer clean report, because the file may still be on disk.
 14. **Duplicate reports** (our choice). `scanId` is required on every report, so a retried report
     is counted once. An endpoint retries a report answered `503` (not queued) or `429` (over the
-    gateway's per-address rate limit, after `Retry-After`) with the same `scanId`.
+    gateway's per-address rate limit, after `Retry-After`) with the same `scanId`. A report reusing
+    another endpoint's `scanId` is parked whole, so it does not count as contact or close the scan
+    command it answers either; only a buggy or hostile endpoint gets there, and the parked message
+    shows it to an operator.
 15. **Clocks.** The clocks of endpoints and of Window's instances are assumed to be NTP-synced. All
     timestamps are stored and exchanged in UTC (ISO-8601). The UI shows them in the viewer's local
     time.
