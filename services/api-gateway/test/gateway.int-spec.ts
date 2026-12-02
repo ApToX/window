@@ -33,6 +33,7 @@ describe('api-gateway', () => {
       let body = '';
       for await (const chunk of req) body += String(chunk);
       upstreamBodies.push(body);
+      if (req.url?.includes('slow=1')) await new Promise((resolve) => setTimeout(resolve, 100));
       res.setHeader('content-type', 'application/json');
       if (req.url?.startsWith('/malicious-hashes')) {
         hashAnalyzer(req.method ?? '', req.url, body, res);
@@ -187,6 +188,24 @@ describe('api-gateway', () => {
       .set('if-none-match', etag)
       .expect(304)
       .expect('etag', etag);
+  });
+
+  it('answers identical reads in flight from one upstream request, each with its own ETag check', async () => {
+    const url = '/api/endpoints?page=7&slow=1';
+    const { headers } = await request(app.getHttpServer()).get(url).expect(200);
+    const etag = headers['etag'] as string;
+    const sent = upstreamRequests.length;
+
+    const [fresh, cached] = await Promise.all([
+      request(app.getHttpServer()).get(url),
+      request(app.getHttpServer()).get(url).set('if-none-match', etag),
+    ]);
+
+    expect(fresh.status).toBe(200);
+    expect(fresh.headers['etag']).toBe(etag);
+    expect(fresh.body).toEqual({ items: [], total: 0 });
+    expect(cached.status).toBe(304);
+    expect(upstreamRequests.length).toBe(sent + 1);
   });
 
   it('forwards the threats page query and relays upstream errors', async () => {
