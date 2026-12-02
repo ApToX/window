@@ -30,6 +30,27 @@ export default tseslint.config(
     },
   },
   {
+    files: ['services/{state-manager,tcp-commander}/src/**/*.ts'],
+    ignores: [
+      '**/*.spec.ts',
+      '**/*.int-spec.ts',
+      'services/*/src/messaging/messaging.module.ts',
+      // Relays endpoint reports and connection events: nothing is written before the publish, and
+      // a report is acked only after it, so the endpoint resends anything lost.
+      'services/tcp-commander/src/connections/endpoint-connections.service.ts',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'CallExpression[callee.property.name=/^publish(Raw)?$/]',
+          message:
+            'Publish through the outbox: call `enqueue` inside the transaction that writes the data.',
+        },
+      ],
+    },
+  },
+  {
     files: ['apps/web/**/*.{ts,tsx}'],
     languageOptions: {
       globals: { ...globals.browser },
