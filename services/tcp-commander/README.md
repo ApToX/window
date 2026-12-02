@@ -55,7 +55,7 @@ live in `libs/contracts/src/tcp.ts`; framing and parsing live in
 
 | Direction | Frame | Notes |
 | --- | --- | --- |
-| endpoint → Window | `{"type":"hello","endpointUuid","nextExpectedAt?"}` | Must be first and only once |
+| endpoint → Window | `{"type":"hello","endpointUuid","nextExpectedAt?"}` | Must be first and only once. In every frame, a `nextExpectedAt` more than 30 days ahead is clamped to 30 days |
 | Window → endpoint | `{"type":"welcome"}` | After `endpoint.connected` is confirmed by the broker |
 | Window → endpoint | `{"type":"scan","commandId"}` | Answer over REST: `POST /api/scan-results` with this `commandId` |
 | Window → endpoint | `{"type":"terminate","commandId","scanId","hashes"}` | Answer with `terminate_result` |
@@ -74,7 +74,7 @@ Called by api-gateway only.
 | --- | --- | --- |
 | `POST` | `/endpoints/:uuid/scan` | Stores a `scan` command, or returns the open one → `202 {commandId, alreadyPending}`. Also works for an endpoint that is offline or has never been seen |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
-| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable; the Compose health check uses it |
+| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable or the RabbitMQ consumer channel is closed; the Compose health check uses it |
 
 ## Messaging
 
@@ -176,11 +176,11 @@ and anything sent after it, then sends the `error` frame and its FIN. The socket
 device answers with its own FIN (until then its data is read and dropped, so no reset loses the
 `error` frame), or is destroyed after a second, so a device that never closes its side cannot
 keep the connection open. A zod schema per frame type validates and
-normalizes UUIDs (RFC 9562, as on REST), hashes (32–128 hex) and dates (lowercase, ISO-8601 with a
+normalizes UUIDs (RFC 9562, as on REST), hashes (MD5 to SHA-512 hex) and dates (lowercase, ISO-8601 with a
 required timezone offset) before anything is published. The field schemas come from
 `@window/contracts`, and `scan_result` reuses the REST report's fields, so both channels apply the
 same rules, including the 10,000-hash limit per report (and per `terminate_result`). A rejected frame gets one short `error`
-message naming the first problem only (`hashes.0 must be a 32-128 character hex hash`). Any frame
+message naming the first problem only (`hashes.0 must be a hex hash of 32, 40, 56, 64, 96 or 128 characters`). Any frame
 other than `hello` sent before `hello` closes the connection.
 Sockets use TCP keep-alive (30 s) and `noDelay`.
 

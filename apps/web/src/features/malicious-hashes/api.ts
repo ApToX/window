@@ -13,7 +13,6 @@ export function fetchMaliciousHashes(
   return request('/malicious-hashes', { params: { ...query }, signal });
 }
 
-/** Adds a hash, or updates its description when it is already listed. */
 export function addMaliciousHash(entry: NewMaliciousHash): Promise<MaliciousHash> {
   return request('/malicious-hashes', { method: 'POST', body: entry });
 }

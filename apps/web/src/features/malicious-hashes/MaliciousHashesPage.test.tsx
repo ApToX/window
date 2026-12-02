@@ -53,6 +53,17 @@ describe('MaliciousHashesPage', () => {
     await waitFor(() => expect(listCalls()).toBe(before + 1));
   });
 
+  it('names the hash lengths the API accepts', async () => {
+    mockHashesApi();
+    const { user } = renderWithProviders(<MaliciousHashesPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add hash' }));
+
+    expect(
+      within(await screen.findByRole('dialog')).getByText(/32, 40, 56, 64, 96 or 128 characters/),
+    ).toBeInTheDocument();
+  });
+
   it('rejects a malformed hash without calling the API', async () => {
     const { fetch } = mockHashesApi();
     const { user } = renderWithProviders(<MaliciousHashesPage />);
