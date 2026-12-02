@@ -43,5 +43,40 @@ export default tseslint.config(
       'react-refresh/only-export-components': 'warn',
     },
   },
+  // A relative path's target depends on the importing file's depth, so each depth gets its own pattern.
+  ...[0, 1, 2, 3].map((depth) => ({
+    files: [`apps/web/src/features/*/${'*/'.repeat(depth)}*.{ts,tsx}`],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: `^(\\.\\./){${depth + 1}}([^./]|\\.\\./(app|features)(/|$))`,
+              message:
+                'Import only from shared/ or your own feature; move code several features need into shared/.',
+            },
+          ],
+        },
+      ],
+    },
+  })),
+  {
+    files: ['services/api-gateway/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@window/database', '@window/database/*'],
+              message:
+                'api-gateway has no database; proxy reads to state-manager or hash-analyzer through upstream/.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier,
 );
