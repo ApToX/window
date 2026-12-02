@@ -73,3 +73,20 @@ Web (`apps/web/src`): `app/` shell, `features/<name>/` (`api.ts`, `hooks.ts`, pa
 - Conventional commits with scope: `feat(web): ...`, `fix(scans): ...`, `test(e2e): ...`, `docs(repo): ...`. PRs target `dev`.
 - Prettier (`.prettierrc`) + ESLint; `noUnusedLocals`/`noUnusedParameters` are on.
 - `docs/requirements.md` lists the task, clarified questions and open assumptions; update it when behavior changes one of them.
+
+## Pull requests
+
+- Write the Problem section for a reader who does not know the code. Open with a short **Background** that explains the few terms the problems use. State each problem as a bold consequence ("After a reconnect, an ack could delete the wrong message"), then numbered steps with concrete actors (message A, message B; endpoint A).
+- A description states only what the base branch really did. Check each "before" claim against the base before writing it.
+- When a commit changes tests, behavior or a merge, update the description in the same push: Evidence, Behaviour changes and Merge notes must match the branch head.
+- Resolve a review comment by changing the code, then reply on its thread with what changed.
+- Merge a PR only when asked to, one PR at a time.
+
+## Tests
+
+- No test that only restates what the compiler or another test already proves (e.g. a type-only spec for shapes that `typecheck` checks). Before adding a test, name the bug it would catch that no existing test does.
+
+## Comments
+
+- Default to no comment. Keep one only when it gives a reason the code cannot show: a non-obvious constraint, a trade-off, or a library quirk.
+- Remove comments that say what a function, type, parameter or line does, that say where a value was validated, or that repeat a name in prose.
