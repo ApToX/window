@@ -114,8 +114,17 @@ services:
 
   web:
     build: { context: ., dockerfile: apps/web/Dockerfile }
-    depends_on: [api-gateway]
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
     ports: ['8080:80']
+    healthcheck:
+      # nginx listens on IPv4 only, and busybox wget may resolve localhost to ::1.
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:80/']
+      interval: 10s
+      timeout: 5s
+      retries: 3
 
   # Optional test client: docker compose --profile simulator up
   endpoint-simulator:
