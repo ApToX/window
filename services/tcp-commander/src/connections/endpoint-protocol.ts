@@ -2,9 +2,10 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
-  hashSchema,
-  isoDateTimeSchema,
+  MAX_SCAN_HASHES,
+  nextExpectedAtSchema,
   scanResultSchema,
+  storedHashSchema,
   uuidSchema,
 } from '@window/contracts';
 import { z } from 'zod';
@@ -62,7 +63,7 @@ const endpointFrameSchema = z.discriminatedUnion(
     z.object({
       type: z.literal('hello'),
       endpointUuid: uuidSchema,
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
     z.object({
       type: z.literal('scan_result'),
@@ -73,13 +74,17 @@ const endpointFrameSchema = z.discriminatedUnion(
       type: z.literal('terminate_result'),
       commandId: uuidSchema,
       scanId: uuidSchema,
-      results: z.array(
-        z.object({
-          hash: hashSchema,
-          status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
-        }),
-      ),
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      results: z
+        .array(
+          z.object({
+            // A terminate may name any stored hash, including one of a non-standard length.
+            hash: storedHashSchema,
+            status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
+          }),
+        )
+        // elimination.reported holds at most this many, so refuse more here, not after the ack.
+        .max(MAX_SCAN_HASHES, { error: `must hold at most ${MAX_SCAN_HASHES} results` }),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
   ],
   { error: 'Unknown frame type' },
