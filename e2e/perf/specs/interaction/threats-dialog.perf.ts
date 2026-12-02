@@ -30,7 +30,7 @@ test.describe('threats dialog', () => {
       expectWithinBudget(open, { wallMs: BUDGET.openDialogMs });
 
       const polling = await probe.measure(
-        'poll with dialog open, 30 s',
+        `poll with dialog open, ${PERF_PROFILE.POLLING_MS / 1000} s`,
         undefined,
         PERF_PROFILE.POLLING_MS,
       );

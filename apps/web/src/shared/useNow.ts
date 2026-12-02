@@ -33,9 +33,10 @@ function getSnapshot(): number {
 }
 
 /**
- * The current time, re-rendering every 30 s, so relative times and overdue marks move on even
- * when the data behind them does not change.
+ * A value read from the current time, e.g. "5 minutes ago", read again every 30 s so relative
+ * times and overdue marks move on even when the data behind them does not change. The component
+ * re-renders only when the value changes, so `read` returns a primitive.
  */
-export function useNow(): number {
-  return useSyncExternalStore(subscribe, getSnapshot);
+export function useNow<T>(read: (now: number) => T): T {
+  return useSyncExternalStore(subscribe, () => read(getSnapshot()));
 }

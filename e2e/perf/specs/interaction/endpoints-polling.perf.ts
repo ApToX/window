@@ -27,7 +27,11 @@ async function pollHundredRows(page: Page, probe: PerfProbe): Promise<void> {
 
   await probe.measure('open endpoints tab', () => endpoints.goto(), 1000);
   await probe.measure('show 100 rows', () => endpoints.showRowsPerPage(100), 1000);
-  const polling = await probe.measure('poll for 30 s', undefined, PERF_PROFILE.POLLING_MS);
+  const polling = await probe.measure(
+    `poll for ${PERF_PROFILE.POLLING_MS / 1000} s`,
+    undefined,
+    PERF_PROFILE.POLLING_MS,
+  );
 
   expectWithinBudget(polling, { cpuPct: BUDGET.pollingCpuPct });
   expect

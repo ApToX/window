@@ -9,7 +9,11 @@ test.describe('malicious hashes polling', () => {
 
     await probe.measure('open malicious hashes tab', () => hashes.goto(), 1000);
     await probe.measure('show 100 rows', () => hashes.showRowsPerPage(100), 1000);
-    const polling = await probe.measure('poll for 30 s', undefined, PERF_PROFILE.POLLING_MS);
+    const polling = await probe.measure(
+      `poll for ${PERF_PROFILE.POLLING_MS / 1000} s`,
+      undefined,
+      PERF_PROFILE.POLLING_MS,
+    );
 
     expectWithinBudget(polling, { cpuPct: BUDGET.pollingCpuPct });
   });
