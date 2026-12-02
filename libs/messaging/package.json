@@ -1,0 +1,41 @@
+{
+  "name": "@window/messaging",
+  "version": "1.0.0",
+  "description": "RabbitMQ topology, confirmed publishing and retry/parking consumption shared by the Window services.",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run src",
+    "test:int": "vitest run test",
+    "test:cov": "vitest run --coverage",
+    "clean": "rimraf dist coverage *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@window/contracts": "*",
+    "amqp-connection-manager": "^5.0.1",
+    "amqplib": "^2.2.1"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.0.5",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  }
+}

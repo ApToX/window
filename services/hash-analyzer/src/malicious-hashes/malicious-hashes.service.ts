@@ -1,0 +1,203 @@
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { HASH_PATTERN, type MaliciousHash, type Page, ROUTING_KEY } from '@window/contracts';
+import type { Database } from '@window/database';
+import { MessageBus } from '@window/messaging';
+import { hashAnalyzerConfig, type HashAnalyzerConfig } from '../config/hash-analyzer.config.js';
+import { DATABASE } from '../database/database.constants.js';
+
+interface MaliciousHashRow {
+  hash: string;
+  description: string | null;
+  created_at: Date;
+}
+
+interface CountRow {
+  total: number;
+}
+
+/**
+ * The dynamic known-malicious list.
+ *
+ * Postgres is the source of truth; each instance keeps the whole list in a Set so a verdict is
+ * an in-memory lookup. The Set is reloaded when any instance changes the list (`hashes.updated`
+ * broadcast) and on a timer, in case a broadcast was missed. Every reload goes through
+ * `reloadCache()`, which never runs two reads at once.
+ */
+@Injectable()
+export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(MaliciousHashesService.name);
+  private cachedHashes = new Set<string>();
+  private refreshTimer?: NodeJS.Timeout;
+  private runningReload?: Promise<void>;
+  private queuedReload?: Promise<void>;
+
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    @Inject(hashAnalyzerConfig.KEY) private readonly config: HashAnalyzerConfig,
+    private readonly bus: MessageBus,
+  ) {}
+
+  /** Fills the cache before the bus starts consuming, then keeps it in sync. */
+  async onModuleInit(): Promise<void> {
+    await this.reloadCache();
+    this.startRefreshTimer();
+    this.bus.onBroadcast(ROUTING_KEY.HashesUpdated, () => this.reloadCache());
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.refreshTimer);
+  }
+
+  /** Returns the subset of the incoming hashes which are known to be malicious. */
+  filterMalicious(hashes: string[]): string[] {
+    return hashes.filter((hash) => this.cachedHashes.has(hash.toLowerCase()));
+  }
+
+  async listMaliciousHashes(page: number, pageSize: number): Promise<Page<MaliciousHash>> {
+    const offset = (page - 1) * pageSize;
+
+    const [hashesResult, countResult] = await Promise.all([
+      this.db.query<MaliciousHashRow>(
+        `SELECT hash, description, created_at FROM intel.malicious_hashes
+          ORDER BY created_at DESC, hash LIMIT $1 OFFSET $2`,
+        [pageSize, offset],
+      ),
+      this.db.query<CountRow>('SELECT count(*)::int AS total FROM intel.malicious_hashes'),
+    ]);
+
+    return {
+      items: hashesResult.rows.map((row) => this.toMaliciousHash(row)),
+      total: countResult.rows[0]?.total ?? 0,
+      page,
+      pageSize,
+    };
+  }
+
+  /** Adds a hash, or updates its description when it is already listed. */
+  async addMaliciousHash(hash: string, description: string | null = null): Promise<MaliciousHash> {
+    const insertResult = await this.db.query<MaliciousHashRow>(
+      `INSERT INTO intel.malicious_hashes (hash, description) VALUES ($1, $2)
+       ON CONFLICT (hash) DO UPDATE SET description = EXCLUDED.description
+       RETURNING hash, description, created_at`,
+      [hash.toLowerCase(), description],
+    );
+    await this.reloadAndBroadcastChange();
+    return this.toMaliciousHash(insertResult.rows[0]);
+  }
+
+  async removeMaliciousHash(hash: string): Promise<void> {
+    // A string that is not a hash can never be on the list, so it is "not found" rather than invalid.
+    if (!HASH_PATTERN.test(hash)) {
+      throw new NotFoundException(`${hash} is not on the list`);
+    }
+
+    const deleteResult = await this.db.query('DELETE FROM intel.malicious_hashes WHERE hash = $1', [
+      hash.toLowerCase(),
+    ]);
+    if (deleteResult.rowCount === 0) {
+      throw new NotFoundException(`${hash} is not on the list`);
+    }
+
+    await this.reloadAndBroadcastChange();
+  }
+
+  /**
+   * Reloads the cache. Resolves once a read that started after this call has been applied, so a
+   * caller that just committed a change sees it.
+   *
+   * At most one read runs and at most one waits behind it ("single-flight"):
+   * - reads never overlap, so an older snapshot can never finish last and overwrite a newer one
+   *   (which would drop a just-added hash until the next reload);
+   * - callers that arrive while a read runs share the one queued read, so a burst of changes
+   *   costs two reads per instance, not one each, and only one result set is in memory at a time;
+   * - a failed read rejects only its own callers; the queued read still runs.
+   */
+  reloadCache(): Promise<void> {
+    // The queued read has not started yet, so it will still see this caller's change.
+    if (this.queuedReload) {
+      return this.queuedReload;
+    }
+    if (!this.runningReload) {
+      return this.startReload();
+    }
+    this.queuedReload = this.reloadAfterRunningOne();
+    return this.queuedReload;
+  }
+
+  private startRefreshTimer(): void {
+    if (this.refreshTimer) {
+      return;
+    }
+    this.refreshTimer = setInterval(() => {
+      this.reloadCache().catch((error: unknown) => {
+        this.logger.warn(`Refreshing the hash list failed: ${String(error)}`);
+      });
+    }, this.config.refreshIntervalMs);
+  }
+
+  private async reloadAfterRunningOne(): Promise<void> {
+    try {
+      await this.runningReload;
+    } catch {
+      // That read's failure belongs to its own callers; this queued read still runs.
+    }
+    this.queuedReload = undefined;
+    return this.startReload();
+  }
+
+  private startReload(): Promise<void> {
+    const reload = this.readHashesIntoCache().finally(() => {
+      if (this.runningReload === reload) {
+        this.runningReload = undefined;
+      }
+    });
+    this.runningReload = reload;
+    return reload;
+  }
+
+  /** Replaces the cache with the current list in one step, so lookups never see a partial list. */
+  private async readHashesIntoCache(): Promise<void> {
+    const queryStartedAt = performance.now();
+    const hashesResult = await this.db.query<{ hash: string }>(
+      'SELECT hash FROM intel.malicious_hashes',
+    );
+    const queryFinishedAt = performance.now();
+
+    const freshHashes = new Set<string>();
+    for (const row of hashesResult.rows) {
+      freshHashes.add(row.hash);
+    }
+    this.cachedHashes = freshHashes;
+
+    // Building the Set is synchronous: verdicts and HTTP wait for it. The stress tests read this line.
+    this.logger.debug(
+      `Loaded ${this.cachedHashes.size} hashes (query ${Math.round(queryFinishedAt - queryStartedAt)} ms, ` +
+        `building the set ${Math.round(performance.now() - queryFinishedAt)} ms)`,
+    );
+  }
+
+  private async reloadAndBroadcastChange(): Promise<void> {
+    await this.reloadCache();
+    try {
+      await this.bus.publish(ROUTING_KEY.HashesUpdated, { changedAt: new Date().toISOString() });
+    } catch (error) {
+      // Other instances still converge on their next timed refresh.
+      this.logger.warn(`Could not broadcast the hash list change: ${String(error)}`);
+    }
+  }
+
+  private toMaliciousHash(row: MaliciousHashRow): MaliciousHash {
+    return {
+      hash: row.hash,
+      description: row.description,
+      createdAt: new Date(row.created_at).toISOString(),
+    };
+  }
+}

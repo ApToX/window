@@ -1,0 +1,152 @@
+import type { ConsumeMessage } from 'amqplib';
+
+const NON_RETRYABLE = Symbol.for('@window/messaging.NonRetryableError');
+
+/** Thrown by a handler when retrying cannot help; the message is parked straight away. */
+export class NonRetryableError extends Error {
+  override readonly name = 'NonRetryableError';
+  readonly [NON_RETRYABLE] = true;
+
+  /**
+   * Checks a global brand instead of the prototype: when two copies of this package are loaded, a
+   * plain `instanceof` misses errors from the other copy and the message is retried 10 times.
+   * A subclass keeps the ordinary prototype check, so it does not match every NonRetryableError.
+   */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    if (this !== NonRetryableError) {
+      return Function.prototype[Symbol.hasInstance].call(this, value);
+    }
+    return typeof value === 'object' && value !== null && NON_RETRYABLE in value;
+  }
+}
+
+/** Header counting how many times a message went through the retry queue. */
+export const RETRY_COUNT_HEADER = 'x-window-retry-count';
+
+export interface MessageMeta {
+  routingKey: string;
+  messageId?: string;
+  /**
+   * 0 on the first delivery, then 1, 2, … after each counted retry. A retry because a dependency
+   * was down (`isDependencyOutage`) keeps the count, so the same attempt can be delivered many times.
+   */
+  attempt: number;
+}
+
+export type MessageHandler<T = unknown> = (payload: T, meta: MessageMeta) => Promise<void> | void;
+
+export interface BusLogger {
+  log(message: string): void;
+  warn(message: string): void;
+  error(message: string, trace?: string): void;
+}
+
+/** The channel operations a delivery can end in. */
+export interface DeliveryChannel {
+  ack(message: ConsumeMessage): void;
+  nack(message: ConsumeMessage, allUpTo?: boolean, requeue?: boolean): void;
+  /** Copies the message to the retry queue; resolves once the broker confirms the copy. */
+  retry(message: ConsumeMessage, attempt: number): Promise<void>;
+}
+
+export type Outcome = 'acked' | 'retried' | 'parked' | 'requeued';
+
+/**
+ * Settles one delivery. The original is acknowledged only after the handler succeeded or a copy
+ * is safely in the retry queue, so a crash at any point redelivers rather than loses it.
+ */
+export class Dispatcher {
+  constructor(
+    private readonly channel: DeliveryChannel,
+    private readonly handlers: ReadonlyMap<string, MessageHandler>,
+    private readonly maxRetries: number,
+    private readonly logger: BusLogger,
+    /** Failures that mean a dependency is down: retried without using up `maxRetries`. */
+    private readonly isDependencyOutage: (error: unknown) => boolean = () => false,
+  ) {}
+
+  async dispatch(message: ConsumeMessage): Promise<Outcome> {
+    const routingKey = String(message.properties.type ?? message.fields.routingKey);
+    const attempt = Number(message.properties.headers?.[RETRY_COUNT_HEADER] ?? 0);
+    const label = `${routingKey} ${message.properties.messageId ?? ''}`.trim();
+
+    const handler = this.handlers.get(routingKey);
+    if (!handler) {
+      return this.park(message, `${label}: no handler registered`);
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(message.content.toString('utf8'));
+    } catch {
+      return this.park(message, `${label}: body is not valid JSON`);
+    }
+
+    try {
+      await handler(payload, { routingKey, messageId: message.properties.messageId, attempt });
+      this.channel.ack(message);
+      return 'acked';
+    } catch (error) {
+      return this.settleFailedDelivery(message, label, attempt, error);
+    }
+  }
+
+  /** Parks, retries, or (when even the retry cannot be scheduled) requeues a failed delivery. */
+  private async settleFailedDelivery(
+    message: ConsumeMessage,
+    label: string,
+    attempt: number,
+    error: unknown,
+  ): Promise<Outcome> {
+    const reason = errorMessageOf(error);
+
+    if (error instanceof NonRetryableError) {
+      return this.park(message, `${label}: ${reason}`);
+    }
+
+    // The message is fine and the dependency will return: parking it would drop accepted work
+    // after any outage longer than the retry budget. So an outage neither parks nor counts.
+    const isOutage = this.isDependencyOutage(error);
+    if (!isOutage && attempt >= this.maxRetries) {
+      return this.park(message, `${label}: gave up after ${attempt} retries: ${reason}`);
+    }
+
+    let nextAttempt = attempt + 1;
+    if (isOutage) {
+      nextAttempt = attempt;
+    }
+
+    try {
+      await this.channel.retry(message, nextAttempt);
+      this.channel.ack(message);
+    } catch (retryError) {
+      // The broker is unreachable; leave the original where it is.
+      this.logger.error(`${label}: could not schedule a retry`, String(retryError));
+      this.channel.nack(message, false, true);
+      return 'requeued';
+    }
+
+    if (isOutage) {
+      this.logger.warn(
+        `${label}: dependency unavailable, retrying without counting an attempt: ${reason}`,
+      );
+    } else {
+      this.logger.warn(`${label}: attempt ${attempt + 1} failed, retrying: ${reason}`);
+    }
+    return 'retried';
+  }
+
+  /** Rejecting without requeue dead-letters the message into the service's parking queue. */
+  private park(message: ConsumeMessage, reason: string): Outcome {
+    this.logger.error(`Parking message: ${reason}`);
+    this.channel.nack(message, false, false);
+    return 'parked';
+  }
+}
+
+function errorMessageOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}

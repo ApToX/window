@@ -1,0 +1,61 @@
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { CommunicationType, ROUTING_KEY } from '@window/contracts';
+import type { MessageBus } from '@window/messaging';
+import { ScanResultsController } from './scan-results.controller.js';
+
+const SCAN = '11111111-1111-4111-8111-111111111111';
+const ENDPOINT = '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f';
+
+describe('ScanResultsController', () => {
+  const publish = vi.fn().mockResolvedValue(undefined);
+  const controller = new ScanResultsController({ publish } as unknown as MessageBus);
+
+  beforeAll(() => {
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(() => publish.mockClear());
+
+  it('publishes a normalised report keyed by its scan id', async () => {
+    await expect(
+      controller.receiveScanResult({
+        scanId: SCAN.toUpperCase(),
+        endpointUuid: ENDPOINT.toUpperCase(),
+        hashes: ['AA'.repeat(16), 'aa'.repeat(16), 'bb'.repeat(16)],
+        nextExpectedAt: '2026-11-02T12:05:00+02:00',
+      }),
+    ).resolves.toEqual({ accepted: true, scanId: SCAN });
+
+    expect(publish).toHaveBeenCalledWith(
+      ROUTING_KEY.ScanReceived,
+      {
+        scanId: SCAN,
+        commandId: undefined,
+        endpointUuid: ENDPOINT,
+        hashes: ['aa'.repeat(16), 'bb'.repeat(16)],
+        nextExpectedAt: '2026-11-02T10:05:00.000Z',
+        communicationType: CommunicationType.Rest,
+        receivedAt: expect.any(String),
+      },
+      // The same id for a retried report, so the broker side recognises the duplicate.
+      { messageId: `scan:${SCAN}` },
+    );
+  });
+
+  it('answers 503 when the broker does not confirm, so the endpoint retries', async () => {
+    publish.mockRejectedValueOnce(new Error('publish timeout'));
+
+    await expect(
+      controller.receiveScanResult({
+        scanId: SCAN,
+        endpointUuid: ENDPOINT,
+        hashes: [],
+        nextExpectedAt: '2026-11-02T10:05:00Z',
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+});

@@ -1,0 +1,47 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+build/
+*.tsbuildinfo
+
+# test output
+coverage/
+
+# environment
+.env
+.env.*
+!.env.example
+
+# editors
+.idea/
+.vscode/
+*.swp
+
+# logs
+*.log
+npm-debug.log*
+
+# os
+.DS_Store
+Thumbs.db
+
+# playwright
+e2e/test-results/
+e2e/playwright-report/
+e2e/perf-report/
+e2e/perf-results/
+
+# k6 run summaries
+load/results/*
+!load/results/.gitkeep
+
+# claude scratch screenshots
+.claude/screenshots/
+
+# local agent workspaces: git worktrees and oh-my-claudecode state
+.claude/worktrees/
+.omc/
+
+/Sleek - “Window” Task Description.pdf

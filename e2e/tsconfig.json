@@ -1,0 +1,20 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "incremental": false,
+    "types": ["node"]
+  },
+  "include": [
+    "playwright.config.ts",
+    "playwright.perf.config.ts",
+    "global-setup.ts",
+    "specs/**/*.ts",
+    "pages/**/*.ts",
+    "helpers/**/*.ts",
+    "object-repository/**/*.ts",
+    "perf/**/*.ts"
+  ]
+}

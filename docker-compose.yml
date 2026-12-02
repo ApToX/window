@@ -1,0 +1,142 @@
+name: window
+
+x-service: &service
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+# Internal services: ready while Postgres and RabbitMQ are reachable (GET /health/ready).
+x-ready-check: &ready-check
+  test:
+    [
+      'CMD',
+      'node',
+      '-e',
+      "fetch('http://localhost:' + process.env.PORT + '/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+    ]
+  interval: 10s
+  timeout: 5s
+  retries: 3
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgres://window:window@postgres:5432/window
+  RABBITMQ_URL: amqp://window:window@rabbitmq:5672
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: window
+      POSTGRES_PASSWORD: window
+      POSTGRES_DB: window
+    ports: ['5432:5432']
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U window -d window']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: window
+      RABBITMQ_DEFAULT_PASS: window
+    ports: ['5672:5672', '15672:15672']
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  state-manager:
+    <<: *service
+    build: { context: ., args: { SERVICE: state-manager } }
+    environment:
+      <<: *backend-env
+      PORT: 3001
+      INACTIVE_AFTER_MS: 86400000
+    healthcheck: *ready-check
+
+  hash-analyzer:
+    <<: *service
+    build: { context: ., args: { SERVICE: hash-analyzer } }
+    environment:
+      <<: *backend-env
+      PORT: 3002
+    healthcheck: *ready-check
+
+  tcp-commander:
+    <<: *service
+    build: { context: ., args: { SERVICE: tcp-commander } }
+    environment:
+      <<: *backend-env
+      PORT: 3003
+      TCP_PORT: 4000
+    ports: ['4000:4000']
+    healthcheck: *ready-check
+
+  api-gateway:
+    <<: *service
+    build: { context: ., args: { SERVICE: api-gateway } }
+    environment:
+      RABBITMQ_URL: amqp://window:window@rabbitmq:5672
+      PORT: 3000
+      STATE_MANAGER_URL: http://state-manager:3001
+      HASH_ANALYZER_URL: http://hash-analyzer:3002
+      TCP_COMMANDER_URL: http://tcp-commander:3003
+      WEB_ORIGIN: http://localhost:8080
+    ports: ['3000:3000']
+    healthcheck:
+      # Ready only while connected to RabbitMQ (GET /api/health/ready).
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3000/api/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    depends_on: [api-gateway]
+    ports: ['8080:80']
+
+  # Optional test client: docker compose --profile simulator up
+  endpoint-simulator:
+    profiles: [simulator]
+    image: node:24-alpine
+    working_dir: /simulator
+    volumes: ['./tools/endpoint-simulator:/simulator:ro']
+    command: ['node', 'simulator.mjs']
+    environment:
+      API_URL: http://api-gateway:3000/api
+      TCP_HOST: tcp-commander
+      TCP_PORT: 4000
+      ENDPOINTS: 8
+    depends_on: [api-gateway, tcp-commander]
+
+  # Load tests (k6) against the running stack: npm run test:load (see load/README.md)
+  k6:
+    profiles: [load]
+    image: grafana/k6:2.4.0
+    # Writes the run summary to load/results/; the image's own user cannot write a host bind
+    # mount on Linux.
+    user: root
+    working_dir: /load
+    volumes: ['./load:/load']
+    environment:
+      BASE_URL: http://api-gateway:3000
+      PROFILE: ${PROFILE:-smoke}
+    depends_on: [api-gateway]
+
+volumes:
+  postgres-data:
+  rabbitmq-data:

@@ -1,0 +1,316 @@
+import { createServer, type AddressInfo, type Server } from 'node:net';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnModuleDestroy,
+} from '@nestjs/common';
+import {
+  type ConnectionsPresentEvent,
+  CommunicationType,
+  type EndpointFrame,
+  ROUTING_KEY,
+  scanReceivedMessageId,
+  toScanReceivedEvent,
+} from '@window/contracts';
+import { MessageBus } from '@window/messaging';
+import { CommandsRepository, toCommandFrame } from '../commands/commands.repository.js';
+import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
+import { EndpointConnection } from './endpoint-connection.js';
+import { parseEndpointFrame } from './endpoint-protocol.js';
+
+type HelloFrame = Extract<EndpointFrame, { type: 'hello' }>;
+type ReportFrame = Exclude<EndpointFrame, HelloFrame>;
+type ScanResultFrame = Extract<EndpointFrame, { type: 'scan_result' }>;
+type TerminateResultFrame = Extract<EndpointFrame, { type: 'terminate_result' }>;
+
+/**
+ * TCP server endpoint devices keep a connection open to.
+ *
+ * The endpoint dials in (so it can sit behind NAT) and says `hello`; Window then pushes `scan` and
+ * `terminate` commands over that connection. A report is acknowledged to the endpoint only after
+ * RabbitMQ confirmed it, so the endpoint can resend anything unacknowledged.
+ *
+ * An endpoint is active while connected, so connections are published: `endpoint.connected` on
+ * `hello` (refused if it cannot be published), `endpoint.disconnected` on close, and every
+ * `presenceIntervalMs` a `connections.present` lease that expires if this instance dies.
+ */
+@Injectable()
+export class EndpointConnectionsService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger(EndpointConnectionsService.name);
+  /** The connection this instance holds for each endpoint, keyed by endpoint uuid. */
+  private readonly connections = new Map<string, EndpointConnection>();
+  private server?: Server;
+  private sweepTimer?: NodeJS.Timeout;
+  private presenceTimer?: NodeJS.Timeout;
+
+  constructor(
+    @Inject(tcpCommanderConfig.KEY) private readonly config: TcpCommanderConfig,
+    private readonly commands: CommandsRepository,
+    private readonly bus: MessageBus,
+  ) {}
+
+  /** Runs after MessagingModule's bootstrap (a deeper module), so the bus is already up. */
+  async onApplicationBootstrap(): Promise<void> {
+    const port = await this.listen();
+    this.logger.log(`Accepting endpoint connections on TCP ${port}`);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    clearInterval(this.sweepTimer);
+    clearInterval(this.presenceTimer);
+    for (const connection of this.connections.values()) {
+      connection.destroy();
+    }
+
+    const server = this.server;
+    if (!server) {
+      return;
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  /** Starts accepting endpoints; resolves with the bound port (useful with port 0 in tests). */
+  async listen(port = this.config.tcpPort): Promise<number> {
+    const server = createServer((socket) => {
+      new EndpointConnection(socket, this.logger, this.config.maxFrameBytes, {
+        onLine: (connection, line) => this.handleLine(connection, line),
+        onClose: (connection) => this.onConnectionClosed(connection),
+      });
+    });
+    this.server = server;
+    await new Promise<void>((resolve) => server.listen(port, resolve));
+
+    this.sweepTimer = setInterval(() => this.sweepDueCommands(), this.config.sweepIntervalMs);
+    this.presenceTimer = setInterval(
+      () => void this.announcePresence(),
+      this.config.presenceIntervalMs,
+    );
+    return (server.address() as AddressInfo).port;
+  }
+
+  isConnected(endpointUuid: string): boolean {
+    return this.connections.has(endpointUuid);
+  }
+
+  /**
+   * Queues a send of the endpoint's due commands if this instance holds its connection; does
+   * nothing otherwise. Returns at once: the send runs after the connection's earlier tasks.
+   */
+  deliverPending(endpointUuid: string): void {
+    const connection = this.connections.get(endpointUuid);
+    if (!connection) {
+      return;
+    }
+    connection.runInOrder(() =>
+      this.deliverDueCommands(connection, endpointUuid, this.config.resendAfterMs),
+    );
+  }
+
+  /** Extends the lease of every connection this instance holds. */
+  async announcePresence(): Promise<void> {
+    if (this.connections.size === 0) {
+      return;
+    }
+
+    const announcedAt = new Date();
+    const heldConnections: ConnectionsPresentEvent['connections'] = [];
+    for (const [endpointUuid, connection] of this.connections) {
+      heldConnections.push({ endpointUuid, connectionId: connection.id });
+    }
+
+    try {
+      await this.bus.publish(ROUTING_KEY.ConnectionsPresent, {
+        at: announcedAt.toISOString(),
+        connectedUntil: this.leaseEndingAfter(announcedAt),
+        connections: heldConnections,
+      });
+    } catch (error) {
+      this.logger.warn(`Could not announce connections: ${String(error)}`);
+    }
+  }
+
+  private async handleLine(connection: EndpointConnection, line: string): Promise<void> {
+    let frame: EndpointFrame;
+    try {
+      frame = parseEndpointFrame(line);
+    } catch (error) {
+      connection.reject((error as Error).message);
+      return;
+    }
+
+    if (frame.type === 'hello') {
+      await this.onHello(connection, frame);
+      return;
+    }
+    if (!connection.endpointUuid) {
+      connection.rejectAndClose('Send hello first');
+      return;
+    }
+    await this.acceptReport(connection, connection.endpointUuid, frame);
+  }
+
+  private async onHello(connection: EndpointConnection, frame: HelloFrame): Promise<void> {
+    if (connection.endpointUuid) {
+      connection.reject('Already said hello');
+      return;
+    }
+
+    const endpointUuid = frame.endpointUuid;
+    const connectedAt = new Date();
+    try {
+      // Registers a new endpoint and marks it active; without it the endpoint must not be served.
+      await this.bus.publish(
+        ROUTING_KEY.EndpointConnected,
+        {
+          endpointUuid,
+          connectionId: connection.id,
+          connectedAt: connectedAt.toISOString(),
+          connectedUntil: this.leaseEndingAfter(connectedAt),
+          nextExpectedAt: frame.nextExpectedAt,
+        },
+        { messageId: `connected:${connection.id}` },
+      );
+    } catch (error) {
+      this.logger.error(`Could not register the connection of ${endpointUuid}`, String(error));
+      connection.rejectAndClose('Not accepted, connect again later');
+      return;
+    }
+
+    // Set even if the socket closed meanwhile: reports it sent before closing still count.
+    connection.endpointUuid = endpointUuid;
+    if (connection.closed) {
+      // Its close event already ran without an endpoint to announce, so announce it here.
+      void this.announceDisconnect(connection, endpointUuid);
+      return;
+    }
+
+    const previousConnection = this.connections.get(endpointUuid);
+    if (previousConnection && previousConnection !== connection) {
+      // The endpoint reconnected before its old connection timed out.
+      previousConnection.destroy();
+    }
+    this.connections.set(endpointUuid, connection);
+    this.logger.log(`Endpoint ${endpointUuid} connected`);
+    await connection.send({ type: 'welcome' });
+
+    // Anything sent over a previous connection may have been lost with it, so resend everything.
+    await this.deliverDueCommands(connection, endpointUuid, 0);
+  }
+
+  /** Publishes a report, closes the command it answers, and acks it only once both are done. */
+  private async acceptReport(
+    connection: EndpointConnection,
+    endpointUuid: string,
+    frame: ReportFrame,
+  ): Promise<void> {
+    let ackRef: string;
+    if (frame.type === 'scan_result') {
+      ackRef = frame.scanId;
+    } else {
+      ackRef = frame.commandId;
+    }
+
+    try {
+      if (frame.type === 'scan_result') {
+        await this.publishScanResult(endpointUuid, frame);
+      } else {
+        await this.publishTerminateResult(endpointUuid, frame);
+      }
+      if (frame.commandId) {
+        await this.commands.completeCommand(frame.commandId, endpointUuid);
+      }
+      await connection.send({ type: 'ack', ref: ackRef });
+    } catch (error) {
+      this.logger.error(`Could not accept ${frame.type} from ${endpointUuid}`, String(error));
+      await connection.send({
+        type: 'error',
+        ref: ackRef,
+        message: 'Not accepted, send it again later',
+      });
+    }
+  }
+
+  private async publishScanResult(endpointUuid: string, frame: ScanResultFrame): Promise<void> {
+    const scanReceived = toScanReceivedEvent({ ...frame, endpointUuid }, CommunicationType.Tcp);
+    await this.bus.publish(ROUTING_KEY.ScanReceived, scanReceived, {
+      messageId: scanReceivedMessageId(scanReceived.scanId),
+    });
+  }
+
+  private async publishTerminateResult(
+    endpointUuid: string,
+    frame: TerminateResultFrame,
+  ): Promise<void> {
+    await this.bus.publish(
+      ROUTING_KEY.EliminationReported,
+      {
+        commandId: frame.commandId,
+        scanId: frame.scanId,
+        endpointUuid,
+        results: frame.results,
+        receivedAt: new Date().toISOString(),
+        nextExpectedAt: frame.nextExpectedAt,
+      },
+      { messageId: `eliminated:${frame.commandId}` },
+    );
+  }
+
+  private onConnectionClosed(connection: EndpointConnection): void {
+    const endpointUuid = connection.endpointUuid;
+    // Closed before `hello`: nothing was announced, so there is nothing to retract.
+    if (!endpointUuid) {
+      return;
+    }
+    // A reconnected endpoint already replaced this connection in the map; keep the new one.
+    if (this.connections.get(endpointUuid) === connection) {
+      this.connections.delete(endpointUuid);
+      this.logger.log(`Endpoint ${endpointUuid} disconnected`);
+    }
+    void this.announceDisconnect(connection, endpointUuid);
+  }
+
+  private async announceDisconnect(
+    connection: EndpointConnection,
+    endpointUuid: string,
+  ): Promise<void> {
+    try {
+      await this.bus.publish(
+        ROUTING_KEY.EndpointDisconnected,
+        { endpointUuid, connectionId: connection.id, disconnectedAt: new Date().toISOString() },
+        { messageId: `disconnected:${connection.id}` },
+      );
+    } catch (error) {
+      // The connection's lease runs out on its own.
+      this.logger.warn(`Could not publish that ${endpointUuid} disconnected: ${String(error)}`);
+    }
+  }
+
+  /** Resends due commands to every endpoint this instance holds. */
+  private sweepDueCommands(): void {
+    for (const endpointUuid of this.connections.keys()) {
+      this.deliverPending(endpointUuid);
+    }
+  }
+
+  /** Sends the due commands in order; stops at the first one the connection cannot take. */
+  private async deliverDueCommands(
+    connection: EndpointConnection,
+    endpointUuid: string,
+    resendAfterMs: number,
+  ): Promise<void> {
+    const dueCommands = await this.commands.findDueCommands(endpointUuid, resendAfterMs);
+    for (const command of dueCommands) {
+      const wasSent = await connection.send(toCommandFrame(command));
+      if (!wasSent) {
+        return;
+      }
+      await this.commands.markCommandSent(command.id);
+    }
+  }
+
+  private leaseEndingAfter(startedAt: Date): string {
+    return new Date(startedAt.getTime() + this.config.presenceLeaseMs).toISOString();
+  }
+}
