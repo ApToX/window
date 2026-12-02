@@ -10,6 +10,7 @@ export function renderWithProviders(ui: ReactElement) {
     defaultOptions: { queries: { retry: false, refetchInterval: false } },
   });
   return {
+    queryClient,
     user: userEvent.setup(),
     ...render(<AppProviders queryClient={queryClient}>{ui}</AppProviders>),
   };

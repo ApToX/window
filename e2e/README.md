@@ -109,7 +109,8 @@ time, script, style, layout), long tasks, frame times (fps, p95 and worst frame)
 garbage collection, DOM nodes and listeners, and network (requests, failures, bytes, slowest
 request); the page load also reports TTFB, FCP, LCP and CLS. The 100-row list is polled three
 ways, rewritten in the network layer: every refresh changes every row (the worst case), changes 3
-rows, or changes none. It needs at least 100 endpoints on the stack. Results print as a table and
+rows, or changes none. The open threats dialog is polled two ways: 25 threats with every list row
+changing, and 100 threats with 3 list rows changing. It needs at least 100 endpoints on the stack. Results print as a table and
 are attached as `perf.json` to the HTML report in `perf-report/`. Budgets (`config/thresholds.ts`)
 are soft assertions: a run reports every phase and fails if any budget was exceeded.
 

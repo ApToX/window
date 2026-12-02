@@ -122,6 +122,15 @@ export class EndpointsPage {
     await this.threatsDialogCloseButton.click();
   }
 
+  /** Picks how many threats the open dialog shows, and waits until that many rows are rendered. */
+  async showThreatsPerPage(rows: number): Promise<void> {
+    await this.threatsDialog.getByRole('combobox').click();
+    await this.page
+      .getByRole('option', { name: PAGINATION_SELECTORS.ROWS_PER_PAGE_OPTION(rows), exact: true })
+      .click();
+    await expect(this.threatsTableRows).toHaveCount(rows);
+  }
+
   async showNextThreatsPage(): Promise<void> {
     await this.threatsNextPageButton.click();
   }

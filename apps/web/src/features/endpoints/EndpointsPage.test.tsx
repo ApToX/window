@@ -162,6 +162,50 @@ describe('EndpointsPage', () => {
     expect(title.querySelector('p')).toBeNull();
   });
 
+  it('keeps the open threats dialog from rendering when an endpoints refresh leaves its threats as they were', async () => {
+    let calls = 0;
+    mockApi({
+      'GET /api/endpoints': () => ({
+        items: [endpoint, ++calls === 1 ? newcomer : { ...newcomer, threatsCount: 2 }],
+        total: 2,
+      }),
+      [`GET /api/endpoints/${UUID}/threats`]: () => ({ items: [threat()], total: 1 }),
+    });
+    const { user, queryClient } = renderWithProviders(<EndpointsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Show 1 threat' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText(HASH);
+    const dialogRenders = copyButtonRenders.get(HASH);
+
+    await act(() => queryClient.refetchQueries({ queryKey: ['endpoints'] }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Show 2 threats', hidden: true }),
+    ).toBeInTheDocument();
+    expect(copyButtonRenders.get(HASH)).toBe(dialogRenders);
+    expect(within(dialog).getByText(HASH)).toBeInTheDocument();
+  });
+
+  it('shows the threats a refresh of the open dialog brings', async () => {
+    let calls = 0;
+    mockApi({
+      'GET /api/endpoints': () => ({ items: [endpoint], total: 1 }),
+      [`GET /api/endpoints/${UUID}/threats`]: () => ({
+        items: [threat(++calls === 1 ? EliminationStatus.Pending : EliminationStatus.Eliminated)],
+        total: 1,
+      }),
+    });
+    const { user, queryClient } = renderWithProviders(<EndpointsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Show 1 threat' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Pending')).toBeInTheDocument();
+
+    await act(() => queryClient.refetchQueries({ queryKey: ['endpoints'] }));
+
+    expect(await within(dialog).findByText('Eliminated')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Pending')).not.toBeInTheDocument();
+  });
+
   it('pages a long threat list on the server', async () => {
     const threats = Array.from({ length: 60 }, (_, index) => ({
       hash: index.toString(16).padStart(32, '0'),
@@ -458,6 +502,15 @@ describe('EndpointsPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 });
+
+function threat(status = EliminationStatus.Eliminated) {
+  return {
+    hash: HASH,
+    status,
+    detectedAt: '2026-11-02T10:00:00.000Z',
+    updatedAt: '2026-11-02T10:00:01.000Z',
+  };
+}
 
 function lastQuery(
   fetch: ReturnType<typeof mockApi>,
