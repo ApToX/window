@@ -2,9 +2,10 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   type EndpointFrame,
   FINAL_ELIMINATION_STATUSES,
-  hashSchema,
-  isoDateTimeSchema,
+  MAX_SCAN_HASHES,
+  nextExpectedAtSchema,
   scanResultSchema,
+  storedHashSchema,
   uuidSchema,
 } from '@window/contracts';
 import { z } from 'zod';
@@ -20,18 +21,35 @@ export class ProtocolError extends Error {
  */
 export class FrameDecoder {
   private buffer = '';
+  private bufferBytes = 0;
   /** Holds back the bytes of a UTF-8 character split across two chunks. */
   private readonly utf8 = new StringDecoder('utf8');
 
   constructor(private readonly maxFrameBytes: number) {}
 
-  /** Returns the complete lines in `chunk`, keeping any trailing partial line for the next call. */
+  /**
+   * The limit counts the decoded UTF-8, so an invalid byte counts as the 3 bytes of U+FFFD.
+   * Sockets pass Buffers; a string chunk must not split a surrogate pair, or it is overcounted.
+   */
   push(chunk: Buffer | string): string[] {
-    this.buffer += typeof chunk === 'string' ? chunk : this.utf8.write(chunk);
-    const lines = this.buffer.split('\n');
-    this.buffer = lines.pop() ?? '';
+    // Only the new chunk is split and measured, so a frame dripped in tiny chunks costs linear work.
+    const lines = (typeof chunk === 'string' ? chunk : this.utf8.write(chunk)).split('\n');
+    const tail = lines.pop() ?? '';
+    if (lines.length > 0) {
+      lines[0] = this.buffer + lines[0];
+      this.buffer = '';
+      this.bufferBytes = 0;
+    }
+    this.buffer += tail;
+    this.bufferBytes += Buffer.byteLength(tail);
 
-    if (Buffer.byteLength(this.buffer) > this.maxFrameBytes) {
+    if (
+      this.bufferBytes > this.maxFrameBytes ||
+      lines.some((line) => Buffer.byteLength(line) > this.maxFrameBytes)
+    ) {
+      this.buffer = '';
+      this.bufferBytes = 0;
+      this.utf8.end();
       throw new ProtocolError(`Frame exceeds ${this.maxFrameBytes} bytes`);
     }
     return lines.map((line) => line.trim()).filter((line) => line.length > 0);
@@ -45,7 +63,7 @@ const endpointFrameSchema = z.discriminatedUnion(
     z.object({
       type: z.literal('hello'),
       endpointUuid: uuidSchema,
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
     z.object({
       type: z.literal('scan_result'),
@@ -56,13 +74,17 @@ const endpointFrameSchema = z.discriminatedUnion(
       type: z.literal('terminate_result'),
       commandId: uuidSchema,
       scanId: uuidSchema,
-      results: z.array(
-        z.object({
-          hash: hashSchema,
-          status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
-        }),
-      ),
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      results: z
+        .array(
+          z.object({
+            // A terminate may name any stored hash, including one of a non-standard length.
+            hash: storedHashSchema,
+            status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
+          }),
+        )
+        // elimination.reported holds at most this many, so refuse more here, not after the ack.
+        .max(MAX_SCAN_HASHES, { error: `must hold at most ${MAX_SCAN_HASHES} results` }),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
   ],
   { error: 'Unknown frame type' },

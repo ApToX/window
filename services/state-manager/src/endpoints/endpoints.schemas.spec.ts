@@ -1,3 +1,4 @@
+import { MAX_ENDPOINT_PAGE_SIZE } from '@window/contracts';
 import { listEndpointsQuerySchema } from './endpoints.schemas.js';
 
 function invalidFields(query: Record<string, string>): string[] {
@@ -29,7 +30,7 @@ describe('listEndpointsQuerySchema', () => {
   it.each([
     [{ page: '0' }, 'page'],
     [{ page: 'two' }, 'page'],
-    [{ pageSize: '101' }, 'pageSize'],
+    [{ pageSize: String(MAX_ENDPOINT_PAGE_SIZE + 1) }, 'pageSize'],
     [{ sortBy: 'password' }, 'sortBy'],
     [{ sortDir: 'sideways' }, 'sortDir'],
     [{ extra: '1' }, ''],

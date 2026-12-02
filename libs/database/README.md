@@ -96,6 +96,10 @@ to RabbitMQ:
   why every consumer is idempotent.
 - It keeps relaying while full batches come back. `nudge()` asks for a pass now. Passes never
   overlap within one instance, and a nudge during a pass schedules one more.
+- `stop()` (also `onModuleDestroy`) lets the running pass finish its current batch and resolves
+  once it ends. Nudges after it are ignored, so no pass touches the pool after shutdown; rows
+  committed meanwhile stay in the outbox. Another running instance relays them on its next pass,
+  or this one after its next `start()`.
 - Earlier versions marked published rows (`published_at`) and kept them for 24 h. Once an hour
   the relay deletes rows still marked that way, so an old instance running beside a new one during
   a rolling deploy leaves nothing behind. The claim skips them, so they are never published again.

@@ -30,7 +30,7 @@ export class HealthController {
     return this.health.check([]);
   }
 
-  /** Readiness: 503 while Postgres or RabbitMQ is unreachable. */
+  /** Readiness: 503 while Postgres or RabbitMQ is unreachable or the consumer channel is closed. */
   @Get('ready')
   @HealthCheck()
   ready(): Promise<HealthCheckResult> {

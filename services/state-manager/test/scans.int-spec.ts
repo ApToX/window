@@ -11,6 +11,9 @@ import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 import { ScansService } from '../src/scans/scans.service.js';
 import { BENIGN, ENDPOINT, MALWARE, migratedDatabase, outbox, scanEvent } from './fixtures.js';
 
+const OTHER_ENDPOINT = '1c4e3e5f-4d2b-4b9f-8a21-2e3c4d5e6f70';
+const LATER = '2026-11-02T10:10:00.000Z';
+
 describe('ScansService', () => {
   let db: Database;
   let scans: ScansService;
@@ -50,9 +53,33 @@ describe('ScansService', () => {
   it('ignores a redelivered scan', async () => {
     const scan = scanEvent();
     await scans.recordScan(scan);
+    const newer = scanEvent({ receivedAt: LATER });
+    await scans.recordScan(newer);
 
     await expect(scans.recordScan(scan)).resolves.toBe(false);
-    expect(await outbox(db)).toHaveLength(1);
+    expect(await outbox(db)).toHaveLength(2);
+    expect((await endpointRow()).last_scan_id).toBe(newer.scanId);
+  });
+
+  it("parks a report reusing another endpoint's scan id and keeps its own last scan", async () => {
+    const otherScan = scanEvent({ endpointUuid: OTHER_ENDPOINT });
+    await scans.recordScan(otherScan);
+    const reusedScan = scanEvent();
+    await scans.recordScan(reusedScan);
+
+    await expect(
+      scans.recordScan({ ...reusedScan, endpointUuid: OTHER_ENDPOINT, receivedAt: LATER }),
+    ).rejects.toBeInstanceOf(NonRetryableError);
+
+    const { rows } = await db.query<{ last_scan_id: string; last_seen_at: Date }>(
+      'SELECT last_scan_id, last_seen_at FROM state.endpoints WHERE uuid = $1',
+      [OTHER_ENDPOINT],
+    );
+    expect(rows[0]).toEqual({
+      last_scan_id: otherScan.scanId,
+      last_seen_at: new Date(otherScan.receivedAt),
+    });
+    expect(await outbox(db)).toHaveLength(2);
   });
 
   it('creates an endpoint whose first report came over TCP', async () => {
@@ -191,6 +218,28 @@ describe('ScansService', () => {
     });
   });
 
+  it("ignores elimination results for another endpoint's scan", async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+    await scans.recordScan(scanEvent({ endpointUuid: OTHER_ENDPOINT }));
+    await scans.recordVerdicts({
+      scanId: scan.scanId,
+      endpointUuid: ENDPOINT,
+      maliciousHashes: [MALWARE],
+    });
+
+    await scans.recordElimination({
+      commandId: 'c-1',
+      scanId: scan.scanId,
+      endpointUuid: OTHER_ENDPOINT,
+      results: [{ hash: MALWARE, status: EliminationStatus.Eliminated }],
+      receivedAt: LATER,
+    });
+
+    const { rows } = await db.query<{ status: string }>('SELECT status FROM state.threats');
+    expect(rows).toEqual([{ status: EliminationStatus.Pending }]);
+  });
+
   it('keeps the next expected time when an answer does not give one', async () => {
     await scans.recordScan(scanEvent({ nextExpectedAt: '2026-11-02T10:05:00.000Z' }));
 
@@ -247,6 +296,18 @@ describe('ScansService', () => {
       await scans.recordScanRequest(requested);
 
       expect(await pending()).toBeNull();
+    });
+
+    it("opens even when another endpoint's report already carried that command id", async () => {
+      await scans.recordScan(scanEvent({ endpointUuid: OTHER_ENDPOINT, commandId: COMMAND }));
+
+      await scans.recordScanRequest(requested);
+
+      const { rows } = await db.query<{ scan_requested_at: Date | null }>(
+        'SELECT scan_requested_at FROM state.endpoints WHERE uuid = $1',
+        [ENDPOINT],
+      );
+      expect(rows[0].scan_requested_at).toEqual(new Date(requested.requestedAt));
     });
 
     it('keeps the newer request when an older one arrives late', async () => {
