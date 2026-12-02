@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { eliminationResultSchema } from './events.js';
-import { isoDateTimeSchema, MAX_SCAN_HASHES, scanResultSchema, uuidSchema } from './validation.js';
+import {
+  MAX_SCAN_HASHES,
+  nextExpectedAtSchema,
+  scanResultSchema,
+  uuidSchema,
+} from './validation.js';
 
 /**
  * TCP protocol between tcp-commander and endpoint devices.
@@ -17,7 +22,7 @@ export const endpointFrameSchema = z.discriminatedUnion(
     z.object({
       type: z.literal('hello'),
       endpointUuid: uuidSchema,
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
     z.object({
       type: z.literal('scan_result'),
@@ -30,7 +35,7 @@ export const endpointFrameSchema = z.discriminatedUnion(
       results: z
         .array(eliminationResultSchema)
         .max(MAX_SCAN_HASHES, { error: `must hold at most ${MAX_SCAN_HASHES} results` }),
-      nextExpectedAt: isoDateTimeSchema.optional(),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
     }),
   ],
   { error: 'Unknown frame type' },
