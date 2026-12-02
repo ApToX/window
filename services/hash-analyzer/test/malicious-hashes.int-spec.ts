@@ -51,6 +51,13 @@ describe('MaliciousHashesService', () => {
     expect(service.filterMalicious([EICAR_MD5])).toEqual([]);
   });
 
+  it('removes a stored hash of a non-standard digest length', async () => {
+    const legacy = 'a'.repeat(33);
+    await db.query('INSERT INTO intel.malicious_hashes (hash) VALUES ($1)', [legacy]);
+
+    await expect(service.removeMaliciousHash(legacy.toUpperCase())).resolves.toBeUndefined();
+  });
+
   it('picks up a change made by another instance on reload', async () => {
     await db.query('INSERT INTO intel.malicious_hashes (hash) VALUES ($1)', [NEW_HASH]);
     expect(service.filterMalicious([NEW_HASH])).toEqual([]);
@@ -64,6 +71,13 @@ describe('MaliciousHashesService', () => {
     const page = await service.listMaliciousHashes(1, 2);
 
     expect(page.items).toHaveLength(2);
+    expect(page.total).toBe(5);
+  });
+
+  it('gives the total even for a page past the end', async () => {
+    const page = await service.listMaliciousHashes(10, 2);
+
+    expect(page.items).toEqual([]);
     expect(page.total).toBe(5);
   });
 
@@ -86,6 +100,51 @@ describe('MaliciousHashesService', () => {
     publish.mockRejectedValue(new Error('broker down'));
 
     await expect(service.addMaliciousHash(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
+  });
+
+  it('still answers and broadcasts a committed change when the local reload fails', async () => {
+    vi.spyOn(service, 'reloadCache').mockRejectedValue(new Error('connection reset'));
+
+    await expect(service.addMaliciousHash(NEW_HASH)).resolves.toMatchObject({ hash: NEW_HASH });
+    await expect(service.removeMaliciousHash(EICAR_MD5)).resolves.toBeUndefined();
+
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Object));
+  });
+
+  it('retries a failed local reload once, so this instance matches the change at once', async () => {
+    const reload = vi
+      .spyOn(service, 'reloadCache')
+      .mockRejectedValueOnce(new Error('connection reset'));
+
+    await service.addMaliciousHash(NEW_HASH);
+
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
+  });
+
+  it('keeps the stored description when a hash is re-added without one', async () => {
+    await service.addMaliciousHash(NEW_HASH, 'found in the wild');
+
+    await expect(service.addMaliciousHash(NEW_HASH)).resolves.toMatchObject({
+      description: 'found in the wild',
+    });
+    await expect(service.addMaliciousHash(NEW_HASH, '')).resolves.toMatchObject({
+      description: 'found in the wild',
+    });
+    await expect(service.addMaliciousHash(NEW_HASH, 'dropper')).resolves.toMatchObject({
+      description: 'dropper',
+    });
+  });
+
+  it('reads the page and its total in one query', async () => {
+    const query = vi.spyOn(db, 'query');
+
+    const page = await service.listMaliciousHashes(1, 2);
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(page.items).toHaveLength(2);
+    expect(page.total).toBe(5);
   });
 
   describe('two instances on one database', () => {
