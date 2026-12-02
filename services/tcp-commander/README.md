@@ -212,6 +212,11 @@ restart by design: endpoints reconnect, and the commands are still in Postgres.
   endpoints with something due: at 10,000 connections with 1% due, about 200 queries and 150 ms
   per sweep (`tools/perf/tcp-sweep.mjs`). For delivery faster than the sweep across instances, see
   Postgres `LISTEN/NOTIFY` (architecture § 10 lists the options).
+- **Reconnect storm.** Hellos that arrive while a read of open commands runs share the next one
+  (`findDueCommandsOf`, `= ANY` of their uuids), so 10,000 endpoints reconnecting at once cost a
+  few reads plus one update per command sent, not 10,000 reads: every due command arrives within
+  about 2.8 s, against 6.3 s with one read per hello (`tools/perf/tcp-hello-storm.mjs`). What is
+  left is mostly the `endpoint.connected` confirm of each hello.
 - **Presence** is one message per instance every 30 s, whatever the number of connections, and one
   `unnest` update in state-manager.
 - **Rebalancing:** restarting an instance drops its sockets. Endpoints reconnect, possibly to
@@ -228,4 +233,4 @@ npm test -w services/tcp-commander
 | Level | Files | Covers |
 | --- | --- | --- |
 | Unit | `src/**/*.spec.ts` | Frame decoding and validation, connection backpressure and timeouts, config validation, command consumer, scan request delivery rules |
-| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, a second `hello` replacing the first (refused while the first registers), `terminate_result` checked against its command, one queued delivery per connection, shutdown with a socket that never said `hello`, one open scan per endpoint (also under concurrent requests) |
+| Integration | `test/*.int-spec.ts` | Real TCP sockets and PGlite: delivery after hello, refusing a connection that cannot be registered, disconnect and presence events, ack/error after confirm, resend on reconnect, a second `hello` replacing the first (refused while the first registers), `terminate_result` checked against its command, one queued delivery per connection, one read of open commands for hellos that arrive together, shutdown with a socket that never said `hello`, one open scan per endpoint (also under concurrent requests) |
