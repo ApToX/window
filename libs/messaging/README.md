@@ -67,7 +67,7 @@ publish-only service (api-gateway) omits `queue`.
 | `start()` | Resolves once the broker is reachable and the topology is declared |
 | `publish(key, payload, {messageId?})` | Typed by `EventMap`; persistent unless the key is a broadcast. Rejects on confirm timeout |
 | `publishRaw(key, payload, opts)` | Untyped, for the outbox relay |
-| `isConnected()` | For readiness checks |
+| `isConnected()` | For readiness checks: false while the connection or (for a consumer) the consumer channel is down. A message whose delivering channel closed is not settled; the broker has requeued it |
 | `close()` / `onModuleDestroy()` | Graceful shutdown |
 | `NonRetryableError` | Throw it to park a message at once |
 | `retryQueue(q)`, `parkingQueue(q)`, `RETRY_DELAY_MS`, `RETRY_COUNT_HEADER` | Topology helpers |
