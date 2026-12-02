@@ -1,18 +1,15 @@
+# syntax=docker/dockerfile:1
 # Built from the repository root: docker build -f apps/web/Dockerfile .
-FROM node:24-alpine AS build
+ARG NODE_VERSION=24-alpine
+
+FROM node:${NODE_VERSION} AS build
 WORKDIR /repo
 # Only the manifests go in before the install, so a source edit keeps the cached dependency layer.
-# The lockfile spans every workspace, so all their manifests must be present for npm ci.
-COPY package.json package-lock.json ./
-COPY libs/contracts/package.json libs/contracts/package.json
-COPY libs/database/package.json libs/database/package.json
-COPY libs/messaging/package.json libs/messaging/package.json
-COPY services/api-gateway/package.json services/api-gateway/package.json
-COPY services/hash-analyzer/package.json services/hash-analyzer/package.json
-COPY services/state-manager/package.json services/state-manager/package.json
-COPY services/tcp-commander/package.json services/tcp-commander/package.json
-COPY apps/web/package.json apps/web/package.json
-COPY e2e/package.json e2e/package.json
+# The lockfile spans every workspace, so all their manifests must be present for npm ci;
+# the globs mirror `workspaces` in the root package.json.
+COPY --parents package.json package-lock.json \
+  apps/*/package.json services/*/package.json libs/*/package.json \
+  e2e/package.json load/package.json ./
 # The root `postinstall` builds the libs, whose sources are not here yet, so it is dropped from
 # this stage's copy; the dependencies' own install scripts still run. The libs are built below.
 # A lockfile written on another OS lacks Vite's native Linux binaries (npm/cli#4828),
