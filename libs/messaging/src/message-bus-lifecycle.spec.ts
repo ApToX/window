@@ -170,7 +170,7 @@ describe('MessageBus outage pause', () => {
     await bus.start();
     const [publisher, consumer] = wrappers as [FakeWrapper, FakeWrapper];
     consumer.deliver(delivery());
-    await vi.waitFor(() => expect(consumer.ack).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(consumer.channel!.ack).toHaveBeenCalledTimes(1));
     expect(publisher.sendToQueue).toHaveBeenCalledTimes(1);
     // Held by the pause the first failure started.
     consumer.deliver(delivery({ messageId: 'm-2' }));
@@ -185,21 +185,25 @@ describe('MessageBus outage pause', () => {
 
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(consumer.ack).toHaveBeenCalledTimes(1);
-    expect(consumer.nack).not.toHaveBeenCalled();
+    expect(consumer.channel!.ack).toHaveBeenCalledTimes(1);
+    expect(consumer.channel!.nack).not.toHaveBeenCalled();
   });
 
-  it('lets go of the held delivery when its channel closes, and consumes at once after', async () => {
+  it('lets go of the held delivery when its channel closes, and consumes at once after a reconnect', async () => {
     const { consumer, handler } = await startPaused();
+    const closed = consumer.channel!;
 
-    consumer.channel!.emit('close');
+    closed.emit('close');
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(consumer.ack).toHaveBeenCalledTimes(1);
+    expect(closed.ack).toHaveBeenCalledTimes(1);
 
+    consumer.channel = undefined;
+    await consumer.waitForConnect();
     consumer.deliver(delivery({ messageId: 'm-3' }));
-    await vi.waitFor(() => expect(consumer.ack).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(consumer.channel!.ack).toHaveBeenCalledTimes(1));
     expect(handler).toHaveBeenCalledTimes(2);
+    expect(closed.ack).toHaveBeenCalledTimes(1);
   });
 });
 
