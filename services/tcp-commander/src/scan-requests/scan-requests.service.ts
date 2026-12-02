@@ -6,8 +6,9 @@ import { EndpointConnectionsService } from '../connections/endpoint-connections.
 
 /**
  * On-demand scans. The command is stored before answering, so it is never lost: it goes out now
- * when this instance holds the endpoint's connection, otherwise with the next sweep of the
- * instance that does, or when the endpoint connects. Repeated requests share one open command.
+ * when this instance holds the endpoint's connection, otherwise when the `commands.pending`
+ * broadcast reaches the instance that does (or on its sweep), or when the endpoint connects.
+ * Repeated requests share one open command.
  */
 @Injectable()
 export class ScanRequestsService {
@@ -23,7 +24,7 @@ export class ScanRequestsService {
       return scanCommand;
     }
 
-    // Publishes `scan.requested` now instead of on the relay's next poll.
+    // Publishes `scan.requested` and `commands.pending` now instead of on the relay's next poll.
     this.relay.nudge();
     this.connections.deliverPending(endpointUuid);
     return scanCommand;

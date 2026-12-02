@@ -23,6 +23,7 @@ export const ROUTING_KEY = {
   EndpointDisconnected: 'endpoint.disconnected',
   ConnectionsPresent: 'connections.present',
   HashesUpdated: 'hashes.updated',
+  CommandsPending: 'commands.pending',
 } as const;
 
 export type RoutingKey = (typeof ROUTING_KEY)[keyof typeof ROUTING_KEY];
@@ -59,4 +60,7 @@ export const SUBSCRIPTIONS: Record<Queue, readonly RoutingKey[]> = {
 };
 
 /** Routing keys sent on the broadcast exchange instead of the work queues. */
-export const BROADCAST_KEYS: readonly RoutingKey[] = [ROUTING_KEY.HashesUpdated];
+export const BROADCAST_KEYS: readonly RoutingKey[] = [
+  ROUTING_KEY.HashesUpdated,
+  ROUTING_KEY.CommandsPending,
+];

@@ -25,6 +25,8 @@ const SCAN = '11111111-1111-4111-8111-111111111111';
 const COMMAND = '22222222-2222-4222-8222-222222222222';
 const HASH = '44d88612fea8a8f36de82e1278abb02f';
 
+const idleRelay = { nudge: () => undefined } as unknown as OutboxRelay;
+
 const config: TcpCommanderConfig = {
   port: 0,
   tcpPort: 0,
@@ -102,10 +104,11 @@ describe('EndpointConnectionsService', () => {
     const bus = {
       publish,
       on: (key: string, handler: MessageHandler) => handlers.set(key, handler),
+      onBroadcast: (key: string, handler: MessageHandler) => handlers.set(key, handler),
     } as unknown as MessageBus;
 
     server = new EndpointConnectionsService(config, store, bus);
-    new CommandEventsConsumer(bus, store, server).onModuleInit();
+    new CommandEventsConsumer(bus, store, server, idleRelay).onModuleInit();
     port = await server.listen(0);
   });
 
@@ -954,47 +957,63 @@ describe('EndpointConnectionsService', () => {
 });
 
 describe('two tcp-commander instances on one database', () => {
-  const SWEEP_MS = 100;
   let db: Database;
-  let holder: EndpointConnectionsService;
-  let other: EndpointConnectionsService;
+  let holder: EndpointConnectionsService | undefined;
+  let holderBus: FakeMessageBus;
+  let other: EndpointConnectionsService | undefined;
   let otherBus: FakeMessageBus;
-  let device: TestEndpoint;
+  let device: TestEndpoint | undefined;
 
   beforeEach(async () => {
     db = await createInProcessDatabase();
     await migrate(db, SCHEMA, MIGRATIONS);
+  });
+
+  afterEach(async () => {
+    device?.socket.destroy();
+    device = undefined;
+    await Promise.all([holder?.onModuleDestroy(), other?.onModuleDestroy()]);
+    await db.close();
+  });
+
+  /** Starts both instances; the endpoint's socket is on `holder`, and it has said hello. */
+  async function startInstances(sweepIntervalMs: number): Promise<TestEndpoint> {
     const instance = () => {
       const bus = new FakeMessageBus(QUEUE.TcpCommander);
       const store = new CommandsRepository(db);
       const connections = new EndpointConnectionsService(
-        { ...config, sweepIntervalMs: SWEEP_MS },
+        { ...config, sweepIntervalMs },
         store,
         bus.asBus(),
       );
-      new CommandEventsConsumer(bus.asBus(), store, connections).onModuleInit();
-      return { bus, store, connections };
+      new CommandEventsConsumer(bus.asBus(), store, connections, idleRelay).onModuleInit();
+      return { bus, connections };
     };
     const first = instance();
     const second = instance();
     holder = first.connections;
+    holderBus = first.bus;
     other = second.connections;
     otherBus = second.bus;
     const [holderPort] = await Promise.all([holder.listen(0), other.listen(0)]);
 
-    // The endpoint's socket is on `holder`; the RabbitMQ queue may hand events to `other`.
-    device = await TestEndpoint.connect(holderPort);
-  });
+    // The RabbitMQ queue may hand events to `other`.
+    const endpoint = await TestEndpoint.connect(holderPort);
+    device = endpoint;
+    endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
+    expect(await endpoint.next()).toEqual({ type: 'welcome' });
+    return endpoint;
+  }
 
-  afterEach(async () => {
-    device?.socket.destroy(); // undefined when beforeEach failed; do not hide that error
-    await Promise.all([holder.onModuleDestroy(), other.onModuleDestroy()]);
-    await db.close();
-  });
+  async function pendingHints(): Promise<unknown[]> {
+    const { rows } = await db.query<{ payload: unknown }>(
+      `SELECT payload FROM commander.outbox WHERE routing_key = 'commands.pending' ORDER BY id`,
+    );
+    return rows.map((row) => row.payload);
+  }
 
   it('sends a terminate consumed by the other instance on the next sweep of the one holding the socket', async () => {
-    device.send({ type: 'hello', endpointUuid: ENDPOINT });
-    expect(await device.next()).toEqual({ type: 'welcome' });
+    const device = await startInstances(100);
 
     const stored = Date.now();
     await otherBus.deliver(ROUTING_KEY.ThreatsDetected, {
@@ -1012,5 +1031,45 @@ describe('two tcp-commander instances on one database', () => {
     });
     // Only the holder's sweep can send it this soon: hello is past and a resend waits 60 s.
     expect(Date.now() - stored).toBeLessThan(2_000);
+  });
+
+  it('sends a terminate consumed by the other instance once the commands.pending hint reaches the one holding the socket', async () => {
+    const device = await startInstances(60_000);
+    await otherBus.deliver(ROUTING_KEY.ThreatsDetected, {
+      commandId: COMMAND,
+      scanId: SCAN,
+      endpointUuid: ENDPOINT,
+      hashes: [HASH],
+    });
+    expect(await pendingHints()).toEqual([{ endpointUuid: ENDPOINT }]);
+
+    // Every instance gets the broadcast, the one that stored the command included.
+    await otherBus.deliver(ROUTING_KEY.CommandsPending, { endpointUuid: ENDPOINT });
+    await holderBus.deliver(ROUTING_KEY.CommandsPending, { endpointUuid: ENDPOINT });
+    await holderBus.deliver(ROUTING_KEY.CommandsPending, { endpointUuid: ENDPOINT });
+
+    expect(await device.next()).toEqual({
+      type: 'terminate',
+      commandId: COMMAND,
+      scanId: SCAN,
+      hashes: [HASH],
+    });
+    await vi.waitFor(async () => {
+      const { rows } = await db.query<{ send_count: number }>(
+        'SELECT send_count FROM commander.commands WHERE id = $1',
+        [COMMAND],
+      );
+      expect(rows[0].send_count).toBe(1);
+    });
+  });
+
+  it('announces a terminate once when its message is redelivered', async () => {
+    await startInstances(60_000);
+    const threats = { commandId: COMMAND, scanId: SCAN, endpointUuid: ENDPOINT, hashes: [HASH] };
+
+    await otherBus.deliver(ROUTING_KEY.ThreatsDetected, threats);
+    await otherBus.deliver(ROUTING_KEY.ThreatsDetected, threats, 1);
+
+    expect(await pendingHints()).toEqual([{ endpointUuid: ENDPOINT }]);
   });
 });

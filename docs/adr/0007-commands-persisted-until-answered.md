@@ -16,7 +16,8 @@ We will store every command in `commander.commands` before acknowledging the mes
 it. Commands are sent when the endpoint says `hello`, sent again if there is no answer after 60 s,
 and closed only when the endpoint answers (or, with `failed_reason`, when the stored payload is
 corrupt and cannot be sent). An instance that does not hold the socket leaves the
-command for the instance that does, which picks it up on its 5 s sweep. Each endpoint has at most
+command for the instance that does, which picks it up on its 5 s sweep, or at once when the
+`commands.pending` broadcast enqueued with the command reaches it. Each endpoint has at most
 one open scan command; a repeated request returns it with `alreadyPending`. Commands do not expire.
 
 ## Alternatives considered
@@ -31,5 +32,6 @@ one open scan command; a repeated request returns it with `alreadyPending`. Comm
   deliver any command.
 - Repeated scan requests do not pile up; the UI is told that a scan is already waiting.
 - Delivery is at least once, so endpoints must ignore a `commandId` they have already handled.
-- With several instances, a command can wait up to 5 s.
+- With several instances, a command waits for the `commands.pending` broadcast to reach the
+  instance holding the socket, or up to 5 s if that hint is lost.
 - A `terminate` is still sent after a newer clean scan, because the file may still be on disk.

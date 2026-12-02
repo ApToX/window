@@ -52,7 +52,7 @@ api-gateway (REST) / tcp-commander (TCP) --scan.received--> state-manager --scan
   --scan.analyzed--> state-manager --threats.detected--> tcp-commander (sends terminate) --elimination.reported--> state-manager
 ```
 
-Plus `endpoint.connected` / `endpoint.disconnected` / `connections.present` (tcp-commander -> state-manager), `scan.requested` (on-demand scans), and `hashes.updated` on the separate `window.broadcast` exchange (every hash-analyzer instance reloads its in-memory list).
+Plus `endpoint.connected` / `endpoint.disconnected` / `connections.present` (tcp-commander -> state-manager), `scan.requested` (on-demand scans), and on the separate `window.broadcast` exchange `hashes.updated` (every hash-analyzer instance reloads its in-memory list) and `commands.pending` (every tcp-commander instance sends the endpoint's due commands if it holds the connection).
 
 Rules that span files and are easy to break:
 

@@ -79,6 +79,7 @@ export const EVENT_SCHEMAS = {
       .max(MAX_PRESENT_CONNECTIONS),
   }),
   [ROUTING_KEY.HashesUpdated]: z.object({ changedAt: isoDateTimeSchema }),
+  [ROUTING_KEY.CommandsPending]: z.object({ endpointUuid: uuidSchema }),
 } satisfies Record<RoutingKey, z.ZodType>;
 
 type PayloadOf<K extends RoutingKey> = EventMap[K];
@@ -108,3 +109,9 @@ export type EndpointDisconnectedEvent = PayloadOf<typeof ROUTING_KEY.EndpointDis
 export type ConnectionsPresentEvent = PayloadOf<typeof ROUTING_KEY.ConnectionsPresent>;
 
 export type HashesUpdatedEvent = PayloadOf<typeof ROUTING_KEY.HashesUpdated>;
+
+/**
+ * tcp-commander stored a command for the endpoint; every tcp-commander instance sends it now if it
+ * holds the endpoint's connection, instead of on its next sweep.
+ */
+export type CommandsPendingEvent = PayloadOf<typeof ROUTING_KEY.CommandsPending>;

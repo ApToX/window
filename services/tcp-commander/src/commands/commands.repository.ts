@@ -1,12 +1,13 @@
 import { Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
+  type CommandsPendingEvent,
   ROUTING_KEY,
   type ScanCommandResult,
   type ScanRequestedEvent,
   type WindowFrame,
 } from '@window/contracts';
-import { type Database, enqueue } from '@window/database';
+import { type Database, enqueue, type Queryable } from '@window/database';
 import { DATABASE } from '../database/database.constants.js';
 import { SCHEMA } from '../database/migrations.js';
 
@@ -41,23 +42,33 @@ export class CommandsRepository {
 
   constructor(@Inject(DATABASE) private readonly db: Database) {}
 
-  /** Stores a command once; a redelivered message with the same id changes nothing. */
+  /**
+   * Stores a command once; a redelivered message with the same id changes nothing. A new one is
+   * announced as `commands.pending` through the outbox, in the same transaction.
+   */
   async saveCommand(command: Command): Promise<void> {
     let payload: CommandRow['payload'] = {};
     if (command.type === 'terminate') {
       payload = { scanId: command.scanId, hashes: command.hashes };
     }
 
-    await this.db.query(
-      `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
-       VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
-      [command.id, command.endpointUuid, command.type, JSON.stringify(payload)],
-    );
+    await this.db.transaction(async (tx) => {
+      const insertResult = await tx.query(
+        `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
+         VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING
+         RETURNING id`,
+        [command.id, command.endpointUuid, command.type, JSON.stringify(payload)],
+      );
+      if (insertResult.rows.length > 0) {
+        await enqueueCommandsPending(tx, command.endpointUuid);
+      }
+    });
   }
 
   /**
    * Queues a scan, unless one is already waiting for the endpoint; returns the open one.
-   * A new one is announced as `scan.requested` through the outbox, in the same transaction.
+   * A new one is announced as `scan.requested` and `commands.pending` through the outbox, in the
+   * same transaction.
    */
   async openScanCommand(endpointUuid: string, attempt = 1): Promise<ScanCommandResult> {
     const createdCommandId = await this.db.transaction(async (tx) => {
@@ -79,6 +90,7 @@ export class CommandsRepository {
         requestedAt: new Date(createdCommand.created_at).toISOString(),
       };
       await enqueue(tx, SCHEMA, ROUTING_KEY.ScanRequested, scanRequested, createdCommand.id);
+      await enqueueCommandsPending(tx, endpointUuid);
       return createdCommand.id;
     });
     if (createdCommandId) {
@@ -225,6 +237,17 @@ export class CommandsRepository {
       hashes,
     };
   }
+}
+
+/**
+ * Tells every instance to send the endpoint's due commands now if it holds the connection, so a
+ * command stored by another instance does not wait for the sweep. It goes through the outbox like
+ * any event: published only once the command is committed, so the instance that reads it finds
+ * the command. A lost hint costs only the sweep's delay.
+ */
+async function enqueueCommandsPending(tx: Queryable, endpointUuid: string): Promise<void> {
+  const commandsPending: CommandsPendingEvent = { endpointUuid };
+  await enqueue(tx, SCHEMA, ROUTING_KEY.CommandsPending, commandsPending);
 }
 
 /** The frame that carries a command to its endpoint. */

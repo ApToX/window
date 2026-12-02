@@ -122,7 +122,9 @@ endpoint the command was sent to can close it. Open commands go out:
 1. on every `hello`, including the ones already sent, because they may have been lost with the
    previous connection;
 2. right away, when the instance that stores a command holds the endpoint's socket;
-3. on the sweep, every 5 s, for commands never sent or sent more than 60 s ago.
+3. right away on the instance that holds the socket, when the `commands.pending` broadcast that
+   the storing instance enqueued (outbox, same transaction as the command) reaches it;
+4. on the sweep, every 5 s, for commands never sent or sent more than 60 s ago.
 
 **One open scan per endpoint.** A partial unique index (`endpoint_uuid WHERE type = 'scan' AND
 completed_at IS NULL`) makes repeated requests return the waiting command with
@@ -205,13 +207,16 @@ restart by design: endpoints reconnect, and the commands are still in Postgres.
   some sockets and announces only its own connections. Commands live in Postgres, so any instance
   can store one.
 - **Cross-instance delivery latency.** When the instance that consumes `threats.detected` (or
-  handles a scan request) does not hold the endpoint's socket, the owning instance sends the command
-  on its next sweep, so up to `COMMAND_SWEEP_INTERVAL_MS` (5 s) later.
+  handles a scan request) does not hold the endpoint's socket, the `commands.pending` broadcast
+  wakes the owning instance: a scan request reaches a device on another instance in about 18 ms
+  (p95 43 ms) instead of 2.8 s (p95 4.7 s), against 10 ms on the same instance
+  (`tools/perf/tcp-command-latency.mjs`).
+  Every instance receives one hint per command. A lost hint (broadcasts are not persistent) falls
+  back to the next sweep, so up to `COMMAND_SWEEP_INTERVAL_MS` (5 s) later.
 - **Sweep cost.** Each sweep runs one query for every endpoint the instance holds (`= ANY` of their
   uuids, served by the partial index on open commands), then `findDueCommands` only for the few
   endpoints with something due: at 10,000 connections with 1% due, about 200 queries and 150 ms
-  per sweep (`tools/perf/tcp-sweep.mjs`). For delivery faster than the sweep across instances, see
-  Postgres `LISTEN/NOTIFY` (architecture § 10 lists the options).
+  per sweep (`tools/perf/tcp-sweep.mjs`).
 - **Reconnect storm.** Hellos that arrive while a read of open commands runs share the next one
   (`findDueCommandsOf`, `= ANY` of their uuids), so 10,000 endpoints reconnecting at once cost a
   few reads plus one update per command sent, not 10,000 reads: every due command arrives within

@@ -34,14 +34,14 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 | `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
 | `src/tcp.ts` | `endpointFrameSchema` and the `EndpointFrame` derived from it (endpoint → Window), `WindowFrame` (Window → endpoint) |
 | `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema` (new hashes: `HASH_PATTERN`), `storedHashSchema` (any hash Window may hold, `STORED_HASH_PATTERN`; events and `terminate_result`), `isoDateTimeSchema`, `nextExpectedAtSchema` (clamped to `MAX_NEXT_EXPECTED_DAYS`, 30, ahead); `MAX_SCAN_HASHES` (10,000) |
-| `src/events.ts` | One payload type per event, derived from its schema (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`), `eliminationResultSchema` and `EVENT_SCHEMAS`: one zod schema per routing key, the source of `EventMap`; `MessageBus` validates every delivery with it. Hash lists hold at most `MAX_SCAN_HASHES`; `connections.present` lists at most `MAX_PRESENT_CONNECTIONS` (10,000), tcp-commander splits a larger set |
+| `src/events.ts` | One payload type per event, derived from its schema (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`, `CommandsPendingEvent`), `eliminationResultSchema` and `EVENT_SCHEMAS`: one zod schema per routing key, the source of `EventMap`; `MessageBus` validates every delivery with it. Hash lists hold at most `MAX_SCAN_HASHES`; `connections.present` lists at most `MAX_PRESENT_CONNECTIONS` (10,000), tcp-commander splits a larger set |
 
 ## Messaging topology defined here
 
 | Exchange | Type | Use |
 | --- | --- | --- |
 | `window.events` | topic | Every domain event; its alternate exchange is `window.unroutable` |
-| `window.broadcast` | topic | Hints every instance must see (`hashes.updated`) |
+| `window.broadcast` | topic | Hints every instance must see (`hashes.updated`, `commands.pending`) |
 | `window.unroutable` | fanout | Catches events no queue is bound for |
 
 | Queue | Bound to |
