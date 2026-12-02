@@ -144,6 +144,38 @@ describe('parseEndpointFrame', () => {
     ).toMatchObject({ nextExpectedAt: '2026-11-02T10:05:00.000Z' });
   });
 
+  it('clamps a next expected time more than 30 days ahead and accepts the frame', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-02T10:00:00Z') });
+    try {
+      expect(
+        parseEndpointFrame(
+          JSON.stringify({
+            type: 'hello',
+            endpointUuid: UUID,
+            nextExpectedAt: '9999-12-31T00:00:00Z',
+          }),
+        ),
+      ).toMatchObject({ nextExpectedAt: '2026-12-02T10:00:00.000Z' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('accepts a terminate result for a stored hash of a non-standard length', () => {
+    const legacy = 'a'.repeat(50);
+
+    expect(
+      parseEndpointFrame(
+        JSON.stringify({
+          type: 'terminate_result',
+          commandId: UUID,
+          scanId: UUID,
+          results: [{ hash: legacy, status: 'eliminated' }],
+        }),
+      ),
+    ).toMatchObject({ results: [{ hash: legacy, status: 'eliminated' }] });
+  });
+
   it.each([
     ['not json', 'not valid JSON'],
     [JSON.stringify({ type: 'hello', endpointUuid: 'nope' }), 'endpointUuid must be a UUID'],
@@ -158,7 +190,7 @@ describe('parseEndpointFrame', () => {
         hashes: ['zz'],
         nextExpectedAt: '2026-11-02T10:05:00Z',
       }),
-      'hashes.0 must be a 32-128 character hex hash',
+      'hashes.0 must be a hex hash of 32, 40, 56, 64, 96 or 128 characters',
     ],
     [
       JSON.stringify({ type: 'scan_result', hashes: [], nextExpectedAt: '2026-11-02T10:05:00Z' }),
@@ -214,6 +246,22 @@ describe('parseEndpointFrame', () => {
     );
   });
 
+  it('refuses a terminate result with more results than a scan report has hashes', () => {
+    const line = JSON.stringify({
+      type: 'terminate_result',
+      commandId: UUID,
+      scanId: UUID,
+      results: Array.from({ length: 10_001 }, (_, i) => ({
+        hash: i.toString(16).padStart(32, '0'),
+        status: 'eliminated',
+      })),
+    });
+
+    expect(() => parseEndpointFrame(line)).toThrow(
+      new ProtocolError('results must hold at most 10000 results'),
+    );
+  });
+
   it('names only the first problem, however many there are', () => {
     const line = JSON.stringify({
       type: 'scan_result',
@@ -223,7 +271,7 @@ describe('parseEndpointFrame', () => {
     });
 
     expect(() => parseEndpointFrame(line)).toThrow(
-      new ProtocolError('hashes.0 must be a 32-128 character hex hash'),
+      new ProtocolError('hashes.0 must be a hex hash of 32, 40, 56, 64, 96 or 128 characters'),
     );
   });
 });
