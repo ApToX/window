@@ -7,7 +7,7 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
-import { HASH_PATTERN } from '@window/contracts';
+import { HASH_PATTERN, MAX_HASH_DESCRIPTION_LENGTH } from '@window/contracts';
 import { MONOSPACE } from '../../../shared/styles';
 import { useAddMaliciousHash } from '../hooks';
 
@@ -63,7 +63,7 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
             helperText={
               touched && invalid
                 ? 'Must be a hex hash, MD5 to SHA-512.'
-                : 'Hex digest, MD5 to SHA-512 (32–128 characters). An existing hash keeps its description unless you enter a new one.'
+                : 'Hex digest of 32, 40, 56, 64, 96 or 128 characters (MD5 to SHA-512). An existing hash keeps its description unless you enter a new one.'
             }
             required
             autoFocus
@@ -77,7 +77,7 @@ function AddHashForm({ onClose }: { onClose: () => void }) {
             multiline
             minRows={2}
             fullWidth
-            slotProps={{ htmlInput: { maxLength: 500 } }}
+            slotProps={{ htmlInput: { maxLength: MAX_HASH_DESCRIPTION_LENGTH } }}
           />
         </Stack>
       </DialogContent>

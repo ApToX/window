@@ -24,14 +24,6 @@ interface MaliciousHashRow {
   created_at: Date;
 }
 
-/** Past the last page the one row has only `total`; the entry columns are null. */
-interface PageRow {
-  total: number;
-  hash: string | null;
-  description: string | null;
-  created_at: Date | null;
-}
-
 /**
  * The dynamic known-malicious list.
  *
@@ -76,34 +68,22 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
   async listMaliciousHashes(page: number, pageSize: number): Promise<Page<MaliciousHash>> {
     const offset = (page - 1) * pageSize;
 
-    // One statement, so the page and its total come from the same snapshot.
-    const pageResult = await this.db.query<PageRow>(
-      `SELECT counted.total, entry.hash, entry.description, entry.created_at
-         FROM (SELECT count(*)::int AS total FROM intel.malicious_hashes) counted
-         LEFT JOIN LATERAL (
-           SELECT hash, description, created_at FROM intel.malicious_hashes
-            ORDER BY created_at DESC, hash LIMIT $1 OFFSET $2
-         ) entry ON true
-        ORDER BY entry.created_at DESC, entry.hash`,
+    const { rows } = await this.db.query<MaliciousHashRow & { total: number }>(
+      `SELECT hash, description, created_at, count(*) OVER ()::int AS total
+         FROM intel.malicious_hashes
+        ORDER BY created_at DESC, hash LIMIT $1 OFFSET $2`,
       [pageSize, offset],
     );
 
     return {
-      items: pageResult.rows.flatMap(({ hash, description, created_at }) =>
-        hash === null || created_at === null
-          ? []
-          : [this.toMaliciousHash({ hash, description, created_at })],
-      ),
-      total: pageResult.rows[0]?.total ?? 0,
+      items: rows.map((row) => this.toMaliciousHash(row)),
+      // A page past the end has no row to carry the total.
+      total: rows[0]?.total ?? (await this.countMaliciousHashes()),
       page,
       pageSize,
     };
   }
 
-  /**
-   * A missing or blank description keeps the stored one, so re-adding a hash never wipes what
-   * someone wrote.
-   */
   async addMaliciousHash(hash: string, description: string | null = null): Promise<MaliciousHash> {
     const insertResult = await this.db.query<MaliciousHashRow>(
       `INSERT INTO intel.malicious_hashes (hash, description) VALUES ($1, NULLIF($2, ''))
@@ -118,7 +98,6 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
     return this.toMaliciousHash(row);
   }
 
-  /** `hash` is already validated and lowercased by `HashParamPipe`. */
   async removeMaliciousHash(hash: string): Promise<void> {
     const deleteResult = await this.db.query('DELETE FROM intel.malicious_hashes WHERE hash = $1', [
       hash.toLowerCase(),
@@ -238,6 +217,13 @@ export class MaliciousHashesService implements OnModuleInit, OnModuleDestroy {
       // Other instances still converge on their next timed refresh.
       this.logger.warn(`Could not broadcast the hash list change: ${String(error)}`);
     }
+  }
+
+  private async countMaliciousHashes(): Promise<number> {
+    const { rows } = await this.db.query<{ total: number }>(
+      'SELECT count(*)::int AS total FROM intel.malicious_hashes',
+    );
+    return rows[0].total;
   }
 
   private toMaliciousHash(row: MaliciousHashRow): MaliciousHash {
