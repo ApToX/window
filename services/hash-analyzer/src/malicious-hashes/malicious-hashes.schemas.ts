@@ -6,10 +6,9 @@ import {
 } from '@window/contracts';
 import { z } from 'zod';
 
-/** Body of `POST /malicious-hashes`; unknown fields are rejected. */
 export const createMaliciousHashSchema = z.strictObject({
   hash: hashSchema,
-  description: z.string().max(MAX_HASH_DESCRIPTION_LENGTH).nullish(),
+  description: z.string().trim().max(MAX_HASH_DESCRIPTION_LENGTH).nullish(),
 });
 
 export type CreateMaliciousHash = z.output<typeof createMaliciousHashSchema>;

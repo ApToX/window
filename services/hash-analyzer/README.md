@@ -44,13 +44,15 @@ Called by api-gateway only.
 | Method | Path | Notes |
 | --- | --- | --- |
 | `GET` | `/malicious-hashes` | `page` (default 1), `pageSize` (1–500, default 50) → `Page<MaliciousHash>`, newest first |
-| `POST` | `/malicious-hashes` | `{hash, description?}`. The hash is 32, 40, 56, 64, 96 or 128 hex characters (MD5 to SHA-512), any case, stored lowercase. The description is at most 500 characters (`MAX_HASH_DESCRIPTION_LENGTH`). Adding a hash that is already listed updates its description. Returns `201` with the entry |
-| `DELETE` | `/malicious-hashes/:hash` | `204`, or `404` when it is not listed |
+| `POST` | `/malicious-hashes` | `{hash, description?}`. The hash is 32, 40, 56, 64, 96 or 128 hex characters (MD5 to SHA-512), any case, stored lowercase. The description is at most 500 characters (`MAX_HASH_DESCRIPTION_LENGTH`). Adding a hash that is already listed updates its description; an omitted, `null` or blank description keeps the stored one, so a description cannot be cleared. Returns `201` with the entry |
+| `DELETE` | `/malicious-hashes/:hash` | `204`, or `404` when it is not listed or is not a hash (32–128 hex characters, so a listed hash of any length stays removable) |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
 | `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable or the RabbitMQ consumer channel is closed; the Compose health check uses it |
 
 `POST` and `DELETE` answer only after **this** instance has reloaded its list, so the change is in
-effect here when the response arrives.
+effect here when the response arrives. If that reload fails after the change committed, it is
+retried once. If it fails again, the request still succeeds and `hashes.updated` is still
+broadcast; the failure is logged and this instance catches up on its next timed refresh.
 
 ## Messaging
 
