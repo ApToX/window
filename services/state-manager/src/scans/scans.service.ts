@@ -45,6 +45,7 @@ export class ScansService {
 
       const isNewScan = await this.insertScan(tx, event, hashes, isEmptyScan);
       if (!isNewScan) {
+        await this.throwIfScanIsOwnedByAnotherEndpoint(tx, event);
         return false;
       }
 
@@ -69,7 +70,7 @@ export class ScansService {
       `UPDATE state.endpoints SET scan_command_id = $2, scan_requested_at = $3
         WHERE uuid = $1
           AND (scan_requested_at IS NULL OR scan_requested_at < $3)
-          AND NOT EXISTS (SELECT 1 FROM state.scans WHERE command_id = $2)`,
+          AND NOT EXISTS (SELECT 1 FROM state.scans WHERE command_id = $2 AND endpoint_uuid = $1)`,
       [event.endpointUuid, event.commandId, event.requestedAt],
     );
   }
@@ -145,11 +146,13 @@ export class ScansService {
       await tx.query(
         `UPDATE state.threats AS t SET status = r.status, updated_at = now()
            FROM unnest($2::text[], $3::text[]) AS r (hash, status)
-          WHERE t.scan_id = $1 AND t.hash = lower(r.hash) AND t.status <> r.status`,
+          WHERE t.scan_id = $1 AND t.endpoint_uuid = $4 AND t.hash = lower(r.hash)
+            AND t.status <> r.status`,
         [
           event.scanId,
           finalResults.map((result) => result.hash),
           finalResults.map((result) => result.status),
+          event.endpointUuid,
         ],
       );
     });
@@ -227,6 +230,25 @@ export class ScansService {
       ],
     );
     return insertResult.rowCount !== 0;
+  }
+
+  /**
+   * Scan ids come from the endpoint, so another endpoint may reuse one. Throwing rolls back the
+   * endpoint upsert, which would otherwise point this endpoint's last scan at the other's.
+   */
+  private async throwIfScanIsOwnedByAnotherEndpoint(
+    tx: Queryable,
+    event: ScanReceivedEvent,
+  ): Promise<void> {
+    const scanResult = await tx.query(
+      'SELECT 1 FROM state.scans WHERE id = $1 AND endpoint_uuid <> $2',
+      [event.scanId, event.endpointUuid],
+    );
+    if (scanResult.rowCount !== 0) {
+      throw new NonRetryableError(
+        `Scan ${event.scanId} belongs to another endpoint than ${event.endpointUuid}`,
+      );
+    }
   }
 
   /** Verdicts for a scan that was never stored can never apply, so they are parked, not retried. */

@@ -264,6 +264,9 @@ sequenceDiagram
 - The `commandId` of `threats.detected` is generated once, inside the outbox row, so every
   redelivery carries the same id and tcp-commander stores the `terminate` once.
 - Verdicts for a scan state-manager does not know are parked at once (`NonRetryableError`).
+- `scanId` comes from the endpoint, so it is checked against the reporting endpoint: a report
+  reusing another endpoint's `scanId` is parked at once, and elimination results only change the
+  reporting endpoint's threats.
 
 ### 5.2 On-demand scan
 
