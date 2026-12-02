@@ -125,7 +125,8 @@ instances can relay side by side. Published rows are purged after 24 h.
 | 2 | inactive | otherwise |
 
 Sorting by `state` sorts by this rank (severity), not alphabetically. Ties and `NULL`s are ordered
-deterministically: `NULLS LAST`, then `uuid`.
+deterministically: `NULLS LAST` (only `nextExpectedAt` and `threatsCount` can be `NULL`), then
+`uuid`.
 
 **`threatsCount` is honest about pending analysis.** It is `NULL` while the last scan still waits
 for verdicts, so a scan that has not been checked never looks clean. It is `0` for a clean, empty
@@ -142,11 +143,12 @@ queue (5 s delay, 10 attempts).
 ## Data
 
 Schema `state`, migrated by `src/database/migrations.ts` (`000-outbox`, `001-init`,
-`002-last-scan-received-at`, `003-drop-unused-indexes`, `004-endpoints-desc-indexes`).
+`002-last-scan-received-at`, `003-drop-unused-indexes`, `004-endpoints-desc-indexes`,
+`005-drop-endpoints-last-seen-desc-index`).
 
 | Table | Key | Columns | Indexes |
 | --- | --- | --- | --- |
-| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `last_scan_received_at`, `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at` and `next_expected_at`, each ascending and `DESC NULLS LAST` (both list sort directions) |
+| `endpoints` | `uuid` (from the device) | `created_at`, `last_seen_at`, `last_contact_at`, `next_expected_at` (nullable), `last_communication_type` (`REST`/`TCP`), `last_scan_id` (no FK, it would be circular), `last_scan_received_at`, `connection_id`, `connected_at`, `connected_until`, `scan_command_id`, `scan_requested_at` | `last_seen_at` (read backwards for descending sorts); `next_expected_at` ascending and `DESC NULLS LAST` (both list sort directions, `NULL`s last) |
 | `scans` | `id` = `scanId` | `endpoint_uuid` → endpoints, `communication_type`, `received_at`, `next_expected_at`, `hashes text[]`, `analyzed_at`, `malicious_count`, `command_id` | partial on `command_id` |
 | `threats` | `(scan_id, hash)` | `endpoint_uuid` → endpoints, `status` (`pending`/`eliminated`/`failed`), `detected_at`, `updated_at` | |
 | `outbox` | `id` bigserial | `message_id`, `routing_key`, `payload jsonb`, `created_at`, `published_at` | partial on `id WHERE published_at IS NULL` |
