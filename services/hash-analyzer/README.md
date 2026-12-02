@@ -91,7 +91,7 @@ produces the same verdicts, and state-manager applies them once (`analyzed_at IS
 - Reads never overlap. A read that started before a change can therefore never finish last and put
   back a list without the new hash.
 - Callers that arrive while a read runs share the one queued read. A burst of changes costs two
-  reads per instance, not one per change, and only one result set is in memory at a time.
+  reads per instance, not one per change, and only one read's rows are in memory at a time.
 - A failed read rejects only its own callers. The queued read still runs.
 
 **Atomic swap.** A reload builds a new `Set` and replaces the old one in one assignment, so a
@@ -99,7 +99,7 @@ lookup never sees a partial list.
 
 **Own changes apply at once and survive reloads.** An add or delete is applied to the current
 `Set` right after it commits, and recorded in a short change log with a sequence number. A reload
-notes the latest sequence number before it sends its query. When it finishes, it drops the logged
+notes the latest sequence number before it opens its cursor. When it finishes, it drops the logged
 changes up to that number (they committed before its snapshot, so the snapshot has them) and
 re-applies the newer ones on top of the fresh `Set` before swapping it in, in the order their
 commits were acknowledged. So a reload whose snapshot predates a change cannot undo it here, and
@@ -107,6 +107,14 @@ a failed reload leaves both the `Set` and the log as they were. The broadcast th
 for its own change starts a read after the change, which prunes it from the log; until then the
 log holds only the changes since the last completed read. If another instance changes the same
 hash in between, this instance may keep its own version until that read completes.
+
+**Batched read.** A reload reads the list through a cursor, 10,000 rows at a time, in one
+transaction, so the list comes from one snapshot. Verdicts and HTTP run between batches: with 1M
+hashes the longest event-loop pause during a reload is about 70 ms, where reading the whole result
+at once paused it for about 710 ms (`tools/perf/hash-reload.mjs`, one process on Linux). The
+price is a longer reload, about 2.3 s instead of 1.8 s, because the client and Postgres take turns.
+An add or delete does not wait for it, but the other instances apply a change later: with 1M hashes
+and 3 instances, all of them had it 6.5–7.7 s after the request at the median, against 5.4–5.8 s.
 
 **A lost broadcast is not an error.** If publishing `hashes.updated` fails, the change is still
 committed and served here. The other instances pick it up on their next timer reload.
@@ -134,10 +142,9 @@ demo hashes. The endpoint simulator uses the same five, so its reports produce t
   instances on Docker Desktop) measured 400–600 MB per container after a reload, and up to 1.3 GB
   during a burst of changes.
 - **Reload cost grows with the list.** Each change is a full read on every instance, triggered by
-  the broadcast. The timer re-reads an unchanged list too. At 1M hashes a read takes 5–9 s, and
-  building the `Set` blocks the event loop for 2–11 s, pausing verdicts and HTTP meanwhile. An add
-  or delete does not wait for a read, but it can still wait behind a `Set` build that is blocking
-  the event loop. Verdicts stay correct, and no message is lost.
+  the broadcast. The timer re-reads an unchanged list too. At 1M hashes a read takes 5–9 s, the
+  read is batched (see above), so the event loop pauses for about 85 ms at a time. An add or
+  delete does not wait for a read. Verdicts stay correct, and no message is lost.
 - **Next steps** (no decision yet, [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12): a version number checked before each read
   (makes the timer nearly free), the version in the broadcast, a bulk import endpoint, sending the
   change itself in the broadcast so other instances skip the full read. Beyond a few million hashes:
@@ -157,3 +164,4 @@ npm test -w services/hash-analyzer
 | Unit | `src/**/*.spec.ts` | Single-flight reload ordering, own changes kept through reloads that miss them or fail, the analysis consumer, request schema validation |
 | Integration | `test/*.int-spec.ts` | PGlite: seeded matches regardless of case, add/remove take effect without a full read, changes committed during a reload's older snapshot, picking up another instance's change, paging, reload on broadcast, surviving a failed broadcast |
 | Stress | `tools/stress/hash-list.mjs` | 1M-hash list, change bursts, scans during reloads, cross-instance correctness. Not part of `npm test` |
+| Perf | `tools/perf/hash-reload.mjs` | One reload against a real Postgres: event-loop delay, HTTP latency, peak memory, wall time, add/remove latency; A/B between builds. Not part of `npm test` |

@@ -1,19 +1,23 @@
 import { ROUTING_KEY } from '@window/contracts';
 import type { Database } from '@window/database';
 import type { MessageBus } from '@window/messaging';
-import { MaliciousHashesService } from './malicious-hashes.service.js';
+import { MaliciousHashesService, RELOAD_BATCH_SIZE } from './malicious-hashes.service.js';
 
 const ADDED = 'ffffffffffffffffffffffffffffffff';
 const config = { port: 0, databaseUrl: '', rabbitmqUrl: '', refreshIntervalMs: 60_000 };
 
 /**
- * A database whose reads of the list stay pending until the test settles them, in any order.
- * Inserts and deletes commit at once.
+ * A database whose batches of the list stay pending until the test settles them, in any order.
+ * Each reload is one `transaction`; a batch shorter than `RELOAD_BATCH_SIZE` ends it. Inserts and
+ * deletes commit at once.
  */
 function fakeDatabase() {
   const reads: { resolve: (hashes: string[]) => void; reject: (error: Error) => void }[] = [];
   const query = vi.fn((sql: string, params: unknown[] = []) => {
-    if (!sql.startsWith('SELECT hash')) {
+    if (sql.startsWith('DECLARE')) {
+      return Promise.resolve({ rows: [], rowCount: 0 });
+    }
+    if (!sql.startsWith('FETCH')) {
       const row = { hash: params[0], description: null, created_at: new Date() };
       return Promise.resolve({ rows: [row], rowCount: 1 });
     }
@@ -25,8 +29,20 @@ function fakeDatabase() {
       });
     });
   });
-  return { db: { query } as unknown as Database, query, reads };
+  const transaction = vi.fn((work: (tx: { query: typeof query }) => Promise<unknown>) =>
+    work({ query }),
+  );
+  /** Waits until the reload has asked for batch `index`. */
+  const read = async (index: number) => {
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(index));
+    return reads[index];
+  };
+  return { db: { query, transaction } as unknown as Database, transaction, reads, read };
 }
+
+const fullBatch = Array.from({ length: RELOAD_BATCH_SIZE }, (_, index) =>
+  index.toString(16).padStart(32, '0'),
+);
 
 describe('MaliciousHashesService.reloadCache', () => {
   let fake: ReturnType<typeof fakeDatabase>;
@@ -44,9 +60,8 @@ describe('MaliciousHashesService.reloadCache', () => {
     // Finish the newer read first, if it is already running, and the older one last: the
     // order in which overlapping reads used to leave the list without the added hash.
     fake.reads[1]?.resolve([ADDED]);
-    fake.reads[0].resolve([]);
-    await vi.waitFor(() => expect(fake.reads).toHaveLength(2));
-    fake.reads[1].resolve([ADDED]);
+    (await fake.read(0)).resolve([]);
+    (await fake.read(1)).resolve([ADDED]);
     await Promise.all([timerRefresh, afterAdd]);
 
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
@@ -57,12 +72,11 @@ describe('MaliciousHashesService.reloadCache', () => {
     let secondDone = false;
     const second = service.reloadCache().then(() => (secondDone = true));
 
-    fake.reads[0].resolve([]);
+    (await fake.read(0)).resolve([]);
     await first;
-    await vi.waitFor(() => expect(fake.reads).toHaveLength(2));
     expect(secondDone).toBe(false);
 
-    fake.reads[1].resolve([ADDED]);
+    (await fake.read(1)).resolve([ADDED]);
     await second;
     expect(secondDone).toBe(true);
   });
@@ -71,30 +85,69 @@ describe('MaliciousHashesService.reloadCache', () => {
     const first = service.reloadCache();
     const burst = Array.from({ length: 5 }, () => service.reloadCache());
 
-    fake.reads[0].resolve([]);
-    await vi.waitFor(() => expect(fake.reads).toHaveLength(2));
-    fake.reads[1].resolve([ADDED]);
+    (await fake.read(0)).resolve([]);
+    (await fake.read(1)).resolve([ADDED]);
     await Promise.all([first, ...burst]);
 
-    expect(fake.query).toHaveBeenCalledTimes(2);
+    expect(fake.transaction).toHaveBeenCalledTimes(2);
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
 
     // Once idle, the next call starts a read of its own straight away.
     void service.reloadCache();
-    expect(fake.query).toHaveBeenCalledTimes(3);
+    expect(fake.transaction).toHaveBeenCalledTimes(3);
   });
 
   it('still runs the queued read when the running one fails', async () => {
     const first = service.reloadCache();
     const second = service.reloadCache();
 
-    fake.reads[0].reject(new Error('connection reset'));
+    (await fake.read(0)).reject(new Error('connection reset'));
     await expect(first).rejects.toThrow('connection reset');
-
-    await vi.waitFor(() => expect(fake.reads).toHaveLength(2));
-    fake.reads[1].resolve([ADDED]);
+    (await fake.read(1)).resolve([ADDED]);
     await expect(second).resolves.toBeUndefined();
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
+  });
+
+  it('holds every batch of the list once the reload finishes', async () => {
+    const reload = service.reloadCache();
+
+    (await fake.read(0)).resolve(fullBatch);
+    (await fake.read(1)).resolve([ADDED]);
+    await reload;
+
+    expect(service.filterMalicious([fullBatch[0], fullBatch.at(-1)!, ADDED])).toEqual([
+      fullBatch[0],
+      fullBatch.at(-1),
+      ADDED,
+    ]);
+  });
+
+  it('serves the previous list until the last batch is read', async () => {
+    const initial = service.reloadCache();
+    (await fake.read(0)).resolve([ADDED]);
+    await initial;
+
+    const reload = service.reloadCache();
+    (await fake.read(1)).resolve(fullBatch);
+    const lastBatch = await fake.read(2); // asked for once the first batch is added
+    expect(service.filterMalicious([ADDED, fullBatch[0]])).toEqual([ADDED]);
+
+    lastBatch.resolve([]);
+    await reload;
+    expect(service.filterMalicious([ADDED, fullBatch[0]])).toEqual([fullBatch[0]]);
+  });
+
+  it('keeps the previous list when a reload fails part way', async () => {
+    const initial = service.reloadCache();
+    (await fake.read(0)).resolve([ADDED]);
+    await initial;
+
+    const reload = service.reloadCache();
+    (await fake.read(1)).resolve(fullBatch);
+    (await fake.read(2)).reject(new Error('connection reset'));
+
+    await expect(reload).rejects.toThrow('connection reset');
+    expect(service.filterMalicious([ADDED, fullBatch[0]])).toEqual([ADDED]);
   });
 });
 
@@ -109,12 +162,10 @@ describe('MaliciousHashesService changes on this instance', () => {
     service = new MaliciousHashesService(fake.db, config, { publish } as unknown as MessageBus);
   });
 
-  const reads = () => fake.query.mock.calls.filter(([sql]) => sql.startsWith('SELECT hash'));
-
   it('answers an add once it commits, without reading the list, and broadcasts it', async () => {
     await service.addMaliciousHash(ADDED.toUpperCase());
 
-    expect(reads()).toHaveLength(0);
+    expect(fake.transaction).not.toHaveBeenCalled();
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
     expect(publish).toHaveBeenCalledWith(ROUTING_KEY.HashesUpdated, expect.any(Object));
   });
@@ -125,7 +176,7 @@ describe('MaliciousHashesService changes on this instance', () => {
     await service.addMaliciousHash(ADDED);
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
 
-    fake.reads[0].resolve([]);
+    (await fake.read(0)).resolve([]);
     await reload;
   });
 
@@ -133,7 +184,7 @@ describe('MaliciousHashesService changes on this instance', () => {
     const reload = service.reloadCache();
     await service.addMaliciousHash(ADDED);
 
-    fake.reads[0].resolve([]);
+    (await fake.read(0)).resolve([]);
     await reload;
 
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
@@ -141,14 +192,14 @@ describe('MaliciousHashesService changes on this instance', () => {
 
   it('keeps a delete that committed while a read ran, when that read still has the hash', async () => {
     const initial = service.reloadCache();
-    fake.reads[0].resolve([ADDED]);
+    (await fake.read(0)).resolve([ADDED]);
     await initial;
 
     const reload = service.reloadCache();
     await service.removeMaliciousHash(ADDED);
     expect(service.filterMalicious([ADDED])).toEqual([]);
 
-    fake.reads[1].resolve([ADDED]);
+    (await fake.read(1)).resolve([ADDED]);
     await reload;
 
     expect(service.filterMalicious([ADDED])).toEqual([]);
@@ -160,7 +211,7 @@ describe('MaliciousHashesService changes on this instance', () => {
     await service.removeMaliciousHash(ADDED);
 
     // Its snapshot was taken between the two commits.
-    fake.reads[0].resolve([ADDED]);
+    (await fake.read(0)).resolve([ADDED]);
     await reload;
 
     expect(service.filterMalicious([ADDED])).toEqual([]);
@@ -170,7 +221,7 @@ describe('MaliciousHashesService changes on this instance', () => {
     const reload = service.reloadCache();
     await service.addMaliciousHash(ADDED);
 
-    fake.reads[0].reject(new Error('connection reset'));
+    (await fake.read(0)).reject(new Error('connection reset'));
     await expect(reload).rejects.toThrow('connection reset');
 
     expect(service.filterMalicious([ADDED])).toEqual([ADDED]);
@@ -181,9 +232,27 @@ describe('MaliciousHashesService changes on this instance', () => {
 
     // Another instance deleted the hash after this add committed.
     const reload = service.reloadCache();
-    fake.reads[0].resolve([]);
+    (await fake.read(0)).resolve([]);
     await reload;
 
     expect(service.filterMalicious([ADDED])).toEqual([]);
+  });
+
+  it('keeps changes that committed while a batched read was part way through the list', async () => {
+    const reload = service.reloadCache();
+    (await fake.read(0)).resolve(fullBatch);
+    const lastBatch = await fake.read(1);
+
+    await service.addMaliciousHash(ADDED);
+    await service.removeMaliciousHash(fullBatch[0]);
+
+    // The cursor's snapshot predates both changes.
+    lastBatch.resolve([]);
+    await reload;
+
+    expect(service.filterMalicious([ADDED, fullBatch[0], fullBatch[1]])).toEqual([
+      ADDED,
+      fullBatch[1],
+    ]);
   });
 });

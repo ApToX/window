@@ -4,7 +4,10 @@ import { type Database, migrate } from '@window/database';
 import { createInProcessDatabase } from '@window/database/testing';
 import type { MessageBus } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
-import { MaliciousHashesService } from '../src/malicious-hashes/malicious-hashes.service.js';
+import {
+  MaliciousHashesService,
+  RELOAD_BATCH_SIZE,
+} from '../src/malicious-hashes/malicious-hashes.service.js';
 import { MIGRATIONS, SCHEMA } from '../src/database/migrations.js';
 
 const EICAR_MD5 = '44d88612fea8a8f36de82e1278abb02f';
@@ -67,6 +70,30 @@ describe('MaliciousHashesService', () => {
     expect(service.filterMalicious([NEW_HASH])).toEqual([NEW_HASH]);
   });
 
+  it('loads a list that spans several batches in full', async () => {
+    await db.query(
+      `INSERT INTO intel.malicious_hashes (hash) SELECT md5(i::text) FROM generate_series(1, $1) i`,
+      [RELOAD_BATCH_SIZE * 2],
+    );
+    const { rows } = await db.query<{ hash: string }>('SELECT hash FROM intel.malicious_hashes');
+
+    await service.reloadCache();
+
+    expect(service.filterMalicious(rows.map(({ hash }) => hash))).toHaveLength(rows.length);
+  });
+
+  it('keeps an add and a remove made while a reload runs', async () => {
+    const running = service.reloadCache();
+
+    await Promise.all([
+      running,
+      service.addMaliciousHash(NEW_HASH),
+      service.removeMaliciousHash(EICAR_MD5),
+    ]);
+
+    expect(service.filterMalicious([NEW_HASH, EICAR_MD5])).toEqual([NEW_HASH]);
+  });
+
   it('pages the list with a total', async () => {
     const page = await service.listMaliciousHashes(1, 2);
 
@@ -104,33 +131,39 @@ describe('MaliciousHashesService', () => {
 
   it('answers a change without reading the whole list', async () => {
     const query = vi.spyOn(db, 'query');
+    const transaction = vi.spyOn(db, 'transaction');
 
     await service.addMaliciousHash(NEW_HASH);
     await service.removeMaliciousHash(EICAR_MD5);
 
     expect(query).toHaveBeenCalledTimes(2);
+    expect(transaction).not.toHaveBeenCalled();
     expect(service.filterMalicious([NEW_HASH, EICAR_MD5])).toEqual([NEW_HASH]);
   });
 
-  /** Holds the next read of the list after its snapshot is taken, until `release` is called. */
+  /**
+   * Holds the next read of the list once its snapshot has been read, before it is swapped in,
+   * until `release` is called. PGlite has one connection, so the hold comes after the read's
+   * transaction: changes made inside it would wait for it.
+   */
   function holdNextRead() {
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
-    const query = db.query.bind(db);
-    vi.spyOn(db, 'query').mockImplementation(async (sql: string, params?: unknown[]) => {
-      const result = await query(sql, params);
-      if (sql.startsWith('SELECT hash')) {
-        await released;
-      }
+    let read = false;
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, 'transaction').mockImplementation(async (work) => {
+      const result = await transaction(work);
+      read = true;
+      await released;
       return result;
     });
-    return release;
+    return { release, wasRead: () => read };
   }
 
   it('keeps changes that commit while a reload holds an older snapshot', async () => {
-    const release = holdNextRead();
+    const { release, wasRead } = holdNextRead();
     const reload = service.reloadCache();
-    await vi.waitFor(() => expect(db.query).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(wasRead()).toBe(true));
 
     await service.addMaliciousHash(NEW_HASH);
     await service.removeMaliciousHash(EICAR_MD5);
@@ -142,9 +175,9 @@ describe('MaliciousHashesService', () => {
 
   it('keeps a hash added and removed while a reload holds a snapshot that has it', async () => {
     await service.addMaliciousHash(NEW_HASH);
-    const release = holdNextRead();
+    const { release, wasRead } = holdNextRead();
     const reload = service.reloadCache();
-    await vi.waitFor(() => expect(db.query).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(wasRead()).toBe(true));
 
     await service.removeMaliciousHash(NEW_HASH);
     await service.addMaliciousHash(NEW_HASH);
