@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import amqplib from 'amqplib';
-import { CommunicationType, QUEUE, ROUTING_KEY, type ScanReceivedEvent } from '@window/contracts';
+import {
+  CommunicationType,
+  QUEUE,
+  ROUTING_KEY,
+  type ScanReceivedEvent,
+  scanReceivedRoutingKey,
+  SUBSCRIPTIONS,
+} from '@window/contracts';
 import { MessageBus } from '../src/message-bus.js';
 import { NonRetryableError } from '../src/dispatcher.js';
-import { parkingQueue, retryQueue } from '../src/topology.js';
+import { declareTopology, parkingQueue, retryQueue } from '../src/topology.js';
 
 /** Runs against a real broker: `docker compose up -d rabbitmq` and set RABBITMQ_URL. */
 const url = process.env.RABBITMQ_URL;
@@ -28,18 +35,19 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
 
     const connection = await amqplib.connect(url!);
     const channel = await connection.createChannel();
-    const queue = QUEUE.StateManager;
-    const { consumerCount } = await channel.checkQueue(queue);
-    if (consumerCount > 0) {
-      await connection.close();
-      // A running state-manager would compete for the test's messages.
-      throw new Error(
-        `${queue} already has ${consumerCount} consumer(s). Run this against the broker alone ` +
-          '(`npm run infra:up`), not the whole stack.',
-      );
-    }
-    for (const name of [queue, retryQueue(queue), parkingQueue(queue)]) {
-      await channel.purgeQueue(name);
+    for (const queue of [QUEUE.StateManager, QUEUE.TcpCommander]) {
+      const { consumerCount } = await channel.checkQueue(queue);
+      if (consumerCount > 0) {
+        await connection.close();
+        // A running service would compete for the test's messages.
+        throw new Error(
+          `${queue} already has ${consumerCount} consumer(s). Run this against the broker alone ` +
+            '(`npm run infra:up`), not the whole stack.',
+        );
+      }
+      for (const name of [queue, retryQueue(queue), parkingQueue(queue)]) {
+        await channel.purgeQueue(name);
+      }
     }
     await connection.close();
   });
@@ -94,4 +102,82 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
 
     expect(parked && JSON.parse(parked.content.toString()).scanId).toBe(poison.scanId);
   }, 20_000);
+
+  describe('routing of scan reports', () => {
+    let connection: amqplib.ChannelModel;
+    let channel: amqplib.ConfirmChannel;
+
+    beforeEach(async () => {
+      connection = await amqplib.connect(url!);
+      channel = await connection.createConfirmChannel();
+      await channel.purgeQueue(QUEUE.StateManager);
+      await channel.purgeQueue(QUEUE.TcpCommander);
+    });
+
+    afterEach(async () => {
+      await connection.close();
+    });
+
+    /** The scanIds waiting in a queue, in order, taken off it. */
+    async function drain(queue: string): Promise<string[]> {
+      const scanIds: string[] = [];
+      for (;;) {
+        const message = await channel.get(queue, { noAck: true });
+        if (!message) {
+          return scanIds;
+        }
+        expect(message.properties.type).toBe(ROUTING_KEY.ScanReceived);
+        scanIds.push(JSON.parse(message.content.toString()).scanId);
+      }
+    }
+
+    async function publishReport(report: ScanReceivedEvent): Promise<void> {
+      await publisher.publish(ROUTING_KEY.ScanReceived, report, {
+        routingKey: scanReceivedRoutingKey(report),
+      });
+    }
+
+    it('sends an answer to both services and any other report to state-manager alone', async () => {
+      const answer = { ...event(), commandId: randomUUID() };
+      const scheduled = event();
+
+      await publishReport(answer);
+      await publishReport(scheduled);
+
+      expect(await drain(QUEUE.StateManager)).toEqual([answer.scanId, scheduled.scanId]);
+      expect(await drain(QUEUE.TcpCommander)).toEqual([answer.scanId]);
+    });
+
+    it('delivers any report published under scan.received to both services', async () => {
+      const report = event();
+
+      await publisher.publish(ROUTING_KEY.ScanReceived, report);
+
+      expect(await drain(QUEUE.StateManager)).toEqual([report.scanId]);
+      expect(await drain(QUEUE.TcpCommander)).toEqual([report.scanId]);
+    });
+
+    it('routes a scheduled report to state-manager after a service declares the topology without its binding', async () => {
+      await declareTopology(channel, SUBSCRIPTIONS);
+      const scheduled = event();
+
+      await publishReport(scheduled);
+
+      expect(await drain(QUEUE.StateManager)).toEqual([scheduled.scanId]);
+      expect(await drain(QUEUE.TcpCommander)).toEqual([]);
+    });
+
+    it('hands a report routed past tcp-commander to the scan.received handler', async () => {
+      const handled = new Promise<string>((resolve) => {
+        consumer = new MessageBus({ url: url!, queue: QUEUE.StateManager, logger: silent });
+        consumer.on(ROUTING_KEY.ScanReceived, (payload) => resolve(payload.scanId));
+      });
+      await consumer!.start();
+      const scheduled = event();
+
+      await publishReport(scheduled);
+
+      await expect(handled).resolves.toBe(scheduled.scanId);
+    }, 20_000);
+  });
 });

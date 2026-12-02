@@ -7,6 +7,7 @@ import {
   MAX_PRESENT_CONNECTIONS,
   QUEUE,
   ROUTING_KEY,
+  SCHEDULED_SCAN_KEY,
   type WindowFrame,
 } from '@window/contracts';
 import { type Database, migrate, type OutboxRelay } from '@window/database';
@@ -461,9 +462,27 @@ describe('EndpointConnectionsService', () => {
         endpointUuid: ENDPOINT,
         communicationType: CommunicationType.Tcp,
       }),
-      { messageId: `scan:${SCAN}` },
+      { messageId: `scan:${SCAN}`, routingKey: ROUTING_KEY.ScanReceived },
     );
     expect(await openCommands()).toBe(0);
+  });
+
+  it('routes a scan result that answers no command past tcp-commander', async () => {
+    const device = await hello();
+
+    device.send({
+      type: 'scan_result',
+      scanId: SCAN,
+      hashes: [HASH],
+      nextExpectedAt: '2026-11-02T10:05:00Z',
+    });
+
+    expect(await device.next()).toEqual({ type: 'ack', ref: SCAN });
+    expect(publish).toHaveBeenCalledWith(
+      ROUTING_KEY.ScanReceived,
+      expect.objectContaining({ scanId: SCAN, commandId: undefined }),
+      { messageId: `scan:${SCAN}`, routingKey: SCHEDULED_SCAN_KEY },
+    );
   });
 
   it('publishes a terminate answer as contact with the time it arrived', async () => {

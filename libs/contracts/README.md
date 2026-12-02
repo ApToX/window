@@ -31,7 +31,7 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 | --- | --- |
 | `src/endpoint.ts` | `EndpointState` (active, unstable, inactive), `CommunicationType` (REST, TCP), `EliminationStatus` (pending, eliminated, failed); API models `EndpointSummary`, `Threat`, `MaliciousHash`, `ScanCommandResult`, `Page<T>`; `ENDPOINT_SORT_FIELDS`, `EndpointSortField`, `SortDirection`; limits shared by the services: `MAX_ENDPOINT_PAGE_SIZE` (100), `MAX_MALICIOUS_HASH_PAGE_SIZE` (500), `MAX_HASH_DESCRIPTION_LENGTH` (500) |
 | `src/scan.ts` | `ScanResult` (output of `scanResultSchema`), `EliminationResult` (output of `eliminationResultSchema`), `HASH_PATTERN`, `STORED_HASH_PATTERN`, `normalizeHashes`, `toScanReceivedEvent`, `scanReceivedMessageId` |
-| `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BROADCAST_KEYS` |
+| `src/messaging.ts` | `EXCHANGE`, `ROUTING_KEY`, `RoutingKey`, `EventMap` (routing key → payload), `QUEUE`, `SUBSCRIPTIONS` (queue → routing keys), `BINDINGS` (`SUBSCRIPTIONS` plus `SCHEDULED_SCAN_KEY`), `scanReceivedRoutingKey`, `BROADCAST_KEYS` |
 | `src/tcp.ts` | `endpointFrameSchema` and the `EndpointFrame` derived from it (endpoint → Window), `WindowFrame` (Window → endpoint) |
 | `src/validation.ts` | zod schemas: `scanResultSchema` (REST body; the TCP `scan_result` frame reuses its fields), `uuidSchema`, `hashSchema` (new hashes: `HASH_PATTERN`), `storedHashSchema` (any hash Window may hold, `STORED_HASH_PATTERN`; events and `terminate_result`), `isoDateTimeSchema`, `nextExpectedAtSchema` (clamped to `MAX_NEXT_EXPECTED_DAYS`, 30, ahead); `MAX_SCAN_HASHES` (10,000) |
 | `src/events.ts` | One payload type per event, derived from its schema (`ScanReceivedEvent`, `ScanRequestedEvent`, `ScanPersistedEvent`, `ScanAnalyzedEvent`, `ThreatsDetectedEvent`, `EliminationReportedEvent`, `EndpointConnectedEvent`, `EndpointDisconnectedEvent`, `ConnectionsPresentEvent`, `HashesUpdatedEvent`, `CommandsPendingEvent`), `eliminationResultSchema` and `EVENT_SCHEMAS`: one zod schema per routing key, the source of `EventMap`; `MessageBus` validates every delivery with it. Hash lists hold at most `MAX_SCAN_HASHES`; `connections.present` lists at most `MAX_PRESENT_CONNECTIONS` (10,000), tcp-commander splits a larger set |
@@ -46,12 +46,15 @@ topology: every non-broadcast routing key is bound to a queue, and every key has
 
 | Queue | Bound to |
 | --- | --- |
-| `window.state-manager` | `scan.received`, `scan.requested`, `scan.analyzed`, `elimination.reported`, `endpoint.connected`, `endpoint.disconnected`, `connections.present` |
+| `window.state-manager` | `scan.received`, `scan.received.scheduled`, `scan.requested`, `scan.analyzed`, `elimination.reported`, `endpoint.connected`, `endpoint.disconnected`, `connections.present` |
 | `window.hash-analyzer` | `scan.persisted` |
-| `window.tcp-commander` | `threats.detected`, `scan.received` |
+| `window.tcp-commander` | `threats.detected`, `scan.received` (only reports that answer a command) |
 
-Every service declares this whole topology on start (see `@window/messaging`), so `SUBSCRIPTIONS`
-is the single place that decides routing.
+Every service declares this whole topology on start (see `@window/messaging`), so `BINDINGS`
+(`SUBSCRIPTIONS` plus `scan.received.scheduled` for state-manager) is the single place that
+decides routing. A report that answers no command is published under `scan.received.scheduled`
+(`scanReceivedRoutingKey`) with its `type` still `scan.received`, so it skips tcp-commander; see
+the architecture doc (§ 6.1) for why that upgrades in any order.
 
 ## Design
 

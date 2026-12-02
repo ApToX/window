@@ -96,7 +96,9 @@ Outside the chain:
   `endpoint.disconnected` and `connections.present` (see [§ 5.4](#54-connections-and-presence)).
 - **`scan.requested`** from tcp-commander to state-manager when a `scan` command is queued, so the
   endpoint list can show that a scan is waiting (see [§ 5.2](#52-on-demand-scan)).
-- **`scan.received`** also reaches tcp-commander, which closes the `scan` command a report answers.
+- **`scan.received`** also reaches tcp-commander when the report answers a `scan` command, which
+  tcp-commander then closes. Every other report is routed by `scan.received.scheduled`, which only
+  state-manager is bound to (see [§ 6.1](#61-routing-which-queue-receives-which-event)).
 - **`hashes.updated`** goes from hash-analyzer to every hash-analyzer instance when the list changes.
 - **`commands.pending`** goes from tcp-commander to every tcp-commander instance when a command is
   stored, so the instance holding the endpoint's connection sends it at once.
@@ -415,7 +417,17 @@ If the broker cannot take the retry copy, the original is requeued instead.
 
 Every service publishes to one topic exchange. Each consuming service has one durable quorum queue,
 bound to the routing keys it handles; all instances of a service share that queue (competing
-consumers). The routing key is also the message `type`.
+consumers). The routing key is also the message `type`, with one exception: a `scan.received`
+that answers no command (no `commandId`) is published under `scan.received.scheduled`
+(`scanReceivedRoutingKey`), so the reports from every endpoint's schedule skip tcp-commander, which
+only closes answered commands. Its `type` stays `scan.received`, so consumers handle it as one, and
+state-manager's queue is bound to both keys (`BINDINGS`, which every service declares).
+
+Upgrading needs no order: a publisher from before that key sends every report under
+`scan.received`, which still reaches both queues (tcp-commander ignores the ones without a
+`commandId`), and an older consumer handles a `scan.received.scheduled` message by its `type`. A
+service from before the key re-declares only bindings that exist already, and no binding is ever
+removed.
 
 ```mermaid
 flowchart LR
@@ -433,25 +445,26 @@ flowchart LR
   OPS(["operator"])
 
   P --> EX
-  EX -->|"scan.received<br/>scan.requested<br/>scan.analyzed<br/>elimination.reported<br/>endpoint.connected<br/>endpoint.disconnected<br/>connections.present"| QSM --> SM
+  EX -->|"scan.received<br/>scan.received.scheduled<br/>scan.requested<br/>scan.analyzed<br/>elimination.reported<br/>endpoint.connected<br/>endpoint.disconnected<br/>connections.present"| QSM --> SM
   EX -->|"scan.persisted"| QHA --> HA
-  EX -->|"threats.detected<br/>scan.received"| QTC --> TC
+  EX -->|"threats.detected<br/>scan.received (answers)"| QTC --> TC
   EX -.->|"no binding matched<br/>(alternate exchange)"| QUN -.-> OPS
 ```
 
-| Routing key             | Publisher                  | Consumer                     | Carries                                                                                               |
-| ----------------------- | -------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `scan.received`         | api-gateway, tcp-commander | state-manager, tcp-commander | `scanId`, `commandId?`, `endpointUuid`, `hashes`, `nextExpectedAt`, `communicationType`, `receivedAt` |
-| `scan.requested`        | tcp-commander (outbox)     | state-manager                | `commandId`, `endpointUuid`, `requestedAt`                                                            |
-| `scan.persisted`        | state-manager (outbox)     | hash-analyzer                | `scanId`, `endpointUuid`, `hashes`                                                                    |
-| `scan.analyzed`         | hash-analyzer              | state-manager                | `scanId`, `endpointUuid`, `maliciousHashes`                                                           |
-| `threats.detected`      | state-manager (outbox)     | tcp-commander                | `commandId`, `scanId`, `endpointUuid`, `hashes`                                                       |
-| `elimination.reported`  | tcp-commander              | state-manager                | `commandId`, `scanId`, `endpointUuid`, `results[]`, `receivedAt`, `nextExpectedAt?`                   |
-| `endpoint.connected`    | tcp-commander              | state-manager                | `endpointUuid`, `connectionId`, `connectedAt`, `connectedUntil`, `nextExpectedAt?`                    |
-| `endpoint.disconnected` | tcp-commander              | state-manager                | `endpointUuid`, `connectionId`, `disconnectedAt`                                                      |
-| `connections.present`   | tcp-commander              | state-manager                | `at`, `connectedUntil`, list of (`endpointUuid`, `connectionId`)                                      |
-| `hashes.updated`        | hash-analyzer              | every hash-analyzer instance | `changedAt`, on the `window.broadcast` exchange                                                       |
-| `commands.pending`      | tcp-commander (outbox)     | every tcp-commander instance | `endpointUuid`, on the `window.broadcast` exchange                                                    |
+| Routing key               | Publisher                  | Consumer                     | Carries                                                                                               |
+| ------------------------- | -------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `scan.received`           | api-gateway, tcp-commander | state-manager, tcp-commander | `scanId`, `commandId?`, `endpointUuid`, `hashes`, `nextExpectedAt`, `communicationType`, `receivedAt` |
+| `scan.received.scheduled` | api-gateway, tcp-commander | state-manager                | A `scan.received` (same `type` and payload) without `commandId`                                       |
+| `scan.requested`          | tcp-commander (outbox)     | state-manager                | `commandId`, `endpointUuid`, `requestedAt`                                                            |
+| `scan.persisted`          | state-manager (outbox)     | hash-analyzer                | `scanId`, `endpointUuid`, `hashes`                                                                    |
+| `scan.analyzed`           | hash-analyzer              | state-manager                | `scanId`, `endpointUuid`, `maliciousHashes`                                                           |
+| `threats.detected`        | state-manager (outbox)     | tcp-commander                | `commandId`, `scanId`, `endpointUuid`, `hashes`                                                       |
+| `elimination.reported`    | tcp-commander              | state-manager                | `commandId`, `scanId`, `endpointUuid`, `results[]`, `receivedAt`, `nextExpectedAt?`                   |
+| `endpoint.connected`      | tcp-commander              | state-manager                | `endpointUuid`, `connectionId`, `connectedAt`, `connectedUntil`, `nextExpectedAt?`                    |
+| `endpoint.disconnected`   | tcp-commander              | state-manager                | `endpointUuid`, `connectionId`, `disconnectedAt`                                                      |
+| `connections.present`     | tcp-commander              | state-manager                | `at`, `connectedUntil`, list of (`endpointUuid`, `connectionId`)                                      |
+| `hashes.updated`          | hash-analyzer              | every hash-analyzer instance | `changedAt`, on the `window.broadcast` exchange                                                       |
+| `commands.pending`        | tcp-commander (outbox)     | every tcp-commander instance | `endpointUuid`, on the `window.broadcast` exchange                                                    |
 
 `hashes.updated` takes a separate path: hash-analyzer publishes it to the `window.broadcast`
 exchange, and every hash-analyzer instance has its own exclusive, auto-deleted queue there, so all
@@ -483,7 +496,7 @@ How "messages must not be lost" is met:
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Broker restarts                                         | Durable exchanges, **quorum** queues, `persistent` messages.                                                                                                                                                                                                                                                                             |
 | Publish lost in flight                                  | **Publisher confirms**. REST returns `202` only after the confirm, and `503` after 5 s without one. TCP sends `ack` to the endpoint only after the confirm.                                                                                                                                                                              |
-| Publisher starts before the consumer declares its queue | **Every service declares the whole topology** on start (`SUBSCRIPTIONS` in contracts). Anything still unroutable goes to the alternate exchange and `window.unroutable`, not the void.                                                                                                                                                   |
+| Publisher starts before the consumer declares its queue | **Every service declares the whole topology** on start (`BINDINGS` in contracts). Anything still unroutable goes to the alternate exchange and `window.unroutable`, not the void.                                                                                                                                                        |
 | Consumer crashes mid-handler                            | **Manual ack** after the DB commit. An unacked message is redelivered.                                                                                                                                                                                                                                                                   |
 | Handler keeps failing                                   | Retry queue (5 s TTL, 10 attempts), then the **parking** queue. A Postgres outage does not count toward the 10 ([ADR-009](adr/0009-dependency-outages-do-not-use-up-retries.md)): those messages wait however long it lasts. Dead-lettering uses the `at-least-once` strategy. A quorum `x-delivery-limit` parks crash-looping messages. |
 | DB committed but event not published (dual write)       | **Transactional outbox** in state-manager and tcp-commander. A relay publishes a batch and awaits its confirms together, claiming rows with `FOR UPDATE SKIP LOCKED`, so several instances can relay. Published rows are purged after 24 h.                                                                                              |

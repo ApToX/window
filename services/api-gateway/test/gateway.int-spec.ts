@@ -2,7 +2,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import { CommunicationType, ROUTING_KEY } from '@window/contracts';
+import { CommunicationType, ROUTING_KEY, SCHEDULED_SCAN_KEY } from '@window/contracts';
 import { MessageBus } from '@window/messaging';
 import request from 'supertest';
 import { configureApp } from '../src/app.setup.js';
@@ -104,7 +104,7 @@ describe('api-gateway', () => {
         communicationType: CommunicationType.Rest,
         nextExpectedAt: '2026-11-02T10:05:00.000Z',
       }),
-      { messageId: `scan:${SCAN}` },
+      { messageId: `scan:${SCAN}`, routingKey: SCHEDULED_SCAN_KEY },
     );
   });
 
@@ -117,7 +117,7 @@ describe('api-gateway', () => {
     expect(publish).toHaveBeenCalledWith(
       ROUTING_KEY.ScanReceived,
       expect.objectContaining({ scanId: SCAN, commandId: COMMAND }),
-      expect.anything(),
+      expect.objectContaining({ routingKey: ROUTING_KEY.ScanReceived }),
     );
   });
 

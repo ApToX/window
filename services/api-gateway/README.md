@@ -123,7 +123,8 @@ never dropped silently.
 
 None. The gateway is stateless; it owns no schema and keeps no cache.
 
-Messages published: `scan.received` (persistent, with publisher confirm).
+Messages published: `scan.received` (persistent, with publisher confirm), routed by
+`scan.received.scheduled` when the report answers no command, so it skips tcp-commander.
 
 ## Performance and scaling
 

@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { EVENT_SCHEMAS } from './events.js';
+import type { EVENT_SCHEMAS, ScanReceivedEvent } from './events.js';
 
 /** RabbitMQ exchanges. */
 export const EXCHANGE = {
@@ -55,8 +55,32 @@ export const SUBSCRIPTIONS: Record<Queue, readonly RoutingKey[]> = {
     ROUTING_KEY.ConnectionsPresent,
   ],
   [QUEUE.HashAnalyzer]: [ROUTING_KEY.ScanPersisted],
-  // scan.received closes the `scan` command a REST report answers.
+  // scan.received closes the `scan` command a REST report answers. Reports that answer no command
+  // go under SCHEDULED_SCAN_KEY, which this queue is not bound to.
   [QUEUE.TcpCommander]: [ROUTING_KEY.ThreatsDetected, ROUTING_KEY.ScanReceived],
+};
+
+/**
+ * Routing key of a `scan.received` that answers no command. Its message `type` stays
+ * `scan.received`, so every consumer handles both alike; only tcp-commander, which needs just the
+ * answers, is not bound to it. Such a report published under `scan.received` is still handled
+ * correctly (tcp-commander ignores it) and no binding is ever removed, so publishers and consumers
+ * can be upgraded in any order.
+ */
+export const SCHEDULED_SCAN_KEY = 'scan.received.scheduled';
+
+/** The routing key to publish a `scan.received` event under. */
+export function scanReceivedRoutingKey(event: Pick<ScanReceivedEvent, 'commandId'>): string {
+  if (event.commandId) {
+    return ROUTING_KEY.ScanReceived;
+  }
+  return SCHEDULED_SCAN_KEY;
+}
+
+/** Every binding of each queue: its `SUBSCRIPTIONS` plus narrower keys of those same events. */
+export const BINDINGS: Record<Queue, readonly string[]> = {
+  ...SUBSCRIPTIONS,
+  [QUEUE.StateManager]: [...SUBSCRIPTIONS[QUEUE.StateManager], SCHEDULED_SCAN_KEY],
 };
 
 /** Routing keys sent on the broadcast exchange instead of the work queues. */
