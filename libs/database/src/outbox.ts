@@ -55,8 +55,6 @@ export interface OutboxRelayOptions {
   /** Poll interval; `nudge()` publishes sooner after a commit. */
   intervalMs?: number;
   batchSize?: number;
-  /** How long published rows are kept for troubleshooting before they are deleted. */
-  retentionMs?: number;
   // A backstop for a `Publish` without its own timeout; keep it above that timeout if it has one.
   publishTimeoutMs?: number;
   logger?: { warn(message: string): void };
@@ -69,8 +67,10 @@ interface OutboxRow {
   payload: unknown;
 }
 
-/** Published rows are purged at most this many times per retention period. */
-const PURGES_PER_RETENTION_PERIOD = 24;
+// Rows marked published by earlier versions of the relay, which kept them for a day, are purged
+// at most this often; during a rolling deploy an old instance can still mark some. Once no
+// deployment runs such a version, this purge and the `published_at` column can go.
+const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 const PURGE_CHUNK_BATCHES = 10;
 
@@ -81,8 +81,8 @@ const PURGE_CHUNKS_PER_PASS = 10;
  * Moves committed outbox rows to RabbitMQ.
  *
  * Rows are claimed with `FOR UPDATE SKIP LOCKED`, so several instances can relay side by side
- * without publishing the same row concurrently. A crash after publishing but before marking the
- * row republishes it, which is why every consumer is idempotent.
+ * without publishing the same row concurrently. A confirmed row is deleted. A crash after
+ * publishing but before deleting the row republishes it, which is why every consumer is idempotent.
  *
  * A batch is published in id order, but a row whose confirm fails is retried after later rows
  * were already delivered, so consumers must not rely on message order.
@@ -90,7 +90,6 @@ const PURGE_CHUNKS_PER_PASS = 10;
 export class OutboxRelay {
   private readonly intervalMs: number;
   private readonly batchSize: number;
-  private readonly retentionMs: number;
   private readonly publishTimeoutMs: number;
   private pollTimer?: NodeJS.Timeout;
   private runningPass?: Promise<void>;
@@ -107,7 +106,6 @@ export class OutboxRelay {
     assertIdentifier(schema);
     this.intervalMs = options.intervalMs ?? 1_000;
     this.batchSize = options.batchSize ?? 100;
-    this.retentionMs = options.retentionMs ?? 24 * 60 * 60 * 1000;
     this.publishTimeoutMs = options.publishTimeoutMs ?? 10_000;
     if (!Number.isSafeInteger(this.publishTimeoutMs) || this.publishTimeoutMs < 1) {
       throw new RangeError(
@@ -159,12 +157,12 @@ export class OutboxRelay {
       publishedCount = await this.relayBatch();
     } while (publishedCount === this.batchSize && !this.stopping);
 
-    await this.purgeOldPublishedRows();
+    await this.purgePublishedRows();
   }
 
   /** Publishes one batch and returns how many rows it published. */
   async relayBatch(): Promise<number> {
-    // Thrown only after the transaction commits, so the rows that were confirmed stay marked.
+    // Thrown only after the transaction commits, so the rows that were confirmed stay deleted.
     let publishFailure: { reason: unknown } | undefined;
 
     const publishedCount = await this.db.transaction(async (tx) => {
@@ -196,12 +194,11 @@ export class OutboxRelay {
         }
       });
 
-      // Unconfirmed rows stay unpublished and are retried on the next pass.
+      // Unconfirmed rows stay and are retried on the next pass.
       if (publishedIds.length > 0) {
-        await tx.query(
-          `UPDATE ${this.schema}.outbox SET published_at = now() WHERE id = ANY($1::bigint[])`,
-          [publishedIds],
-        );
+        await tx.query(`DELETE FROM ${this.schema}.outbox WHERE id = ANY($1::bigint[])`, [
+          publishedIds,
+        ]);
       }
       return publishedIds.length;
     });
@@ -226,9 +223,8 @@ export class OutboxRelay {
     }
   }
 
-  private async purgeOldPublishedRows(): Promise<void> {
-    const purgeIntervalMs = this.retentionMs / PURGES_PER_RETENTION_PERIOD;
-    if (Date.now() - this.lastPurgeAt < purgeIntervalMs) {
+  private async purgePublishedRows(): Promise<void> {
+    if (Date.now() - this.lastPurgeAt < PURGE_INTERVAL_MS) {
       return;
     }
     this.lastPurgeAt = Date.now();
@@ -243,13 +239,12 @@ export class OutboxRelay {
         `WITH purged AS (
            DELETE FROM ${this.schema}.outbox
             WHERE id IN (SELECT id FROM ${this.schema}.outbox
-                          WHERE id > $3::bigint
-                            AND published_at < now() - ($1::bigint * interval '1 millisecond')
+                          WHERE id > $2::bigint AND published_at IS NOT NULL
                           ORDER BY id
-                          LIMIT $2)
+                          LIMIT $1)
            RETURNING id)
          SELECT count(*)::int AS count, max(id)::text AS last_id FROM purged`,
-        [this.retentionMs, chunkSize, afterId],
+        [chunkSize, afterId],
       );
       if (result.rows[0].count < chunkSize) {
         return;

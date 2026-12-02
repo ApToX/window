@@ -43,6 +43,7 @@ describe.skipIf(!POSTGRES_SERVER_URL)('outbox on a real Postgres', () => {
 
     expect(published).toHaveLength(ROWS);
     expect(new Set(published).size).toBe(ROWS);
+    expect((await db.query('SELECT 1 FROM svc.outbox')).rowCount).toBe(0);
     // SKIP LOCKED let the relays share the work instead of queueing behind one another.
     expect(publishedBy.filter((count) => count > 0).length).toBeGreaterThan(1);
   });

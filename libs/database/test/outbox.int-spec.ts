@@ -5,6 +5,10 @@ import { createInProcessDatabase } from '../src/testing.js';
 
 describe('outbox', () => {
   let db: Database;
+  const routingKeysLeft = async () =>
+    (
+      await db.query<{ routing_key: string }>('SELECT routing_key FROM svc.outbox ORDER BY id')
+    ).rows.map((row) => row.routing_key);
 
   beforeEach(async () => {
     db = await createInProcessDatabase();
@@ -59,7 +63,17 @@ describe('outbox', () => {
     );
   });
 
-  it('keeps what failed to publish and marks what succeeded', async () => {
+  it('deletes a row once its publish is confirmed', async () => {
+    await enqueue(db, 'svc', 'scan.persisted', {});
+
+    await expect(
+      new OutboxRelay(db, 'svc', vi.fn().mockResolvedValue(undefined)).relayBatch(),
+    ).resolves.toBe(1);
+
+    expect(await routingKeysLeft()).toEqual([]);
+  });
+
+  it('keeps what failed to publish and deletes what succeeded', async () => {
     await db.transaction(async (tx) => {
       await enqueue(tx, 'svc', 'first', {});
       await enqueue(tx, 'svc', 'second', {});
@@ -72,6 +86,7 @@ describe('outbox', () => {
       .mockResolvedValueOnce(undefined);
 
     await expect(new OutboxRelay(db, 'svc', failing).relayBatch()).rejects.toThrow('broker down');
+    expect(await routingKeysLeft()).toEqual(['second']);
 
     const retry = vi.fn().mockResolvedValue(undefined);
     await new OutboxRelay(db, 'svc', retry).drain();
@@ -126,39 +141,27 @@ describe('outbox', () => {
     await expect(
       new OutboxRelay(db, 'svc', neverSettles, { publishTimeoutMs: 20 }).relayBatch(),
     ).rejects.toThrow('not confirmed within 20 ms');
+    expect(await routingKeysLeft()).toEqual(['first']);
 
     const retry = vi.fn().mockResolvedValue(undefined);
     await new OutboxRelay(db, 'svc', retry).drain();
     expect(retry.mock.calls.map(([key]) => key)).toEqual(['first']);
   });
 
-  it('purges every published row once the retention period is over, in chunks', async () => {
-    for (let i = 0; i < 25; i += 1) {
-      await enqueue(db, 'svc', 'scan.persisted', { n: i });
-    }
+  it('never publishes a row an earlier version marked as published, and purges it in chunks', async () => {
+    await db.query(
+      `INSERT INTO svc.outbox (message_id, routing_key, payload, published_at)
+       SELECT gen_random_uuid(), 'scan.persisted', '{}', now() FROM generate_series(1, 25)`,
+    );
+    const publish = vi.fn().mockResolvedValue(undefined);
     const query = vi.spyOn(db, 'query');
     // Chunks of 10 rows (10 x batchSize), so purging 25 rows takes three deletes.
-    await new OutboxRelay(db, 'svc', vi.fn().mockResolvedValue(undefined), {
-      batchSize: 1,
-      retentionMs: 0,
-    }).drain();
+    await new OutboxRelay(db, 'svc', publish, { batchSize: 1 }).drain();
 
+    expect(publish).not.toHaveBeenCalled();
     const deletes = query.mock.calls.filter(([sql]) => sql.includes('DELETE FROM'));
     expect(deletes).toHaveLength(3);
-    const remaining = await db.query<{ count: string }>(
-      'SELECT count(*)::text AS count FROM svc.outbox',
-    );
-    expect(remaining.rows[0].count).toBe('0');
-  });
-
-  it('keeps published rows within the retention period', async () => {
-    await enqueue(db, 'svc', 'scan.persisted', {});
-    await new OutboxRelay(db, 'svc', vi.fn().mockResolvedValue(undefined)).drain();
-
-    const remaining = await db.query<{ count: string }>(
-      'SELECT count(*)::text AS count FROM svc.outbox',
-    );
-    expect(remaining.rows[0].count).toBe('1');
+    expect(await routingKeysLeft()).toEqual([]);
   });
 
   it.each([0, -1, 1.5])('refuses publishTimeoutMs %s', (publishTimeoutMs) => {
@@ -171,7 +174,7 @@ describe('outbox', () => {
        SELECT gen_random_uuid(), 'scan.persisted', '{}', now() - interval '1 hour'
          FROM generate_series(1, 105)`,
     );
-    const relay = new OutboxRelay(db, 'svc', vi.fn(), { batchSize: 1, retentionMs: 1 });
+    const relay = new OutboxRelay(db, 'svc', vi.fn(), { batchSize: 1 });
     const remaining = async () =>
       (await db.query<{ count: string }>('SELECT count(*)::text AS count FROM svc.outbox')).rows[0]
         .count;
