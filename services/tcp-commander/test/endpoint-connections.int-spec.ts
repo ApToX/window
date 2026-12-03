@@ -10,7 +10,7 @@ import {
 } from '@window/contracts';
 import { type Database, migrate, type OutboxRelay } from '@window/database';
 import { createInProcessDatabase } from '@window/database/testing';
-import type { MessageBus, MessageHandler } from '@window/messaging';
+import { type MessageBus, type MessageHandler, NonRetryableError } from '@window/messaging';
 import { FakeMessageBus } from '@window/messaging/testing';
 import { CommandsRepository } from '../src/commands/commands.repository.js';
 import type { TcpCommanderConfig } from '../src/config/tcp-commander.config.js';
@@ -34,6 +34,10 @@ const config: TcpCommanderConfig = {
   presenceIntervalMs: 60_000,
   presenceLeaseMs: 90_000,
   maxFrameBytes: 64 * 1024,
+  helloTimeoutMs: 10_000,
+  idleTimeoutMs: 0,
+  maxConnections: 100,
+  stallTimeoutMs: 30_000,
 };
 
 /** A fake endpoint device speaking the newline-delimited JSON protocol. */
@@ -42,7 +46,7 @@ class TestEndpoint {
   private waiting?: () => void;
   private buffer = '';
 
-  private constructor(readonly socket: Socket) {
+  constructor(readonly socket: Socket) {
     // A server that destroys the socket may reset it; the tests check frames and close, not that.
     socket.on('error', () => undefined);
     socket.on('data', (chunk) => {
@@ -137,6 +141,16 @@ describe('EndpointConnectionsService', () => {
       'SELECT count(*)::int AS open FROM commander.commands WHERE completed_at IS NULL',
     );
     return rows[0].open;
+  }
+
+  async function saveTerminate(): Promise<void> {
+    await store.saveCommand({
+      id: COMMAND,
+      endpointUuid: ENDPOINT,
+      type: 'terminate',
+      scanId: SCAN,
+      hashes: [HASH],
+    });
   }
 
   it('delivers a command stored while the endpoint was offline once it says hello', async () => {
@@ -277,6 +291,7 @@ describe('EndpointConnectionsService', () => {
     });
 
     it('still publishes the reports it sent before hanging up', async () => {
+      await saveTerminate();
       endpoint = await TestEndpoint.connect(port);
       endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
       endpoint.send({
@@ -376,6 +391,50 @@ describe('EndpointConnectionsService', () => {
     expect(await openCommands()).toBe(0);
   });
 
+  it('leaves a terminate command open when a scan report names it', async () => {
+    await saveTerminate();
+
+    await handlers.get(ROUTING_KEY.ScanReceived)!(
+      {
+        scanId: SCAN,
+        commandId: COMMAND,
+        endpointUuid: ENDPOINT,
+        hashes: [],
+        nextExpectedAt: '2026-11-02T10:05:00Z',
+        communicationType: CommunicationType.Rest,
+        receivedAt: '2026-11-02T10:00:00Z',
+      },
+      { routingKey: ROUTING_KEY.ScanReceived, attempt: 0 },
+    );
+
+    expect(await openCommands()).toBe(1);
+  });
+
+  it('refuses a scan result whose commandId is not a scan of this endpoint', async () => {
+    await saveTerminate();
+    const device = await hello();
+    await device.next(); // the terminate command
+
+    device.send({
+      type: 'scan_result',
+      commandId: COMMAND,
+      scanId: SCAN,
+      hashes: [HASH],
+      nextExpectedAt: '2026-11-02T10:05:00Z',
+    });
+
+    expect(await device.next()).toEqual({
+      type: 'error',
+      message: `commandId ${COMMAND} is not a scan command of this endpoint`,
+    });
+    expect(publish).not.toHaveBeenCalledWith(
+      ROUTING_KEY.ScanReceived,
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(await openCommands()).toBe(1);
+  });
+
   it('acknowledges a scan result once it is published, and closes its command', async () => {
     await store.saveCommand({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
     const device = await hello();
@@ -404,7 +463,9 @@ describe('EndpointConnectionsService', () => {
   });
 
   it('publishes a terminate answer as contact with the time it arrived', async () => {
+    await saveTerminate();
     const device = await hello();
+    await device.next(); // the terminate command
 
     device.send({
       type: 'terminate_result',
@@ -427,7 +488,9 @@ describe('EndpointConnectionsService', () => {
   });
 
   it('tells the endpoint to resend when the broker cannot confirm', async () => {
+    await saveTerminate();
     const device = await hello();
+    await device.next(); // the terminate command
     publish.mockRejectedValue(new Error('broker down'));
 
     device.send({
@@ -438,6 +501,39 @@ describe('EndpointConnectionsService', () => {
     });
 
     expect(await device.next()).toMatchObject({ type: 'error', ref: COMMAND });
+  });
+
+  it('refuses for good, without a ref, a report the broker can never take', async () => {
+    await saveTerminate();
+    const device = await hello();
+    await device.next(); // the terminate command
+    publish.mockRejectedValue(new NonRetryableError('payload fails its schema'));
+
+    device.send({
+      type: 'terminate_result',
+      commandId: COMMAND,
+      scanId: SCAN,
+      results: [{ hash: HASH, status: 'eliminated' }],
+    });
+
+    expect(await device.next()).toEqual({
+      type: 'error',
+      message: 'Not accepted: invalid terminate_result',
+    });
+    expect(await openCommands()).toBe(1);
+  });
+
+  it('refuses for good a hello the broker can never take', async () => {
+    publish.mockRejectedValue(new NonRetryableError('payload fails its schema'));
+    endpoint = await TestEndpoint.connect(port);
+
+    endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
+
+    expect(await endpoint.next()).toEqual({
+      type: 'error',
+      message: 'Not accepted: invalid hello',
+    });
+    await endpoint.closed();
   });
 
   it('refuses reports before hello', async () => {
@@ -459,10 +555,156 @@ describe('EndpointConnectionsService', () => {
     const first = await hello();
     expect(await first.next()).toEqual({ type: 'scan', commandId: COMMAND });
     first.socket.destroy();
+    await vi.waitFor(() => expect(server.isConnected(ENDPOINT)).toBe(false));
 
     const second = await hello();
 
     expect(await second.next()).toEqual({ type: 'scan', commandId: COMMAND });
+  });
+
+  it('lets a second hello replace the connection of its endpoint, closing the first', async () => {
+    await store.saveCommand({ id: COMMAND, endpointUuid: ENDPOINT, type: 'scan' });
+    const first = await hello();
+    expect(await first.next()).toEqual({ type: 'scan', commandId: COMMAND });
+
+    const second = await hello();
+
+    expect(await second.next()).toEqual({ type: 'scan', commandId: COMMAND });
+    await first.closed();
+    expect(server.isConnected(ENDPOINT)).toBe(true);
+    expect(server['connections'].get(ENDPOINT)?.closed).toBe(false);
+  });
+
+  it('refuses a second hello for an endpoint while its first is being registered', async () => {
+    let register!: () => void;
+    publish.mockImplementationOnce(() => new Promise<void>((resolve) => (register = resolve)));
+    const first = await TestEndpoint.connect(port);
+    first.send({ type: 'hello', endpointUuid: ENDPOINT });
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+
+    // A device that never closes its side must not keep its slot towards TCP_MAX_CONNECTIONS.
+    const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    await new Promise((resolve) => socket.once('connect', resolve));
+    const second = new TestEndpoint(socket);
+    second.send({ type: 'hello', endpointUuid: ENDPOINT });
+
+    expect(await second.next()).toMatchObject({ type: 'error' });
+    await vi.waitFor(() => expect(server['openConnections'].size).toBe(1), { timeout: 3_000 });
+    register();
+    expect(await first.next()).toEqual({ type: 'welcome' });
+    expect(publish).toHaveBeenCalledTimes(1);
+    first.socket.destroy();
+    socket.destroy();
+  });
+
+  it('keeps a connection that said hello in time even if registering it outlasts the deadline', async () => {
+    const strictServer = new EndpointConnectionsService(
+      { ...config, helloTimeoutMs: 300 },
+      store,
+      server['bus'],
+    );
+    const strictPort = await strictServer.listen(0);
+    try {
+      let register!: () => void;
+      publish.mockImplementationOnce(() => new Promise<void>((resolve) => (register = resolve)));
+      endpoint = await TestEndpoint.connect(strictPort);
+      endpoint.send({ type: 'hello', endpointUuid: ENDPOINT });
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      register();
+
+      expect(await endpoint.next()).toEqual({ type: 'welcome' });
+    } finally {
+      await strictServer.onModuleDestroy();
+    }
+  });
+
+  it('answers a terminate result with the scan of the stored command, and refuses a mismatch', async () => {
+    await saveTerminate();
+    const device = await hello();
+    await device.next(); // the terminate command
+    const otherScan = '33333333-3333-4333-8333-333333333333';
+
+    device.send({
+      type: 'terminate_result',
+      commandId: COMMAND,
+      scanId: otherScan,
+      results: [{ hash: HASH, status: 'eliminated' }],
+    });
+
+    expect(await device.next()).toMatchObject({ type: 'error' });
+    expect(publish).not.toHaveBeenCalledWith(
+      ROUTING_KEY.EliminationReported,
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(await openCommands()).toBe(1);
+  });
+
+  it('refuses a terminate result for a command it never sent', async () => {
+    const device = await hello();
+
+    device.send({
+      type: 'terminate_result',
+      commandId: COMMAND,
+      scanId: SCAN,
+      results: [{ hash: HASH, status: 'eliminated' }],
+    });
+
+    expect(await device.next()).toMatchObject({ type: 'error' });
+    expect(publish).not.toHaveBeenCalledWith(
+      ROUTING_KEY.EliminationReported,
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('closes a corrupt stored terminate as failed, not as answered', async () => {
+    await db.query(
+      `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
+       VALUES ($1, $2, 'terminate', '{}'::jsonb)`,
+      [COMMAND, ENDPOINT],
+    );
+
+    expect(await store.findDueCommands(ENDPOINT, 0)).toEqual([]);
+
+    const { rows } = await db.query<{ failed_reason: string | null }>(
+      'SELECT failed_reason FROM commander.commands WHERE completed_at IS NOT NULL',
+    );
+    expect(rows).toEqual([{ failed_reason: 'corrupt payload' }]);
+  });
+
+  it('queues at most one delivery per connection while the database is slow', async () => {
+    await hello();
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const findDue = vi
+      .spyOn(store, 'findDueCommands')
+      .mockImplementation(() => slow.then(() => []));
+
+    server.deliverPending(ENDPOINT);
+    await vi.waitFor(() => expect(findDue).toHaveBeenCalledTimes(1)); // stuck on the database
+    for (let sweep = 0; sweep < 4; sweep++) {
+      server.deliverPending(ENDPOINT);
+    }
+    release();
+
+    await vi.waitFor(() => expect(findDue).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(findDue).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits the number of open connections', () => {
+    expect(server['server']!.maxConnections).toBe(config.maxConnections);
+  });
+
+  it('shuts down while a connection has not said hello', async () => {
+    endpoint = await TestEndpoint.connect(port);
+
+    await server.onModuleDestroy();
+
+    await endpoint.closed();
   });
 });
 
