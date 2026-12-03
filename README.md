@@ -120,6 +120,10 @@ positive whole number; an empty value), naming the variable.
 | hash-analyzer | `HASH_REFRESH_INTERVAL_MS`  | 30 s    | Fallback reload of the cached malicious list               |
 | tcp-commander | `COMMAND_SWEEP_INTERVAL_MS` | 5 s     | How often open commands are checked for delivery           |
 | tcp-commander | `COMMAND_RESEND_AFTER_MS`   | 60 s    | When an unanswered command is sent again                   |
+| tcp-commander | `TCP_HELLO_TIMEOUT_MS`      | 10 s    | A connection without `hello` by then is closed             |
+| tcp-commander | `TCP_IDLE_TIMEOUT_MS`       | off     | A silent connection is closed after this (0 = never)       |
+| tcp-commander | `TCP_STALL_TIMEOUT_MS`      | 30 s    | A write the device does not take by then closes the socket   |
+| tcp-commander | `TCP_MAX_CONNECTIONS`       | 10,000  | Open TCP connections above which new ones are refused      |
 | tcp-commander | `PRESENCE_INTERVAL_MS`      | 30 s    | How often open connections are announced                   |
 | tcp-commander | `PRESENCE_LEASE_MS`         | 90 s    | How long a connection counts as open after an announcement |
 | tcp-commander | `MAX_FRAME_BYTES`           | 2 MiB   | Longest accepted TCP frame                                 |

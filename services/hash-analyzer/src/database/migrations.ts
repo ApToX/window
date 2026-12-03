@@ -26,4 +26,12 @@ export const MIGRATIONS: readonly Migration[] = [
       ON CONFLICT DO NOTHING;
     `,
   },
+  {
+    // The list pages newest first; this index lets a page stop after its rows, not sort them all.
+    id: '003-malicious-hashes-newest-first',
+    sql: `
+      CREATE INDEX malicious_hashes_newest_first
+        ON intel.malicious_hashes (created_at DESC, hash);
+    `,
+  },
 ];
