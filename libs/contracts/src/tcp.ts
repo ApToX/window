@@ -1,4 +1,11 @@
-import type { EliminationResult } from './scan.js';
+import { z } from 'zod';
+import { eliminationResultSchema } from './events.js';
+import {
+  MAX_SCAN_HASHES,
+  nextExpectedAtSchema,
+  scanResultSchema,
+  uuidSchema,
+} from './validation.js';
 
 /**
  * TCP protocol between tcp-commander and endpoint devices.
@@ -7,24 +14,34 @@ import type { EliminationResult } from './scan.js';
  * JSON object terminated by `\n` (newline-delimited JSON).
  */
 
-/** Frames sent by an endpoint device. */
-export type EndpointFrame =
-  | { type: 'hello'; endpointUuid: string; nextExpectedAt?: string }
-  | {
-      type: 'scan_result';
-      /** Set when answering a `scan` command; absent for a report the endpoint sends on its own. */
-      commandId?: string;
-      scanId: string;
-      hashes: string[];
-      nextExpectedAt: string;
-    }
-  | {
-      type: 'terminate_result';
-      commandId: string;
-      scanId: string;
-      results: EliminationResult[];
-      nextExpectedAt?: string;
-    };
+// Unlike the REST body, unknown fields are ignored (z.object, not z.strictObject). A
+// `scan_result` has no `commandId` when the endpoint sends it on its own.
+export const endpointFrameSchema = z.discriminatedUnion(
+  'type',
+  [
+    z.object({
+      type: z.literal('hello'),
+      endpointUuid: uuidSchema,
+      nextExpectedAt: nextExpectedAtSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('scan_result'),
+      ...scanResultSchema.omit({ endpointUuid: true }).shape,
+    }),
+    z.object({
+      type: z.literal('terminate_result'),
+      commandId: uuidSchema,
+      scanId: uuidSchema,
+      results: z
+        .array(eliminationResultSchema)
+        .max(MAX_SCAN_HASHES, { error: `must hold at most ${MAX_SCAN_HASHES} results` }),
+      nextExpectedAt: nextExpectedAtSchema.optional(),
+    }),
+  ],
+  { error: 'Unknown frame type' },
+);
+
+export type EndpointFrame = z.output<typeof endpointFrameSchema>;
 
 /** Frames sent by Window. */
 export type WindowFrame =
