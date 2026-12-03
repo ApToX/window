@@ -246,7 +246,7 @@ describe('parseEndpointFrame', () => {
     );
   });
 
-  it('refuses a terminate result with more results than a scan report has hashes', () => {
+  it('refuses a terminate result with more results than a scan may carry hashes', () => {
     const line = JSON.stringify({
       type: 'terminate_result',
       commandId: UUID,
