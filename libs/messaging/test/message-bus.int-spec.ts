@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import amqplib from 'amqplib';
+import type { ChannelWrapper } from 'amqp-connection-manager';
 import { CommunicationType, QUEUE, ROUTING_KEY, type ScanReceivedEvent } from '@window/contracts';
 import { MessageBus } from '../src/message-bus.js';
 import { NonRetryableError } from '../src/dispatcher.js';
@@ -21,6 +22,7 @@ const event = (scanId = randomUUID()): ScanReceivedEvent => ({
 describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
   let publisher: MessageBus;
   let consumer: MessageBus | undefined;
+  const others: MessageBus[] = [];
 
   beforeAll(async () => {
     publisher = new MessageBus({ url: url!, logger: silent });
@@ -47,6 +49,7 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
   afterEach(async () => {
     await consumer?.close();
     consumer = undefined;
+    await Promise.all(others.splice(0).map((bus) => bus.close()));
   });
 
   afterAll(async () => {
@@ -83,15 +86,125 @@ describe.skipIf(!url)('MessageBus against RabbitMQ', () => {
     const poison = event();
     await publisher.publish(ROUTING_KEY.ScanReceived, poison);
 
+    expect(await waitForParked(poison.scanId)).toBe(true);
+  }, 20_000);
+
+  /**
+   * Other runs or a dev stack may share the parking queue: any other message stays
+   * unacknowledged, so closing the connection puts it back.
+   */
+  async function waitForParked(scanId: string): Promise<boolean> {
     const connection = await amqplib.connect(url!);
     const channel = await connection.createChannel();
-    let parked: amqplib.GetMessage | false = false;
-    for (let i = 0; i < 50 && !parked; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      parked = await channel.get(parkingQueue(QUEUE.StateManager), { noAck: true });
+    try {
+      for (let i = 0; i < 150; i += 1) {
+        const parked = await channel.get(parkingQueue(QUEUE.StateManager));
+        if (parked && JSON.parse(parked.content.toString()).scanId === scanId) {
+          channel.ack(parked);
+          return true;
+        }
+        if (!parked) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
+      return false;
+    } finally {
+      await connection.close();
     }
-    await connection.close();
+  }
 
-    expect(parked && JSON.parse(parked.content.toString()).scanId).toBe(poison.scanId);
+  it('parks a message once its retries are used up', async () => {
+    const attempts: number[] = [];
+    consumer = new MessageBus({
+      url: url!,
+      queue: QUEUE.StateManager,
+      maxRetries: 1,
+      logger: silent,
+    });
+    consumer.on(ROUTING_KEY.ScanReceived, (_payload, meta) => {
+      attempts.push(meta.attempt);
+      throw new Error('always fails');
+    });
+    await consumer.start();
+
+    const failing = event();
+    await publisher.publish(ROUTING_KEY.ScanReceived, failing);
+
+    expect(await waitForParked(failing.scanId)).toBe(true);
+    expect(attempts).toEqual([0, 1]);
+  }, 30_000);
+
+  it('retries through a dependency outage without using up attempts', async () => {
+    const attempts: number[] = [];
+    const done = new Promise<void>((resolve) => {
+      consumer = new MessageBus({
+        url: url!,
+        queue: QUEUE.StateManager,
+        maxRetries: 0,
+        isDependencyOutage: (error) => (error as Error).message === 'db down',
+        logger: silent,
+      });
+      consumer.on(ROUTING_KEY.ScanReceived, (_payload, meta) => {
+        attempts.push(meta.attempt);
+        if (attempts.length < 3) {
+          throw new Error('db down');
+        }
+        resolve();
+      });
+    });
+    await consumer!.start();
+
+    await publisher.publish(ROUTING_KEY.ScanReceived, event());
+    await done;
+
+    // maxRetries 0 would have parked an ordinary failure at once.
+    expect(attempts).toEqual([0, 0, 0]);
+  }, 30_000);
+
+  it('delivers a broadcast to every instance and drops one a handler failed', async () => {
+    const received: Record<string, string[]> = { a: [], b: [] };
+    const allReceived = new Promise<void>((resolve) => {
+      for (const name of ['a', 'b']) {
+        const bus = new MessageBus({ url: url!, queue: QUEUE.HashAnalyzer, logger: silent });
+        bus.onBroadcast(ROUTING_KEY.HashesUpdated, ({ changedAt }) => {
+          received[name]!.push(changedAt);
+          if (received.a!.length >= 2 && received.b!.length >= 2) {
+            resolve();
+          }
+          if (name === 'b') {
+            throw new Error('reload failed');
+          }
+        });
+        others.push(bus);
+      }
+    });
+    await Promise.all(others.map((bus) => bus.start()));
+
+    const first = new Date(Date.now() - 1_000).toISOString();
+    const second = new Date().toISOString();
+    await publisher.publish(ROUTING_KEY.HashesUpdated, { changedAt: first });
+    await publisher.publish(ROUTING_KEY.HashesUpdated, { changedAt: second });
+    await allReceived;
+
+    // A redelivered first copy would reach b before the second one, which follows it in b's queue.
+    expect(received).toEqual({ a: [first, second], b: [first, second] });
+  }, 20_000);
+
+  it('resumes consuming after its channel is closed by a channel-level error', async () => {
+    const delivered = new Promise<void>((resolve) => {
+      consumer = new MessageBus({ url: url!, queue: QUEUE.StateManager, logger: silent });
+      consumer.on(ROUTING_KEY.ScanReceived, () => resolve());
+    });
+    await consumer!.start();
+
+    // A failed passive declare (404) makes the broker close the channel. amqplib escalates the
+    // unhandled channel error to the connection, and amqp-connection-manager reconnects.
+    const wrapper = (consumer as unknown as { consumer: ChannelWrapper }).consumer;
+    await expect(wrapper.checkQueue(`missing-${randomUUID()}`)).rejects.toThrow(/NOT_FOUND/);
+    expect(consumer!.isConnected()).toBe(false);
+
+    await publisher.publish(ROUTING_KEY.ScanReceived, event());
+    await delivered;
+    await vi.waitFor(() => expect(consumer!.isConnected()).toBe(true));
   }, 20_000);
 });

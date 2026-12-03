@@ -84,7 +84,7 @@ describe('POST /endpoints/:uuid/scan', () => {
 
   it('queues a new scan once the previous one was answered', async () => {
     const { body: answered } = await requestScan(ENDPOINT).expect(202);
-    await commands.completeCommand(answered.commandId, ENDPOINT);
+    await commands.completeCommand(answered.commandId, ENDPOINT, 'scan');
 
     const { body: next } = await requestScan(ENDPOINT).expect(202);
 
