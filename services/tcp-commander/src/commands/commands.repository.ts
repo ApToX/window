@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   ROUTING_KEY,
@@ -18,8 +18,11 @@ interface CommandRow {
   id: string;
   endpoint_uuid: string;
   type: Command['type'];
-  payload: { scanId?: string; hashes?: string[] };
+  payload: { scanId?: unknown; hashes?: unknown } | null;
 }
+
+// Each retry means the open scan was answered meanwhile.
+const OPEN_SCAN_ATTEMPTS = 3;
 
 /**
  * Commands waiting for, or sent to, endpoint devices.
@@ -30,6 +33,8 @@ interface CommandRow {
  */
 @Injectable()
 export class CommandsRepository {
+  private readonly logger = new Logger(CommandsRepository.name);
+
   constructor(@Inject(DATABASE) private readonly db: Database) {}
 
   /** Stores a command once; a redelivered message with the same id changes nothing. */
@@ -50,7 +55,7 @@ export class CommandsRepository {
    * Queues a scan, unless one is already waiting for the endpoint; returns the open one.
    * A new one is announced as `scan.requested` through the outbox, in the same transaction.
    */
-  async openScanCommand(endpointUuid: string): Promise<ScanCommandResult> {
+  async openScanCommand(endpointUuid: string, attempt = 1): Promise<ScanCommandResult> {
     const createdCommandId = await this.db.transaction(async (tx) => {
       const insertResult = await tx.query<{ id: string; created_at: Date }>(
         `INSERT INTO commander.commands (id, endpoint_uuid, type, payload)
@@ -83,15 +88,21 @@ export class CommandsRepository {
     );
     const openScan = openScanResult.rows[0];
     if (!openScan) {
+      if (attempt >= OPEN_SCAN_ATTEMPTS) {
+        // 503: the caller may try again; nothing is wrong with the request.
+        throw new ServiceUnavailableException(
+          `Could not queue a scan for ${endpointUuid}: open scans keep being answered`,
+        );
+      }
       // Answered between the two statements; queue a fresh one.
-      return this.openScanCommand(endpointUuid);
+      return this.openScanCommand(endpointUuid, attempt + 1);
     }
     return { commandId: openScan.id, alreadyPending: true };
   }
 
   /**
    * The endpoint's open commands that are due: never sent, or sent longer ago than
-   * `resendAfterMs` (all sent ones when 0, e.g. on reconnect).
+   * `resendAfterMs` (all sent ones when 0, e.g. on reconnect). A corrupt one is closed unsent.
    */
   async findDueCommands(endpointUuid: string, resendAfterMs: number): Promise<Command[]> {
     const dueResult = await this.db.query<CommandRow>(
@@ -103,7 +114,43 @@ export class CommandsRepository {
         ORDER BY created_at`,
       [endpointUuid, resendAfterMs],
     );
-    return dueResult.rows.map((row) => this.toCommand(row));
+    const dueCommands: Command[] = [];
+    const corruptIds: string[] = [];
+    for (const row of dueResult.rows) {
+      const command = this.toCommand(row);
+      if (command) {
+        dueCommands.push(command);
+      } else {
+        corruptIds.push(row.id);
+      }
+    }
+    if (corruptIds.length > 0) {
+      // Otherwise every sweep would find, and log, them again; a failure here waits for the next.
+      await this.db
+        .query(
+          `UPDATE commander.commands SET completed_at = now(), failed_reason = 'corrupt payload'
+            WHERE id = ANY($1::uuid[]) AND completed_at IS NULL`,
+          [corruptIds],
+        )
+        .catch((error: unknown) =>
+          this.logger.error(
+            `Could not close corrupt commands ${corruptIds.join(', ')}`,
+            String(error),
+          ),
+        );
+    }
+    return dueCommands;
+  }
+
+  async findCommand(commandId: string, endpointUuid: string): Promise<Command | undefined> {
+    const commandResult = await this.db.query<CommandRow>(
+      `SELECT id::text AS id, endpoint_uuid::text AS endpoint_uuid, type, payload
+         FROM commander.commands
+        WHERE id = $1 AND endpoint_uuid = $2`,
+      [commandId, endpointUuid],
+    );
+    const row = commandResult.rows[0];
+    return row && this.toCommand(row);
   }
 
   async markCommandSent(commandId: string): Promise<void> {
@@ -113,25 +160,37 @@ export class CommandsRepository {
     );
   }
 
-  /** Closes a command once its endpoint answered; only that endpoint can close it. */
-  async completeCommand(commandId: string, endpointUuid: string): Promise<void> {
+  async completeCommand(
+    commandId: string,
+    endpointUuid: string,
+    type: Command['type'],
+  ): Promise<void> {
     await this.db.query(
       `UPDATE commander.commands SET completed_at = now()
-        WHERE id = $1 AND endpoint_uuid = $2 AND completed_at IS NULL`,
-      [commandId, endpointUuid],
+        WHERE id = $1 AND endpoint_uuid = $2 AND type = $3 AND completed_at IS NULL`,
+      [commandId, endpointUuid, type],
     );
   }
 
-  private toCommand(row: CommandRow): Command {
+  private toCommand(row: CommandRow): Command | undefined {
     if (row.type === 'scan') {
       return { id: row.id, endpointUuid: row.endpoint_uuid, type: 'scan' };
+    }
+    const { scanId, hashes } = row.payload ?? {};
+    if (
+      typeof scanId !== 'string' ||
+      !Array.isArray(hashes) ||
+      !hashes.every((hash): hash is string => typeof hash === 'string')
+    ) {
+      this.logger.error(`Command ${row.id} has a corrupt payload`);
+      return undefined;
     }
     return {
       id: row.id,
       endpointUuid: row.endpoint_uuid,
       type: 'terminate',
-      scanId: row.payload.scanId ?? '',
-      hashes: row.payload.hashes ?? [],
+      scanId,
+      hashes,
     };
   }
 }
