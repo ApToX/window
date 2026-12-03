@@ -6,6 +6,9 @@ import { MessageBus } from './message-bus.js';
 
 class FakeChannel extends EventEmitter {
   private closing = false;
+  assertExchange = vi.fn(async () => {});
+  assertQueue = vi.fn(async () => {});
+  bindQueue = vi.fn(async () => {});
   ack = vi.fn<(message: ConsumeMessage) => void>(() => this.assertOpen());
   nack = vi.fn<(message: ConsumeMessage, allUpTo?: boolean, requeue?: boolean) => void>(() =>
     this.assertOpen(),
@@ -24,20 +27,26 @@ class FakeChannel extends EventEmitter {
 }
 
 /** Mimics amqp-connection-manager 5's ChannelWrapper: ack/nack go to whichever channel is current. */
-class FakeChannelWrapper {
+class FakeChannelWrapper extends EventEmitter {
   current?: FakeChannel;
   private readonly setups: ((channel: FakeChannel) => unknown)[] = [];
   private readonly consumers: ((message: ConsumeMessage) => void)[] = [];
 
   constructor(setup?: (channel: FakeChannel) => unknown) {
+    super();
     if (setup) {
       this.setups.push(setup);
     }
   }
 
   sendToQueue = vi.fn(async () => {});
+  cancelAll = vi.fn(async () => {});
 
-  async waitForConnect(): Promise<void> {}
+  async waitForConnect(): Promise<void> {
+    if (!this.current) {
+      await this.open();
+    }
+  }
   async close(): Promise<void> {
     this.current?.close();
     this.current = undefined;
@@ -70,6 +79,7 @@ class FakeChannelWrapper {
     for (const setup of this.setups) {
       await setup(channel);
     }
+    this.emit('connect');
     return channel;
   }
 
@@ -86,7 +96,9 @@ vi.mock('amqp-connection-manager', () => ({
     connect: () => ({
       on: () => {},
       isConnected: () => true,
-      close: async () => {},
+      close: async () => {
+        await Promise.all(wrappers.map((wrapper) => wrapper.close()));
+      },
       createChannel: (options: { setup?: (channel: FakeChannel) => unknown }) => {
         const wrapper = new FakeChannelWrapper(options.setup);
         wrappers.push(wrapper);
@@ -112,13 +124,10 @@ async function startConsumer(handler: () => Promise<void>, logger: BusLogger = s
   wrappers.length = 0;
   const bus = new MessageBus({ url: 'amqp://test', queue: QUEUE.StateManager, logger });
   bus.on(ROUTING_KEY.ScanAnalyzed, handler);
-  const starting = bus.start();
-  // wrappers[0] is the publisher, wrappers[1] the consumer; connect the consumer like the library.
-  await vi.waitFor(() => expect(wrappers[1]).toBeDefined());
+  await bus.start();
   const publisher = wrappers[0]!;
   const consumer = wrappers[1]!;
-  const firstChannel = await consumer.open();
-  await starting;
+  const firstChannel = consumer.current!;
   return { bus, publisher, consumer, firstChannel };
 }
 
@@ -210,7 +219,7 @@ describe('MessageBus consumer channel', () => {
     expect(bus.isConnected()).toBe(true);
   });
 
-  it('does not settle or retry a message whose handler finishes while the bus is closing', async () => {
+  it('does not settle or retry a message whose handler finishes after the shutdown drain', async () => {
     let finishHandler!: () => void;
     const { bus, publisher, consumer, firstChannel } = await startConsumer(
       () => new Promise<void>((resolve) => (finishHandler = resolve)),
@@ -218,10 +227,16 @@ describe('MessageBus consumer channel', () => {
 
     consumer.deliver(message);
     await flush();
-    const closing = bus.close();
-    finishHandler();
-    await closing;
-    await flush();
+    vi.useFakeTimers();
+    try {
+      const closing = bus.close();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await closing;
+      finishHandler();
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(firstChannel.ack).not.toHaveBeenCalled();
     expect(firstChannel.nack).not.toHaveBeenCalled();
