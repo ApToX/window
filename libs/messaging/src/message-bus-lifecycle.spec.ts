@@ -155,6 +155,58 @@ describe('MessageBus retry copy', () => {
   });
 });
 
+describe('MessageBus outage pause', () => {
+  const down = Object.assign(new Error('connection refused'), { outage: true });
+
+  async function startPaused() {
+    const handler = vi.fn().mockRejectedValueOnce(down);
+    const bus = new MessageBus({
+      url: 'amqp://test',
+      queue: QUEUE.StateManager,
+      isDependencyOutage: (error) => error === down,
+      logger: silent,
+    });
+    bus.on(ROUTING_KEY.ScanAnalyzed, handler);
+    await bus.start();
+    const [publisher, consumer] = wrappers as [FakeWrapper, FakeWrapper];
+    consumer.deliver(delivery());
+    await vi.waitFor(() => expect(consumer.channel!.ack).toHaveBeenCalledTimes(1));
+    expect(publisher.sendToQueue).toHaveBeenCalledTimes(1);
+    // Held by the pause the first failure started.
+    consumer.deliver(delivery({ messageId: 'm-2' }));
+    return { bus, consumer, handler };
+  }
+
+  it('closes without waiting out the pause or running the held delivery', async () => {
+    const { bus, consumer, handler } = await startPaused();
+    const started = Date.now();
+
+    await bus.close();
+
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(consumer.channel!.ack).toHaveBeenCalledTimes(1);
+    expect(consumer.channel!.nack).not.toHaveBeenCalled();
+  });
+
+  it('lets go of the held delivery when its channel closes, and consumes at once after a reconnect', async () => {
+    const { consumer, handler } = await startPaused();
+    const closed = consumer.channel!;
+
+    closed.emit('close');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(closed.ack).toHaveBeenCalledTimes(1);
+
+    consumer.channel = undefined;
+    await consumer.waitForConnect();
+    consumer.deliver(delivery({ messageId: 'm-3' }));
+    await vi.waitFor(() => expect(consumer.channel!.ack).toHaveBeenCalledTimes(1));
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(closed.ack).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('MessageBus.publish', () => {
   it('refuses a payload its consumer would park, before it reaches the broker', async () => {
     const bus = new MessageBus({ url: 'amqp://test', logger: silent });

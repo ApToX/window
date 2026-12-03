@@ -56,7 +56,15 @@ export interface DeliveryChannel {
   retry(message: ConsumeMessage, attempt: number): Promise<void>;
 }
 
-export type Outcome = 'acked' | 'retried' | 'parked' | 'requeued' | 'dropped';
+export type Outcome = 'acked' | 'retried' | 'parked' | 'requeued' | 'dropped' | 'released';
+
+interface Pause {
+  over: Promise<void>;
+  end: () => void;
+  timer: NodeJS.Timeout;
+  /** Its deliveries are let go unsettled: their channel closed, so the broker requeues them. */
+  released: boolean;
+}
 
 /**
  * Settles one delivery. The original is acknowledged only after the handler succeeded or a copy
@@ -65,6 +73,7 @@ export type Outcome = 'acked' | 'retried' | 'parked' | 'requeued' | 'dropped';
 export class Dispatcher {
   private readonly logger: BusLogger;
   private readonly inFlight = new Set<Promise<Outcome>>();
+  private pause?: Pause;
 
   constructor(
     private readonly channel: DeliveryChannel,
@@ -98,7 +107,23 @@ export class Dispatcher {
     await Promise.all(this.inFlight);
   }
 
+  /**
+   * Ends a pause early without running the deliveries it holds. Call it when the channel that
+   * delivered them closes (or is about to), since the broker then requeues them itself.
+   */
+  releaseHeld(): void {
+    this.endPause(true);
+  }
+
   private async settle(message: ConsumeMessage): Promise<Outcome> {
+    const pause = this.pause;
+    if (pause) {
+      await pause.over;
+      if (pause.released) {
+        return 'released';
+      }
+    }
+
     const routingKey = String(message.properties.type ?? message.fields.routingKey);
     const retries = Number(message.properties.headers?.[RETRY_COUNT_HEADER] ?? 0);
     // A header that is not a number would make every comparison false and never park.
@@ -126,6 +151,8 @@ export class Dispatcher {
     } catch (error) {
       return this.settleFailedDelivery(message, label, attempt, error);
     }
+    // A success proves the dependency is back: one sporadic outage error must not stall the queue.
+    this.endPause(false);
     // Outside the try: a failed ack is not a failed handler (dispatch requeues it).
     this.channel.ack(message);
     return 'acked';
@@ -147,6 +174,9 @@ export class Dispatcher {
     // The message is fine and the dependency will return: parking it would drop accepted work
     // after any outage longer than the retry budget. So an outage neither parks nor counts.
     const isOutage = this.isOutage(error);
+    if (isOutage) {
+      this.pauseDeliveries();
+    }
     if (!isOutage && attempt >= this.maxRetries) {
       return this.park(message, `${label}: gave up after ${attempt} retries: ${reason}`);
     }
@@ -176,6 +206,45 @@ export class Dispatcher {
       this.logger.warn(`${label}: attempt ${attempt + 1} failed, retrying: ${reason}`);
     }
     return 'retried';
+  }
+
+  /**
+   * Holds the deliveries that arrive next, unacknowledged, for one retry delay. Prefetch caps how
+   * many the broker hands over meanwhile, so an outage costs a few messages per delay instead of
+   * cycling the whole backlog through the retry queue. The held ones then run together; any outage
+   * failure among them starts the next pause, and any success ends a pause at once.
+   */
+  private pauseDeliveries(): void {
+    if (this.pause) {
+      return;
+    }
+    let end!: () => void;
+    const over = new Promise<void>((resolve) => (end = resolve));
+    const pause: Pause = {
+      over,
+      end,
+      released: false,
+      timer: setTimeout(() => {
+        if (this.pause === pause) {
+          this.pause = undefined;
+        }
+        end();
+      }, RETRY_DELAY_MS),
+    };
+    // A pause must not keep a closing process alive.
+    pause.timer.unref();
+    this.pause = pause;
+  }
+
+  private endPause(released: boolean): void {
+    const pause = this.pause;
+    if (!pause) {
+      return;
+    }
+    this.pause = undefined;
+    pause.released = released;
+    clearTimeout(pause.timer);
+    pause.end();
   }
 
   /** A throwing classifier must not leave the message unsettled: its error counts as ordinary. */

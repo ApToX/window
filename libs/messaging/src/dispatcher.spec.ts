@@ -95,6 +95,110 @@ describe('Dispatcher', () => {
     expect(channel.nack).not.toHaveBeenCalled();
   });
 
+  describe('pause after a dependency outage', () => {
+    const down = Object.assign(new Error('connection refused'), { outage: true });
+    const isOutage = (error: unknown) => (error as { outage?: boolean }).outage === true;
+
+    function pausing(handler: MessageHandler) {
+      const channel = { ack: vi.fn(), nack: vi.fn(), retry: vi.fn().mockResolvedValue(undefined) };
+      const dispatcher = new Dispatcher(
+        channel,
+        new Map([['scan.received', handler]]),
+        3,
+        silent,
+        isOutage,
+      );
+      return { channel, dispatcher };
+    }
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('holds the next deliveries for one retry delay, then runs them', async () => {
+      const handler = vi.fn().mockRejectedValueOnce(down);
+      const { channel, dispatcher } = pausing(handler);
+      await expect(dispatcher.dispatch(message('{}'))).resolves.toBe('retried');
+
+      const held = message('{}');
+      const outcome = dispatcher.dispatch(held);
+      await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS - 1);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(channel.ack).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(outcome).resolves.toBe('acked');
+      expect(handler).toHaveBeenCalledTimes(2);
+      expect(channel.ack).toHaveBeenLastCalledWith(held);
+    });
+
+    it('does not pause after an ordinary failure', async () => {
+      const handler = vi.fn().mockRejectedValueOnce(new Error('handler bug'));
+      const { dispatcher } = pausing(handler);
+      await expect(dispatcher.dispatch(message('{}'))).resolves.toBe('retried');
+
+      await expect(dispatcher.dispatch(message('{}'))).resolves.toBe('acked');
+      expect(handler).toHaveBeenCalledTimes(2);
+    });
+
+    it('pauses again when a held delivery fails with the outage, keeping its attempt count', async () => {
+      const handler = vi.fn().mockRejectedValueOnce(down).mockRejectedValueOnce(down);
+      const { channel, dispatcher } = pausing(handler);
+      await dispatcher.dispatch(message('{}'));
+      // Well past the 3 allowed retries, so a counted failure would park it.
+      const held = message('{}', 'scan.received', 7);
+      const heldOutcome = dispatcher.dispatch(held);
+
+      await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+      await expect(heldOutcome).resolves.toBe('retried');
+      expect(channel.retry).toHaveBeenLastCalledWith(held, 7);
+
+      const next = dispatcher.dispatch(message('{}'));
+      await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS - 1);
+      expect(handler).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(next).resolves.toBe('acked');
+      expect(channel.nack).not.toHaveBeenCalled();
+    });
+
+    it('ends the pause as soon as a delivery already in flight succeeds', async () => {
+      let finish!: () => void;
+      const handler = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)))
+        .mockRejectedValueOnce(down);
+      const { channel, dispatcher } = pausing(handler);
+      const inFlight = dispatcher.dispatch(message('{}'));
+      await dispatcher.dispatch(message('{}'));
+      const held = dispatcher.dispatch(message('{}'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handler).toHaveBeenCalledTimes(2);
+
+      finish();
+
+      await expect(inFlight).resolves.toBe('acked');
+      await expect(held).resolves.toBe('acked');
+      expect(handler).toHaveBeenCalledTimes(3);
+      expect(channel.ack).toHaveBeenCalledTimes(3);
+    });
+
+    it('lets go of held deliveries unsettled when released, and stops pausing', async () => {
+      const handler = vi.fn().mockRejectedValueOnce(down);
+      const { channel, dispatcher } = pausing(handler);
+      await dispatcher.dispatch(message('{}'));
+      const held = dispatcher.dispatch(message('{}'));
+
+      dispatcher.releaseHeld();
+
+      await expect(held).resolves.toBe('released');
+      await expect(dispatcher.idle()).resolves.toBeUndefined();
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(channel.ack).toHaveBeenCalledTimes(1);
+      expect(channel.nack).not.toHaveBeenCalled();
+      expect(channel.retry).toHaveBeenCalledTimes(1);
+      await expect(dispatcher.dispatch(message('{}'))).resolves.toBe('acked');
+    });
+  });
+
   it('parks a non-retryable failure thrown by another copy of the package', async () => {
     const fromOtherCopy = Object.assign(new Error('unknown endpoint'), {
       [Symbol.for('@window/messaging.NonRetryableError')]: true,
