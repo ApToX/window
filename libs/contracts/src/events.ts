@@ -12,7 +12,7 @@ export const MAX_PRESENT_CONNECTIONS = 10_000;
 
 export const eliminationResultSchema = z.object({
   hash: storedHashSchema,
-  status: z.enum(FINAL_ELIMINATION_STATUSES),
+  status: z.enum(FINAL_ELIMINATION_STATUSES, { error: 'must be eliminated or failed' }),
 });
 
 /**

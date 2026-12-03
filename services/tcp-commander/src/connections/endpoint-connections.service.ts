@@ -15,7 +15,7 @@ import {
   scanReceivedMessageId,
   toScanReceivedEvent,
 } from '@window/contracts';
-import { MessageBus } from '@window/messaging';
+import { MessageBus, NonRetryableError } from '@window/messaging';
 import { CommandsRepository, toCommandFrame } from '../commands/commands.repository.js';
 import { tcpCommanderConfig, type TcpCommanderConfig } from '../config/tcp-commander.config.js';
 import { EndpointConnection } from './endpoint-connection.js';
@@ -42,6 +42,10 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   private readonly logger = new Logger(EndpointConnectionsService.name);
   /** The connection this instance holds for each endpoint, keyed by endpoint uuid. */
   private readonly connections = new Map<string, EndpointConnection>();
+  /** With or without `hello`, so shutdown can close them all. */
+  private readonly openConnections = new Set<EndpointConnection>();
+  private readonly registering = new Set<string>();
+  private readonly deliveryQueued = new WeakSet<EndpointConnection>();
   private server?: Server;
   private sweepTimer?: NodeJS.Timeout;
   private presenceTimer?: NodeJS.Timeout;
@@ -61,7 +65,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.sweepTimer);
     clearInterval(this.presenceTimer);
-    for (const connection of this.connections.values()) {
+    for (const connection of this.openConnections) {
       connection.destroy();
     }
 
@@ -75,11 +79,19 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   /** Starts accepting endpoints; resolves with the bound port (useful with port 0 in tests). */
   async listen(port = this.config.tcpPort): Promise<number> {
     const server = createServer((socket) => {
-      new EndpointConnection(socket, this.logger, this.config.maxFrameBytes, {
-        onLine: (connection, line) => this.handleLine(connection, line),
-        onClose: (connection) => this.onConnectionClosed(connection),
-      });
+      const connection = new EndpointConnection(
+        socket,
+        this.logger,
+        this.config.maxFrameBytes,
+        {
+          onLine: (connection, line) => this.handleLine(connection, line),
+          onClose: (connection) => this.onConnectionClosed(connection),
+        },
+        this.config,
+      );
+      this.openConnections.add(connection);
     });
+    server.maxConnections = this.config.maxConnections;
     this.server = server;
     await new Promise<void>((resolve) => server.listen(port, resolve));
 
@@ -101,12 +113,16 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
    */
   deliverPending(endpointUuid: string): void {
     const connection = this.connections.get(endpointUuid);
-    if (!connection) {
+    // One waiting delivery covers every command stored before it starts, so sweeps during a slow
+    // database do not pile up.
+    if (!connection || this.deliveryQueued.has(connection)) {
       return;
     }
-    connection.runInOrder(() =>
-      this.deliverDueCommands(connection, endpointUuid, this.config.resendAfterMs),
-    );
+    this.deliveryQueued.add(connection);
+    connection.runInOrder(() => {
+      this.deliveryQueued.delete(connection);
+      return this.deliverDueCommands(connection, endpointUuid, this.config.resendAfterMs);
+    });
   }
 
   /** Extends the lease of every connection this instance holds. */
@@ -140,7 +156,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     try {
       frame = parseEndpointFrame(line);
     } catch (error) {
-      connection.reject((error as Error).message);
+      await connection.reject((error as Error).message);
       return;
     }
 
@@ -157,11 +173,20 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
 
   private async onHello(connection: EndpointConnection, frame: HelloFrame): Promise<void> {
     if (connection.endpointUuid) {
-      connection.reject('Already said hello');
+      await connection.reject('Already said hello');
       return;
     }
 
     const endpointUuid = frame.endpointUuid;
+    // Two hellos racing would both register and the later one would win at random.
+    if (this.registering.has(endpointUuid)) {
+      connection.rejectAndClose('Endpoint is already connecting, connect again later');
+      return;
+    }
+
+    // Said in time; a slow broker confirm must not count against the deadline.
+    connection.helloReceived();
+    this.registering.add(endpointUuid);
     const connectedAt = new Date();
     try {
       // Registers a new endpoint and marks it active; without it the endpoint must not be served.
@@ -178,8 +203,15 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       );
     } catch (error) {
       this.logger.error(`Could not register the connection of ${endpointUuid}`, String(error));
-      connection.rejectAndClose('Not accepted, connect again later');
+      // A NonRetryableError (e.g. the event fails its schema) would fail again on every retry.
+      connection.rejectAndClose(
+        error instanceof NonRetryableError
+          ? 'Not accepted: invalid hello'
+          : 'Not accepted, connect again later',
+      );
       return;
+    } finally {
+      this.registering.delete(endpointUuid);
     }
 
     // Set even if the socket closed meanwhile: reports it sent before closing still count.
@@ -190,11 +222,9 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
       return;
     }
 
-    const previousConnection = this.connections.get(endpointUuid);
-    if (previousConnection && previousConnection !== connection) {
-      // The endpoint reconnected before its old connection timed out.
-      previousConnection.destroy();
-    }
+    // The endpoint reconnected, perhaps while its old socket is half-open: the newest one wins.
+    // Endpoints are not authenticated, so refusing it would not stop a takeover, only reconnects.
+    this.connections.get(endpointUuid)?.destroy();
     this.connections.set(endpointUuid, connection);
     this.logger.log(`Endpoint ${endpointUuid} connected`);
     await connection.send({ type: 'welcome' });
@@ -217,17 +247,38 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
     }
 
     try {
+      // An answer must name a command of this endpoint, of its kind (and a terminate, its scan).
+      const answers = frame.type === 'scan_result' ? 'scan' : 'terminate';
+      if (frame.commandId) {
+        const command = await this.commands.findCommand(frame.commandId, endpointUuid);
+        if (
+          command?.type !== answers ||
+          (command.type === 'terminate' && command.scanId !== frame.scanId)
+        ) {
+          await connection.reject(
+            answers === 'scan'
+              ? `commandId ${frame.commandId} is not a scan command of this endpoint`
+              : `commandId ${frame.commandId} is not a terminate of scan ${frame.scanId}`,
+          );
+          return;
+        }
+      }
       if (frame.type === 'scan_result') {
         await this.publishScanResult(endpointUuid, frame);
       } else {
         await this.publishTerminateResult(endpointUuid, frame);
       }
       if (frame.commandId) {
-        await this.commands.completeCommand(frame.commandId, endpointUuid);
+        await this.commands.completeCommand(frame.commandId, endpointUuid, answers);
       }
       await connection.send({ type: 'ack', ref: ackRef });
     } catch (error) {
       this.logger.error(`Could not accept ${frame.type} from ${endpointUuid}`, String(error));
+      if (error instanceof NonRetryableError) {
+        // Resending it would fail the same way, so no `ref`: the protocol's "invalid frame" reply.
+        await connection.reject(`Not accepted: invalid ${frame.type}`);
+        return;
+      }
       await connection.send({
         type: 'error',
         ref: ackRef,
@@ -262,6 +313,7 @@ export class EndpointConnectionsService implements OnApplicationBootstrap, OnMod
   }
 
   private onConnectionClosed(connection: EndpointConnection): void {
+    this.openConnections.delete(connection);
     const endpointUuid = connection.endpointUuid;
     // Closed before `hello`: nothing was announced, so there is nothing to retract.
     if (!endpointUuid) {
