@@ -2,6 +2,7 @@ import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { ROUTING_KEY, type ScanReceivedEvent, type ThreatsDetectedEvent } from '@window/contracts';
 import { MessageBus } from '@window/messaging';
 import { CommandsRepository } from '../commands/commands.repository.js';
+import { parkOnPermanentDbError } from '../messaging/permanent-errors.js';
 import { EndpointConnectionsService } from './endpoint-connections.service.js';
 
 /**
@@ -21,8 +22,12 @@ export class CommandEventsConsumer implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.bus.on(ROUTING_KEY.ThreatsDetected, (event) => this.onThreatsDetected(event));
-    this.bus.on(ROUTING_KEY.ScanReceived, (event) => this.onScanReceived(event));
+    this.bus.on(ROUTING_KEY.ThreatsDetected, (event) =>
+      parkOnPermanentDbError(() => this.onThreatsDetected(event)),
+    );
+    this.bus.on(ROUTING_KEY.ScanReceived, (event) =>
+      parkOnPermanentDbError(() => this.onScanReceived(event)),
+    );
   }
 
   private async onThreatsDetected(event: ThreatsDetectedEvent): Promise<void> {
@@ -41,6 +46,6 @@ export class CommandEventsConsumer implements OnModuleInit {
     if (!event.commandId) {
       return;
     }
-    await this.commands.completeCommand(event.commandId, event.endpointUuid);
+    await this.commands.completeCommand(event.commandId, event.endpointUuid, 'scan');
   }
 }

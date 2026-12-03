@@ -14,7 +14,8 @@ times.
 
 We will store every command in `commander.commands` before acknowledging the message that caused
 it. Commands are sent when the endpoint says `hello`, sent again if there is no answer after 60 s,
-and closed only when the endpoint answers. An instance that does not hold the socket leaves the
+and closed only when the endpoint answers (or, with `failed_reason`, when the stored payload is
+corrupt and cannot be sent). An instance that does not hold the socket leaves the
 command for the instance that does, which picks it up on its 5 s sweep. Each endpoint has at most
 one open scan command; a repeated request returns it with `alreadyPending`. Commands do not expire.
 
