@@ -90,7 +90,8 @@ on the broker.
 
 ## Performance
 
-Each delivery and each REST or TCP report is parsed once by a zod schema. That is linear in the
+Each REST or TCP report is parsed by its zod schema, then its `scan.received` event is checked
+again when published (`MessageBus.publish`) and once more on delivery. That is linear in the
 payload size. Measured on a dev laptop for 10,000 hashes: about 16 ms for the report (with
-de-duplication) and 8 ms for its `scan.received` event. Bundles that import only types and
+de-duplication) and 8 ms for each check of its `scan.received` event. Bundles that import only types and
 constants (the UI) do not include zod.

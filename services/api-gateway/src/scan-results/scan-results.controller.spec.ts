@@ -1,6 +1,6 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { CommunicationType, ROUTING_KEY, SCHEDULED_SCAN_KEY } from '@window/contracts';
-import type { MessageBus } from '@window/messaging';
+import { type MessageBus, NonRetryableError } from '@window/messaging';
 import { ScanResultsController } from './scan-results.controller.js';
 
 const SCAN = '11111111-1111-4111-8111-111111111111';
@@ -76,5 +76,19 @@ describe('ScanResultsController', () => {
         nextExpectedAt: '2026-11-02T10:05:00Z',
       }),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('answers 500 to an event the schema refuses, so the endpoint does not retry it', async () => {
+    const bug = new NonRetryableError('Published an invalid scan.received payload');
+    publish.mockRejectedValueOnce(bug);
+
+    await expect(
+      controller.receiveScanResult({
+        scanId: SCAN,
+        endpointUuid: ENDPOINT,
+        hashes: [],
+        nextExpectedAt: '2026-11-02T10:05:00Z',
+      }),
+    ).rejects.toBe(bug);
   });
 });

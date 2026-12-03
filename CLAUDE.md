@@ -73,3 +73,21 @@ Web (`apps/web/src`): `app/` shell, `features/<name>/` (`api.ts`, `hooks.ts`, pa
 - Conventional commits with scope: `feat(web): ...`, `fix(scans): ...`, `test(e2e): ...`, `docs(repo): ...`. PRs target `dev`.
 - Prettier (`.prettierrc`) + ESLint; `noUnusedLocals`/`noUnusedParameters` are on.
 - `docs/requirements.md` lists the task, clarified questions and open assumptions; update it when behavior changes one of them.
+
+## Pull requests
+
+- Write the Problem section for a reader who does not know the code. Open with a short **Background** that explains the few terms the problems use. State each problem as a bold consequence ("After a reconnect, an ack could delete the wrong message"), then numbered steps with concrete actors (message A, message B; endpoint A).
+- A description states only what the base branch really did. Check each "before" claim against the base before writing it.
+- Keep the description true to the branch head: when a commit changes tests, behavior or a merge, update Evidence, Behaviour changes and Merge notes in the same push. The PR stands on its own: no rebase, retarget or branch-history notes and no old SHAs; Merge notes say only what the merger must do.
+- A PR shows only its own commits. When its base changes, rebase it onto the new base; when its base merges, retarget it to the branch the base merged into.
+- Resolve a review comment by changing the code, then reply on its thread with what changed. Write as one engineer to another who knows the code: short, plain, light markdown (code spans, at most a short list), no headings or tables. When the fix differs from the reviewer's suggestion, give the trade-off and leave the call open with a question.
+- Draft review replies and PR comments for the user; post them, or merge a PR, only when asked. Merge one PR at a time.
+
+## Tests
+
+- No test that only restates what the compiler or another test already proves (e.g. a type-only spec for shapes that `typecheck` checks). Before adding a test, name the bug it would catch that no existing test does.
+
+## Comments
+
+- Default to no comment. Keep one only when it gives a reason the code cannot show: a non-obvious constraint, a trade-off, or a library quirk.
+- Remove comments that say what a function, type, parameter or line does, that say where a value was validated, that repeat a name in prose, or that restate a trade-off already recorded in `docs/requirements.md`, an ADR or the PR description.
