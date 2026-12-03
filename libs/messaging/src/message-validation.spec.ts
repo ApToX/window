@@ -40,6 +40,18 @@ describe('event payload validation', () => {
     expect(handler).toHaveBeenCalledWith(analyzed, expect.anything());
   });
 
+  it('delivers the payload as JSON on the wire, like the real bus', async () => {
+    const bus = new FakeMessageBus(QUEUE.StateManager);
+    const handler = vi.fn();
+    bus.on(ROUTING_KEY.ScanAnalyzed, handler);
+
+    // Only serialization turns this into the string the schema expects.
+    const serializesToId = { toJSON: () => SCAN } as unknown as string;
+    await bus.deliver(ROUTING_KEY.ScanAnalyzed, { ...analyzed, scanId: serializesToId });
+
+    expect(handler).toHaveBeenCalledWith(analyzed, expect.anything());
+  });
+
   it('refuses an invalid payload as non-retryable, naming every problem', async () => {
     const bus = new FakeMessageBus(QUEUE.StateManager);
     const handler = vi.fn();
