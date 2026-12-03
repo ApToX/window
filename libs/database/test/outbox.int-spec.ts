@@ -59,6 +59,50 @@ describe('outbox', () => {
     );
   });
 
+  it('publishes a batch in numeric id order across a digit boundary', async () => {
+    await db.query(`SELECT setval('svc.outbox_id_seq', 97)`);
+    await db.transaction(async (tx) => {
+      for (const key of ['id98', 'id99', 'id100', 'id101']) {
+        await enqueue(tx, 'svc', key, {});
+      }
+    });
+    const publish = vi.fn().mockResolvedValue(undefined);
+
+    await expect(new OutboxRelay(db, 'svc', publish).relayBatch()).resolves.toBe(4);
+
+    expect(publish.mock.calls.map(([key]) => key)).toEqual(['id98', 'id99', 'id100', 'id101']);
+  });
+
+  it('claims through the unpublished-row index without sorting', async () => {
+    await db.query(
+      `INSERT INTO svc.outbox (message_id, routing_key, payload)
+       SELECT gen_random_uuid(), 'k', '{}' FROM generate_series(1, 5000)`,
+    );
+    await db.query(`UPDATE svc.outbox SET published_at = now() WHERE id <= 4000`);
+    await db.query('ANALYZE svc.outbox');
+    const claims: string[] = [];
+    const spied: Database = {
+      ...db,
+      transaction: (work) =>
+        db.transaction((tx) =>
+          work({
+            query: (sql, params) => {
+              if (sql.includes('SKIP LOCKED')) claims.push(sql);
+              return tx.query(sql, params);
+            },
+          }),
+        ),
+    };
+    await new OutboxRelay(spied, 'svc', vi.fn().mockResolvedValue(undefined)).relayBatch();
+
+    const { rows } = await db.query<{ 'QUERY PLAN': string }>(
+      `EXPLAIN ${claims[0].replace('$1', '100')}`,
+    );
+    const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
+    expect(plan).toContain('outbox_unpublished_idx');
+    expect(plan).not.toContain('Sort');
+  });
+
   it('keeps what failed to publish and marks what succeeded', async () => {
     await db.transaction(async (tx) => {
       await enqueue(tx, 'svc', 'first', {});
