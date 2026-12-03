@@ -28,6 +28,18 @@ export function assertBroadcast(routingKey: RoutingKey): void {
 }
 
 /**
+ * A `NonRetryableError`: the bug is in the producer, so a handler parks at once and a caller can
+ * tell it from a broker outage.
+ */
+export function assertValidPayload(routingKey: RoutingKey, payload: unknown): void {
+  const result = EVENT_SCHEMAS[routingKey].safeParse(payload);
+  if (!result.success) {
+    const problems = issueMessages(result.error).join('; ');
+    throw new NonRetryableError(`Published an invalid ${routingKey} payload: ${problems}`);
+  }
+}
+
+/**
  * Checks the payload against its routing key's schema before the handler runs. A payload that
  * does not match never will, so it is parked at once instead of retried.
  */
