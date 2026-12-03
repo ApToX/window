@@ -1,10 +1,15 @@
+# Allowlist: the build context holds only what the two Dockerfiles copy.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!libs
+!services
+!apps/web
+!e2e/package.json
+!load/package.json
+# Host installs and build outputs inside the allowed folders.
 **/node_modules
 **/dist
 **/coverage
 **/*.tsbuildinfo
-.git
-*.pdf
-docs
-tools
-e2e/test-results
-e2e/playwright-report
