@@ -81,6 +81,39 @@ describe('MaliciousHashesService', () => {
     expect(page.total).toBe(5);
   });
 
+  it('pages newest first, breaking ties by hash', async () => {
+    await db.query(
+      `INSERT INTO intel.malicious_hashes (hash, created_at) VALUES
+         ($1, now() + interval '1 hour'), ($2, now() + interval '1 hour'), ($3, now() + interval '2 hours')`,
+      ['b'.repeat(32), 'a'.repeat(32), 'c'.repeat(32)],
+    );
+
+    const pages = await Promise.all([1, 2, 3].map((page) => service.listMaliciousHashes(page, 3)));
+
+    expect(pages.flatMap((page) => page.items.map((item) => item.hash))).toEqual([
+      'c'.repeat(32),
+      'a'.repeat(32),
+      'b'.repeat(32),
+      // The seed rows share one created_at.
+      '0f9e8d7c6b5a49382716051f0e9d8c7b6a5948372615041f3e2d1c0b9a897867',
+      '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f',
+      '3395856ce81f2b7382dee72602f798b642f14140',
+      EICAR_MD5,
+      'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    ]);
+    expect(pages.map((page) => page.total)).toEqual([8, 8, 8]);
+  });
+
+  it('indexes the list in page order, so a page reads only its own rows', async () => {
+    const { rows } = await db.query<{ indexdef: string }>(
+      `SELECT indexdef FROM pg_indexes WHERE schemaname = 'intel' AND tablename = 'malicious_hashes'`,
+    );
+
+    expect(rows.map((row) => row.indexdef)).toContainEqual(
+      expect.stringContaining('(created_at DESC, hash)'),
+    );
+  });
+
   it('fills the cache on start and reloads it on every hashes.updated broadcast', async () => {
     const onBroadcast = vi.fn();
     const fresh = new MaliciousHashesService(
