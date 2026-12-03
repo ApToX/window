@@ -25,4 +25,11 @@ export const MIGRATIONS: readonly Migration[] = [
         WHERE type = 'scan' AND completed_at IS NULL;
     `,
   },
+  {
+    id: '002-command-failed-reason',
+    sql: `
+      -- Set when a command is closed without an answer (e.g. its stored payload is corrupt).
+      ALTER TABLE commander.commands ADD COLUMN failed_reason text;
+    `,
+  },
 ];

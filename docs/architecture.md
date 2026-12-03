@@ -161,10 +161,10 @@ api-gateway, none on the internal services):
 - `GET /health/live`: liveness. Checks no dependency, so a Postgres or RabbitMQ outage never
   restarts the process.
 - `GET /health/ready`: readiness, `200` or `503` with terminus' `{status, info, error, details}`
-  body. Checks `database` (`SELECT 1`) and `rabbitmq` (bus connected and, in a consuming service, its
-  consumer channel open); api-gateway has no database and checks only `rabbitmq`. Upstream
-  services are not checked, so one service that is down does not make the gateway unready; it fails
-  just its own proxied reads with `502`. Compose health checks use the readiness endpoints.
+  body. Checks `database` (`SELECT 1`) and `rabbitmq` (bus connected, its channels open); api-gateway has no database
+  and checks only `rabbitmq`. Upstream services are not checked, so one service that is down does
+  not make the gateway unready; it fails just its own proxied reads with `502`. Compose health
+  checks use the readiness endpoints.
 
 ### 3.5 Code layout
 
@@ -369,8 +369,12 @@ sequenceDiagram
 Each event names its connection, so a late or repeated event of an older connection changes
 nothing: a reconnect replaces the connection id, and a disconnect clears it, so a presence event
 still in flight cannot revive it. When an endpoint reconnects before its old socket timed out,
-tcp-commander closes the old socket. A frame longer than `MAX_FRAME_BYTES` (2 MiB) closes the
-connection.
+tcp-commander closes the old socket; a `hello` while another `hello` of the same endpoint is being
+registered on that instance is refused. Endpoints are not authenticated, so this also lets anyone
+who knows a UUID take over the connection. A connection with no `hello` within 10 s is closed, one
+whose writes the device does not take within `TCP_STALL_TIMEOUT_MS` (30 s) is closed, and each
+instance accepts at most `TCP_MAX_CONNECTIONS`. A frame longer than `MAX_FRAME_BYTES`
+(2 MiB) closes the connection.
 
 ### 5.5 Failure handling: retry, then park
 
@@ -612,7 +616,7 @@ erDiagram
   MALICIOUS_HASHES {
     text hash PK "intel schema, any 32-128 lowercase hex; new entries MD5 to SHA-512"
     text description "nullable"
-    timestamptz created_at
+    timestamptz created_at "indexed with hash, newest first, for list pages"
   }
   COMMANDS {
     uuid id PK "commander schema, commandId"
@@ -622,7 +626,8 @@ erDiagram
     timestamptz created_at
     timestamptz sent_at
     int send_count
-    timestamptz completed_at "set when the endpoint answers"
+    timestamptz completed_at "set when the endpoint answers, or a corrupt one is closed"
+    text failed_reason "why it was closed unanswered"
   }
 ```
 
@@ -897,7 +902,6 @@ reasonable simplification.
 | 12  | Single-flight reloads do not reduce the work for a single change: each change is a full read of the malicious list on every hash-analyzer instance, the changing instance reads twice, and the 30 s timer re-reads an unchanged list | Negligible with a small list. Measured with 1M hashes (`npm run stress`, three instances on Docker Desktop): a read takes 5–9 s, and building the Set blocks the instance's event loop for 2–3 s at rest and up to 11 s during a burst, so verdicts and HTTP pause. A container peaks at about 1.3 GB. An add or delete waits for a full reload, so it outlasts api-gateway's 10 s timeout: about 90% of 1,000 concurrent adds and all deletes got 502 (now 504) although they committed. Verdicts stayed correct and no message was lost. Single-flight kept it to about 50 reads per instance for those 1,000 changes | No decision yet. Options: a version number checked before each read, which makes the timer nearly free; the version in the broadcast, so an instance skips a version it already has; answering an add or delete once it commits, without waiting for the reload; a bulk endpoint for imports; an incremental change log |
 | 13  | One state-manager instance falls behind from about 80–110 scan reports/s; every report costs it two messages (`scan.received`, `scan.analyzed`)                                                                                      | Measured with k6 `stress` on Docker Desktop: past that rate its queue grows (82,000 messages), RabbitMQ confirms slow down until api-gateway answers `503` to some reports (3.6% of requests), and report-to-threat time climbs. Accepted reports were not lost; the queue drained after the load stopped, but slowly (Postgres commits dominate)                                                                                                                                                                                                                                                                       | Scale state-manager (`--scale state-manager=3`) and measure; then look at what a message costs it (one transaction per message, prefetch 20)                                                                                                                                                                            |
 | 14  | api-gateway rate limits are per process and per client address                                                                                                                                                                       | Each replica allows the full limit, so N replicas allow N times it. Endpoints behind one NAT share a limit (600 reports/min by default). Compose leaves `TRUST_PROXY` unset (port 3000 is published, so a trusted private range would let a client spoof `X-Forwarded-For`): all UI users share nginx's address, so the UI write default is team-sized (600/min), which a client reaching port 3000 directly also gets                                                                                                                                                                                                  | Accepted for one gateway. Per-user UI limits: give nginx a fixed address and set `TRUST_PROXY` to it. Scaled out: limit at the load balancer or give `@nestjs/throttler` a shared storage (e.g. Redis); with endpoint auth, per endpoint                                                                                |
-| 15  | A consumer channel closed by a channel-level error (the connection stays up) is reopened only on the next reconnect                                                                                                                  | The service consumes nothing and its readiness answers `503`, but Compose only marks the container unhealthy and restarts nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Force a reconnect when the consumer channel closes while the connection is up                                                                                                                                                                                                                                           |
 
 ## 13. Points for discussion
 
