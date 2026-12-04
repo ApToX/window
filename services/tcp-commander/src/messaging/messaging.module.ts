@@ -12,6 +12,9 @@ import { SCHEMA } from '../database/migrations.js';
  *
  * Handlers register in `onModuleInit`; consuming starts in `onApplicationBootstrap`, which Nest
  * calls only after every `onModuleInit` has run.
+ *
+ * The relay injects the bus, so on shutdown it finishes its last batch before the bus closes;
+ * DatabaseModule closes after this module.
  */
 @Module({
   imports: [DatabaseModule],

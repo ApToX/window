@@ -17,9 +17,14 @@ those reports were effectively lost.
 `MessageBus` takes an `isDependencyOutage(error)` predicate. A failure it recognises is retried through
 `Q.retry` like any other, but the attempt count is not increased, so it is never parked.
 state-manager and tcp-commander pass `isDbUnavailable` from `@window/database`: connection
-exceptions (SQLSTATE class 08), shutdown and start-up (57P01–57P03), too many connections (53300),
-a database closed to connections (55000 with that message), network errors, and node-postgres'
-dropped-connection errors. Bad data (classes 22 and 23) is still parked at once.
+exceptions (SQLSTATE class 08), shutdown and start-up (57P01–57P03), insufficient resources,
+disk full and too many connections (53000, 53100, 53300), a statement cancelled by our
+`statement_timeout` (57014), a database closed to connections (55000 with that message), network
+errors, and node-postgres' dropped-connection and `Query read timeout` errors. Bad data (classes 22
+and 23) is still parked at once, even when wrapped in `cause` or `AggregateError`, unless the same
+error also reports an outage. Out of memory (53200) and a configured limit exceeded (53400) are
+not outages: one oversized message can cause them on every attempt, so they use up retries and
+park.
 
 ## Consequences
 
@@ -29,6 +34,10 @@ dropped-connection errors. Bad data (classes 22 and 23) is still parked at once.
 - A message that always fails with a connection error (for example one that crashes the
   connection) would cycle forever instead of being parked. Nothing in Window does that today;
   watch for a retry-queue depth that never falls.
+- A statement that always runs past the 30 s `statement_timeout` (57014) also cycles forever. The
+  timeout exists for a saturated or locked server, where every statement is slow and parking would
+  drop valid work; Window has no query that is slow on its own, so this trades a theoretical
+  poison message for not losing messages under load. Watch the same retry-queue depth.
 - hash-analyzer's consumer does not touch Postgres, and a RabbitMQ outage stops consumption
   altogether, so neither needs the predicate.
 

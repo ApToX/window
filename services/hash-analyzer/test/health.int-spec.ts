@@ -63,6 +63,23 @@ describe('GET /health', () => {
     });
   });
 
+  it('is not ready once its ping times out while Postgres does not answer', async () => {
+    isConnected.mockReturnValue(true);
+    let answer = (): void => undefined;
+    query.mockReturnValue(
+      new Promise((resolve) => (answer = () => resolve({ rows: [], rowCount: 1 }))),
+    );
+
+    try {
+      const response = await request(app.getHttpServer()).get('/health/ready').expect(503);
+      expect(response.body).toMatchObject({
+        error: { database: { status: 'down', message: 'SELECT 1 timed out after 2000 ms' } },
+      });
+    } finally {
+      answer();
+    }
+  });
+
   it('is not ready while RabbitMQ is unreachable', async () => {
     isConnected.mockReturnValue(false);
     query.mockResolvedValue({ rows: [], rowCount: 1 });

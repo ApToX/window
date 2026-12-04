@@ -11,9 +11,20 @@ import { MIGRATIONS, SCHEMA } from './migrations.js';
       inject: [tcpCommanderConfig.KEY],
       // Async provider: nothing that injects the database exists before the schema is migrated.
       useFactory: async (config: TcpCommanderConfig) => {
-        const db = new PgDatabase(config.databaseUrl, { logger: new Logger(PgDatabase.name) });
-        await migrate(db, SCHEMA, MIGRATIONS);
-        return db;
+        const logger = new Logger(PgDatabase.name);
+        // Its own connection without the query timeout: a migration (an index build on a large
+        // table) may run longer than any runtime query should.
+        const migrationDb = new PgDatabase(config.databaseUrl, {
+          maxConnections: 1,
+          queryTimeoutMs: 0,
+          logger,
+        });
+        try {
+          await migrate(migrationDb, SCHEMA, MIGRATIONS);
+        } finally {
+          await migrationDb.close();
+        }
+        return new PgDatabase(config.databaseUrl, { logger });
       },
     },
   ],

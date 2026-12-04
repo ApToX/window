@@ -47,7 +47,7 @@ Called by api-gateway only.
 | `POST` | `/malicious-hashes` | `{hash, description?}`. The hash is 32, 40, 56, 64, 96 or 128 hex characters (MD5 to SHA-512), any case, stored lowercase. The description is at most 500 characters (`MAX_HASH_DESCRIPTION_LENGTH`). Adding a hash that is already listed updates its description; an omitted, `null` or blank description keeps the stored one, so a description cannot be cleared. Returns `201` with the entry |
 | `DELETE` | `/malicious-hashes/:hash` | `204`, or `404` when it is not listed or is not a hash (32–128 hex characters, so a listed hash of any length stays removable) |
 | `GET` | `/health/live` | Liveness (terminus); checks no dependency |
-| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable or the RabbitMQ consumer channel is closed; the Compose health check uses it |
+| `GET` | `/health/ready` | Readiness (terminus): `503` while Postgres or RabbitMQ is unreachable or the RabbitMQ consumer channel is closed, within 2 s when Postgres does not answer; the Compose health check uses it |
 
 `POST` and `DELETE` answer only after **this** instance has reloaded its list, so the change is in
 effect here when the response arrives. If that reload fails after the change committed, it is
@@ -128,7 +128,8 @@ demo hashes. The endpoint simulator uses the same five, so its reports produce t
   unchanged list too. At 1M hashes a read takes 5–9 s, and building the `Set` blocks the event loop
   for 2–11 s, pausing verdicts and HTTP meanwhile. An add or delete then outlasts api-gateway's 10 s
   timeout: the change commits, but the UI gets `502`. Verdicts stay correct, and no message is
-  lost.
+  lost. The read also runs under `PgDatabase`'s 30 s query timeout (`queryTimeoutMs`); a list large
+  enough to exceed it fails every reload, so raise the timeout before that size (a follow-up).
 - **Next steps** (no decision yet, [architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 12): a version number checked before each read
   (makes the timer nearly free), the version in the broadcast, answering a change without waiting
   for the reload, a bulk import endpoint, an incremental change log. Beyond a few million hashes:

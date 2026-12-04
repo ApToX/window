@@ -4,8 +4,13 @@
  */
 
 const UNAVAILABLE_CODES = new Set([
-  // Postgres SQLSTATEs: the server is shutting down, restarting or full.
+  // Postgres SQLSTATEs: the server is out of resources, overloaded, shutting down or restarting.
+  // Not 53400 (configuration_limit_exceeded) nor 53200 (out_of_memory): one oversized message can
+  // cause those on every retry, and it must be parked instead of retried forever.
+  '53000', // insufficient_resources
+  '53100', // disk_full
   '53300', // too_many_connections
+  '57014', // query_canceled: our statement_timeout, i.e. a saturated server (see ADR-009)
   '57P01', // admin_shutdown
   '57P02', // crash_shutdown
   '57P03', // cannot_connect_now
@@ -20,17 +25,19 @@ const UNAVAILABLE_CODES = new Set([
   'EPIPE',
 ]);
 
-/** node-postgres errors without a code: a dropped socket, a connect timeout, a broken client. */
+/**
+ * node-postgres errors without a code: a dropped socket, a connect timeout, a broken client, a
+ * server that answered neither the query nor its `statement_timeout` (`query_timeout`).
+ */
 const UNCODED_UNAVAILABLE_MESSAGE =
-  /^(Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error)/;
+  /^(Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|Query read timeout)/;
 
 /**
  * True for errors that fail the same way on every retry: bad data (SQLSTATE class 22) and
  * constraint violations (class 23). Consumers park such messages at once.
  */
 export function isPermanentDbError(error: unknown): boolean {
-  const code = codeOf(error);
-  return code.startsWith('22') || code.startsWith('23');
+  return matchesOrWrapsMatch(error, isPermanentError, new WeakSet());
 }
 
 /**
@@ -38,28 +45,46 @@ export function isPermanentDbError(error: unknown): boolean {
  * succeed once it is back. The message bus retries such failures without using up attempts.
  */
 export function isDbUnavailable(error: unknown): boolean {
-  return isUnavailableOrWrapsUnavailable(error, new WeakSet());
+  return matchesOrWrapsMatch(error, isUnavailableError, new WeakSet());
+}
+
+// After a client-side `query_timeout` the statement may still occupy the connection.
+export function isQueryReadTimeout(error: unknown): boolean {
+  return matchesOrWrapsMatch(
+    error,
+    (candidate) => messageOf(candidate) === 'Query read timeout',
+    new WeakSet(),
+  );
 }
 
 /**
  * Checks the error, then the errors it wraps. `alreadyChecked` stops a cycle of `cause`s; it is
- * created per call in `isDbUnavailable`, so `errors.some(isDbUnavailable)` stays safe.
+ * created per call by the exported checks, so `errors.some(isDbUnavailable)` stays safe.
  */
-function isUnavailableOrWrapsUnavailable(error: unknown, alreadyChecked: WeakSet<object>): boolean {
+function matchesOrWrapsMatch(
+  error: unknown,
+  matches: (error: object) => boolean,
+  alreadyChecked: WeakSet<object>,
+): boolean {
   if (!isObject(error) || alreadyChecked.has(error)) {
     return false;
   }
   alreadyChecked.add(error);
 
-  if (isUnavailableError(error)) {
+  if (matches(error)) {
     return true;
   }
   for (const wrappedError of wrappedErrorsOf(error)) {
-    if (isUnavailableOrWrapsUnavailable(wrappedError, alreadyChecked)) {
+    if (matchesOrWrapsMatch(wrappedError, matches, alreadyChecked)) {
       return true;
     }
   }
   return false;
+}
+
+function isPermanentError(error: object): boolean {
+  const code = codeOf(error);
+  return code.startsWith('22') || code.startsWith('23');
 }
 
 function isUnavailableError(error: object): boolean {

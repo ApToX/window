@@ -52,14 +52,16 @@ const db = await createInProcessDatabase(); // same Database interface, in proce
 | Export | Notes |
 | --- | --- |
 | `Database`, `Queryable`, `QueryResult` | The slice of Postgres the services use: `query`, `transaction`, `close` |
-| `PgDatabase(url, {maxConnections = 10, connectTimeoutMs = 10_000, logger = console})` (any `Pick<Console, 'warn'>`, e.g. Nest's `Logger`) | `pg.Pool` implementation. `transaction` runs BEGIN, COMMIT or ROLLBACK on one client; a connection Postgres drops is logged and discarded, never a crash, and a transaction it breaks rejects with the server's own error (e.g. `57P01`) |
-| `migrate(db, schema, migrations)` | Applies pending migrations; returns the ids it applied |
+| `PgDatabase(url, {maxConnections = 10, connectTimeoutMs = 10_000, queryTimeoutMs = 30_000, logger = console})` (any `Pick<Console, 'warn'>`, e.g. Nest's `Logger`; `queryTimeoutMs: 0` turns the timeouts off, for migrations) | `pg.Pool` implementation. `transaction` runs BEGIN, COMMIT or ROLLBACK on one client; a connection Postgres drops is logged and discarded, never a crash, and a transaction it breaks rejects with the server's own error (e.g. `57P01`). A statement running longer than `queryTimeoutMs` is cancelled by the server (`statement_timeout`, SQLSTATE `57014`); a server that does not answer at all fails the query 5 s later (`query_timeout`, `Query read timeout`), and that connection is destroyed rather than rolled back. Both count as unavailable. A `tx` used after its transaction ended throws. `close()` may be called more than once |
+| `migrate(db, schema, migrations, {lockTimeoutMs = 600_000, tableLockTimeoutMs = 15_000})` | Applies pending migrations; returns the ids it applied. Throws if ids are not strictly increasing, after waiting `lockTimeoutMs` for another instance's migration, or when a migration statement waits `tableLockTimeoutMs` for a table lock (`55P03`; a DDL statement waiting for its lock would queue every query on that table). Runs with `statement_timeout` off; the services migrate on their own one-connection `PgDatabase` with `queryTimeoutMs: 0` |
 | `Migration` | `{id, sql}`. The id sorts, and is never renamed once shipped |
 | `outboxMigration(schema)` | Creates `<schema>.outbox` (id `000-outbox`) |
-| `enqueue(tx, schema, routingKey, payload, messageId?)` | Writes an outbox row in the caller's transaction |
-| `OutboxRelay(db, schema, publish, {intervalMs, batchSize, retentionMs, logger})` | Defaults: 1000 ms, 100 rows, 24 h |
-| `isPermanentDbError(error)` (`errors.ts`) | True for SQLSTATE classes 22 (data) and 23 (constraint). Consumers park these |
-| `isDbUnavailable(error)` (`errors.ts`) | True when Postgres is down, restarting, full or unreachable (class 08 except 08P01, 57P01–57P03, 53300, network errors, node-postgres' uncoded connection errors), including inside `cause` or `AggregateError`. Passed to `MessageBus` as `isDependencyOutage` (ADR-009) |
+| `enqueue(tx, schema, routingKey, payload, messageId?)` | Writes an outbox row in the caller's transaction. A payload JSON cannot represent (`undefined`, a function) throws `TypeError` |
+| `OutboxRelay(db, schema, publish, {intervalMs, batchSize, retentionMs, publishTimeoutMs, logger})` | Defaults: 1000 ms, 100 rows, 24 h, 10 s. `publish` must settle; a publish still pending after `publishTimeoutMs` fails its row, which is retried |
+| `isPermanentDbError(error)` (`errors.ts`) | True for SQLSTATE classes 22 (data) and 23 (constraint), including inside `cause` or `AggregateError`. Consumers park these |
+| `isDbUnavailable(error)` (`errors.ts`) | True when Postgres is down, restarting, full or unreachable (class 08 except 08P01, class 53 except 53200 and 53400, 57014 (our `statement_timeout`), 57P01–57P03, network errors, node-postgres' uncoded connection errors), including inside `cause` or `AggregateError`. Passed to `MessageBus` as `isDependencyOutage` (ADR-009) |
+| `isQueryReadTimeout(error)` (`errors.ts`) | True for node-postgres' client-side `Query read timeout`, also when wrapped |
+| `createDatabasePing(db, timeoutMs = 2_000)` (`health.ts`) | For readiness checks: runs `SELECT 1` and rejects with `SELECT 1 timed out after <ms> ms` once `timeoutMs` passes without an answer. Callers share the query in flight, so probes against a stuck pool do not queue one more each; the pool's `query_timeout` ends that query |
 | `assertIdentifier(name)` | Guards schema names, which are interpolated into SQL |
 | `createInProcessDatabase()` (`/testing`) | PGlite-backed `Database` |
 | `createServerDatabase(url)`, `POSTGRES_SERVER_URL` (`/testing`) | `{db, drop}`: a throwaway database on a real Postgres, for concurrency tests PGlite cannot run (one connection) |
@@ -69,10 +71,11 @@ const db = await createInProcessDatabase(); // same Database interface, in proce
 **One schema per service** ([ADR-004](../../docs/adr/0004-one-postgres-schema-per-service.md)). Each service passes its own schema (`state`, `intel`,
 `commander`) and never touches another. Moving to one database per service later is a change of
 `DATABASE_URL` only. Schema names cannot be SQL parameters, so `assertIdentifier` allows only
-`[a-z_][a-z0-9_]*`.
+`[a-z_][a-z0-9_]{0,62}` (Postgres truncates names past 63 bytes).
 
 **Migrations** run in **one transaction** under a Postgres advisory lock keyed by schema. Instances
-that start together migrate once; the others wait, then find nothing to do. Applied ids are
+that start together migrate once; the others wait (up to `lockTimeoutMs`, then fail so the
+container restarts), then find nothing to do. Migration ids must be strictly increasing. Applied ids are
 recorded in `<schema>.schema_migrations`. The services run `migrate` inside an async Nest provider,
 so nothing that injects the database exists before the schema is up to date.
 
@@ -86,6 +89,9 @@ to RabbitMQ:
   confirmed rows in the same transaction, even when another row of the batch fails; unconfirmed
   rows are retried on the next pass, possibly after later rows, so consumers must not rely on
   order.
+- Each publish is raced against `publishTimeoutMs` (10 s), so a `Publish` that never settles cannot
+  hold the batch's row locks and its connection forever. `MessageBus` already times out at 5 s;
+  this is the backstop.
 - A crash after publishing and before marking republishes the row. That is at least once, which is
   why every consumer is idempotent.
 - It keeps relaying while full batches come back. `nudge()` asks for a pass now. Passes never
@@ -122,6 +128,9 @@ acknowledging, because they have no data write that must be atomic with the even
   a broker slower than that rejects all 100 rows, though it may have stored them. The next pass
   sends them again: up to 100 duplicates, harmless to idempotent consumers but extra load on a
   broker that is already slow.
+- **Purge deletes in chunks** of 10 batches (1000 rows) per `DELETE`, walking the primary key, so a large backlog of
+  published rows is not removed in one long statement. A pass deletes at most 10 chunks so publishing is not held up;
+  what is left is purged on the next pass.
 - **The partial index on `published_at IS NULL`** keeps the claim query cheap however many published
   rows are waiting to be purged.
 - **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): state-manager nudges after writes that enqueue
@@ -131,6 +140,6 @@ acknowledging, because they have no data write that must be atomic with the even
 
 | Level | Files | Covers |
 | --- | --- | --- |
-| Unit | `src/errors.spec.ts` | `isPermanentDbError`, `isDbUnavailable` |
-| Integration | `test/outbox.int-spec.ts` | Migrations applied once; nothing published from a rolled-back transaction; committed messages published in order, once; partial failure keeps what failed and marks what succeeded, a synchronous throw included; a batch is sent before any confirm is awaited |
-| Integration, real Postgres (only with `POSTGRES_SERVER_URL`) | `test/outbox-concurrency.int-spec.ts`, `test/connection-loss.int-spec.ts` | Several relays publish each row once; the pool survives a Postgres restart and classifies an unreachable server as unavailable |
+| Unit | `src/errors.spec.ts`, `src/database.spec.ts`, `src/health.spec.ts` | `isPermanentDbError`, `isDbUnavailable`; identifier length cap; `close()` twice; the readiness ping times out and shares its query |
+| Integration | `test/outbox.int-spec.ts` | Migrations applied once; nothing published from a rolled-back transaction; committed messages published in order, once; partial failure keeps what failed and marks what succeeded, a synchronous throw included; a batch is sent before any confirm is awaited; a publish that never settles times out; purge with `retentionMs: 0` deletes in chunks; retained rows stay; unserializable payloads throw; unsorted or duplicate migration ids are refused |
+| Integration, real Postgres (only with `POSTGRES_SERVER_URL`) | `test/outbox-concurrency.int-spec.ts`, `test/connection-loss.int-spec.ts`, `test/pg-database.int-spec.ts` | Several relays publish each row once; the pool survives a Postgres restart and classifies an unreachable server as unavailable; concurrent `migrate` runs once; the migration lock wait times out; plain rollback; a leaked `tx` throws; the query timeout cancels a stuck query; `drop()` drops even when `close()` fails |

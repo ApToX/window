@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { isQueryReadTimeout } from './errors.js';
 
 export interface QueryResult<T> {
   rows: T[];
@@ -19,20 +20,33 @@ export interface Database extends Queryable {
 export interface PgDatabaseOptions {
   maxConnections?: number;
   connectTimeoutMs?: number;
+  /** 0 turns the timeouts off, for migrations that may run long. */
+  queryTimeoutMs?: number;
   logger?: Pick<Console, 'warn'>;
 }
+
+// For a server that went silent and answers neither the query nor its `statement_timeout`.
+const QUERY_READ_TIMEOUT_GRACE_MS = 5_000;
 
 /** `Database` over a `pg` connection pool. */
 export class PgDatabase implements Database {
   private readonly pool: pg.Pool;
+  private closing?: Promise<void>;
 
   constructor(connectionString: string, options: PgDatabaseOptions = {}) {
     const logger = options.logger ?? console;
+    const queryTimeoutMs = options.queryTimeoutMs ?? 30_000;
+    if (!Number.isSafeInteger(queryTimeoutMs) || queryTimeoutMs < 0) {
+      throw new RangeError(`queryTimeoutMs must be a non-negative integer, got ${queryTimeoutMs}`);
+    }
     this.pool = new pg.Pool({
       connectionString,
       max: options.maxConnections ?? 10,
       // Without a limit, connecting to an unreachable host waits for the OS TCP timeout (minutes).
       connectionTimeoutMillis: options.connectTimeoutMs ?? 10_000,
+      // A stuck query must not hold a connection (and its locks) forever.
+      statement_timeout: queryTimeoutMs > 0 ? queryTimeoutMs : undefined,
+      query_timeout: queryTimeoutMs > 0 ? queryTimeoutMs + QUERY_READ_TIMEOUT_GRACE_MS : undefined,
     });
     // An idle connection the server dropped (a Postgres restart) is discarded by the pool and the
     // next query opens a new one. Without a listener, this event crashes the process.
@@ -60,8 +74,13 @@ export class PgDatabase implements Database {
     };
     client.on('error', rememberConnectionError);
 
+    // Once released, the connection may serve someone else's transaction: a leaked `tx` must not.
+    let finished = false;
     const tx: Queryable = {
       query: async <R>(sql: string, params?: unknown[]) => {
+        if (finished) {
+          throw new Error('Cannot query: the transaction already ended');
+        }
         const result = await client.query(sql, params);
         return toQueryResult<R>(result);
       },
@@ -71,10 +90,15 @@ export class PgDatabase implements Database {
     try {
       await client.query('BEGIN');
       const result = await work(tx);
+      // Before COMMIT/ROLLBACK is queued: a statement queued after it would run in autocommit.
+      finished = true;
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      rolledBack = await rollbackQuietly(client);
+      finished = true;
+      // After a client-side timeout the statement still occupies the connection: a ROLLBACK
+      // would queue behind it, so the connection is destroyed instead (which ends the transaction).
+      rolledBack = !isQueryReadTimeout(error) && (await rollbackQuietly(client));
       throw connectionError ?? error;
     } finally {
       client.off('error', rememberConnectionError);
@@ -85,8 +109,10 @@ export class PgDatabase implements Database {
     }
   }
 
-  async close(): Promise<void> {
-    await this.pool.end();
+  // pg throws on a second `end()`.
+  close(): Promise<void> {
+    this.closing ??= this.pool.end();
+    return this.closing;
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -108,7 +134,8 @@ function toQueryResult<T>(result: pg.QueryResult): QueryResult<T> {
   return { rows: result.rows as T[], rowCount: result.rowCount ?? 0 };
 }
 
-const SQL_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
+// Postgres silently truncates names longer than 63 bytes.
+const SQL_IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** Guards schema names, which are interpolated into SQL because they cannot be parameters. */
 export function assertIdentifier(name: string): string {
