@@ -130,6 +130,23 @@ describe('ScansService', () => {
     expect(detected[0].payload).toMatchObject({ scanId: scan.scanId, hashes: [MALWARE] });
   });
 
+  it('records a clean verdict without a transaction and ignores its redelivery', async () => {
+    const scan = scanEvent();
+    await scans.recordScan(scan);
+    const transaction = vi.spyOn(db, 'transaction');
+    const verdicts = { scanId: scan.scanId, endpointUuid: ENDPOINT, maliciousHashes: [] };
+
+    await expect(scans.recordVerdicts(verdicts)).resolves.toBe(true);
+    await expect(scans.recordVerdicts(verdicts)).resolves.toBe(false);
+
+    expect(transaction).not.toHaveBeenCalled();
+    const { rows } = await db.query<{ analyzed: boolean; malicious_count: number }>(
+      'SELECT analyzed_at IS NOT NULL AS analyzed, malicious_count FROM state.scans',
+    );
+    expect(rows).toEqual([{ analyzed: true, malicious_count: 0 }]);
+    expect(await outbox(db)).toHaveLength(1);
+  });
+
   it('files threats under the endpoint that sent the scan, whatever the verdicts event says', async () => {
     const scan = scanEvent();
     await scans.recordScan(scan);
@@ -176,17 +193,20 @@ describe('ScansService', () => {
     expect(rows).toEqual([{ status: EliminationStatus.Eliminated }]);
   });
 
-  it('parks verdicts for a scan it never stored', async () => {
-    await expect(
-      scans.recordVerdicts({
-        scanId: '00000000-0000-4000-8000-999999999999',
-        endpointUuid: ENDPOINT,
-        maliciousHashes: [],
-      }),
-    ).rejects.toBeInstanceOf(NonRetryableError);
-  });
+  it.each([[[]], [[MALWARE]]])(
+    'parks verdicts for a scan it never stored (malicious hashes %j)',
+    async (maliciousHashes) => {
+      await expect(
+        scans.recordVerdicts({
+          scanId: '00000000-0000-4000-8000-999999999999',
+          endpointUuid: ENDPOINT,
+          maliciousHashes,
+        }),
+      ).rejects.toBeInstanceOf(NonRetryableError);
+    },
+  );
 
-  it('applies elimination results and counts the answer as TCP contact', async () => {
+  it('applies elimination results and counts the answer as TCP contact, in one statement', async () => {
     const scan = scanEvent({ receivedAt: '2026-11-02T10:00:00.000Z' });
     await scans.recordScan(scan);
     await scans.recordVerdicts({
@@ -194,6 +214,7 @@ describe('ScansService', () => {
       endpointUuid: ENDPOINT,
       maliciousHashes: [MALWARE],
     });
+    const transaction = vi.spyOn(db, 'transaction');
 
     await scans.recordElimination({
       commandId: 'c-1',
@@ -216,6 +237,7 @@ describe('ScansService', () => {
       next_expected_at: new Date('2026-11-02T10:30:00.000Z'),
       last_communication_type: CommunicationType.Tcp,
     });
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it("ignores elimination results for another endpoint's scan", async () => {

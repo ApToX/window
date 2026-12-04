@@ -90,22 +90,15 @@ export class ScansService {
   async recordVerdicts(event: ScanAnalyzedEvent): Promise<boolean> {
     const maliciousHashes = normalizeHashes(event.maliciousHashes);
 
-    return this.db.transaction(async (tx) => {
-      // The stored scan names its endpoint; the event's copy is not trusted for where threats go.
-      const markAnalyzedResult = await tx.query<{ endpoint_uuid: string }>(
-        `UPDATE state.scans SET analyzed_at = now(), malicious_count = $2
-          WHERE id = $1 AND analyzed_at IS NULL
-          RETURNING endpoint_uuid::text`,
-        [event.scanId, maliciousHashes.length],
-      );
-      const endpointUuid = markAnalyzedResult.rows[0]?.endpoint_uuid;
-      if (endpointUuid === undefined) {
-        await this.throwIfScanIsUnknown(tx, event.scanId);
-        return false;
-      }
+    if (maliciousHashes.length === 0) {
+      // A clean verdict writes one row and no event, so the statement commits on its own.
+      return (await this.markAnalyzed(this.db, event.scanId, 0)) !== undefined;
+    }
 
-      if (maliciousHashes.length === 0) {
-        return true;
+    return this.db.transaction(async (tx) => {
+      const endpointUuid = await this.markAnalyzed(tx, event.scanId, maliciousHashes.length);
+      if (endpointUuid === undefined) {
+        return false;
       }
 
       await tx.query(
@@ -138,37 +131,33 @@ export class ScansService {
       FINAL_ELIMINATION_STATUSES.includes(result.status as FinalEliminationStatus),
     );
 
-    await this.db.transaction(async (tx) => {
-      // Only an existing endpoint: the command was sent because it reported before.
-      await tx.query(
-        `UPDATE state.endpoints SET
+    // One statement, so the contact and the results commit together without a transaction.
+    // Only an existing endpoint: the command was sent because it reported before.
+    await this.db.query(
+      `WITH contact AS (
+         UPDATE state.endpoints SET
            last_seen_at = GREATEST(last_seen_at, $2),
            last_contact_at = GREATEST(last_contact_at, $2),
            last_communication_type = CASE WHEN last_contact_at <= $2
              THEN $3 ELSE last_communication_type END,
            next_expected_at = CASE WHEN last_contact_at <= $2
              THEN COALESCE($4, next_expected_at) ELSE next_expected_at END
-         WHERE uuid = $1`,
-        [event.endpointUuid, event.receivedAt, CommunicationType.Tcp, event.nextExpectedAt ?? null],
-      );
-
-      if (finalResults.length === 0) {
-        return;
-      }
-
-      await tx.query(
-        `UPDATE state.threats AS t SET status = r.status, updated_at = now()
-           FROM unnest($2::text[], $3::text[]) AS r (hash, status)
-          WHERE t.scan_id = $1 AND t.endpoint_uuid = $4 AND t.hash = lower(r.hash)
-            AND t.status <> r.status AND t.status <> 'eliminated'`,
-        [
-          event.scanId,
-          finalResults.map((result) => result.hash),
-          finalResults.map((result) => result.status),
-          event.endpointUuid,
-        ],
-      );
-    });
+         WHERE uuid = $1
+       )
+       UPDATE state.threats AS t SET status = r.status, updated_at = now()
+         FROM unnest($6::text[], $7::text[]) AS r (hash, status)
+        WHERE t.scan_id = $5 AND t.endpoint_uuid = $1 AND t.hash = lower(r.hash)
+          AND t.status <> r.status AND t.status <> 'eliminated'`,
+      [
+        event.endpointUuid,
+        event.receivedAt,
+        CommunicationType.Tcp,
+        event.nextExpectedAt ?? null,
+        event.scanId,
+        finalResults.map((result) => result.hash),
+        finalResults.map((result) => result.status),
+      ],
+    );
   }
 
   /**
@@ -264,9 +253,29 @@ export class ScansService {
     }
   }
 
+  /** Returns the stored scan's endpoint, or undefined when its verdicts were already recorded. */
+  private async markAnalyzed(
+    db: Queryable,
+    scanId: string,
+    maliciousCount: number,
+  ): Promise<string | undefined> {
+    // The stored scan names its endpoint; the event's copy is not trusted for where threats go.
+    const markAnalyzedResult = await db.query<{ endpoint_uuid: string }>(
+      `UPDATE state.scans SET analyzed_at = now(), malicious_count = $2
+        WHERE id = $1 AND analyzed_at IS NULL
+        RETURNING endpoint_uuid::text`,
+      [scanId, maliciousCount],
+    );
+    const endpointUuid = markAnalyzedResult.rows[0]?.endpoint_uuid;
+    if (endpointUuid === undefined) {
+      await this.throwIfScanIsUnknown(db, scanId);
+    }
+    return endpointUuid;
+  }
+
   /** Verdicts for a scan that was never stored can never apply, so they are parked, not retried. */
-  private async throwIfScanIsUnknown(tx: Queryable, scanId: string): Promise<void> {
-    const scanResult = await tx.query('SELECT 1 FROM state.scans WHERE id = $1', [scanId]);
+  private async throwIfScanIsUnknown(db: Queryable, scanId: string): Promise<void> {
+    const scanResult = await db.query('SELECT 1 FROM state.scans WHERE id = $1', [scanId]);
     if (scanResult.rowCount === 0) {
       throw new NonRetryableError(`Verdicts for unknown scan ${scanId}`);
     }
