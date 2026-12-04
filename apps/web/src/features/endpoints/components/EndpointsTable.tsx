@@ -21,6 +21,7 @@ import { LazyTooltip } from '../../../shared/components/LazyTooltip';
 import Typography from '@mui/material/Typography';
 import visuallyHidden from '@mui/utils/visuallyHidden';
 import type { EndpointQuery, EndpointSortField, EndpointSummary, Page } from '@window/contracts';
+import { memo } from 'react';
 import { CopyButton } from '../../../shared/components/CopyButton';
 import { RelativeTime } from '../../../shared/components/RelativeTime';
 import { formatRelative, isPast } from '../../../shared/format';
@@ -130,7 +131,12 @@ interface EndpointRowProps {
   onScan: (endpoint: EndpointSummary) => void;
 }
 
-function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
+// Memoized: a refresh keeps unchanged rows' objects (structural sharing), so only changed rows render.
+const EndpointRow = memo(function EndpointRow({
+  endpoint,
+  onShowThreats,
+  onScan,
+}: EndpointRowProps) {
   const now = useNow();
   const overdue = endpoint.nextExpectedAt !== null && isPast(endpoint.nextExpectedAt, now);
 
@@ -239,4 +245,4 @@ function EndpointRow({ endpoint, onShowThreats, onScan }: EndpointRowProps) {
       </TableCell>
     </TableRow>
   );
-}
+});

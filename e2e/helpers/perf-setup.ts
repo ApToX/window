@@ -22,6 +22,29 @@ export async function changeEveryRowOnRefresh(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Typical polling: each list keeps its first response, and every refresh after it changes the
+ * last-seen time of `rowsPerRefresh` rows (none for 0), so the UI can skip the unchanged ones.
+ */
+export async function changeSomeRowsOnRefresh(page: Page, rowsPerRefresh: number): Promise<void> {
+  const firstBodies = new Map<string, { items: { lastSeenAt: string }[] }>();
+  let changed = 0;
+  await page.route(/\/api\/endpoints\?/, async (route) => {
+    const response = await route.fetch();
+    const url = route.request().url();
+    let body = firstBodies.get(url);
+    if (!body) {
+      body = (await response.json()) as { items: { lastSeenAt: string }[] };
+      firstBodies.set(url, body);
+    } else {
+      for (let row = 0; row < rowsPerRefresh && body.items.length > 0; row++) {
+        body.items[changed++ % body.items.length].lastSeenAt = new Date().toISOString();
+      }
+    }
+    await route.fulfill({ response, json: body });
+  });
+}
+
 /** Adds `count` malicious hashes and an endpoint whose last scan found all of them. */
 export async function seedEndpointWithThreats(
   request: APIRequestContext,

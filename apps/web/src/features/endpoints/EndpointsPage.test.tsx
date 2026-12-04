@@ -5,8 +5,22 @@ import {
   EndpointState,
   type EndpointSummary,
 } from '@window/contracts';
+import type { ComponentProps } from 'react';
 import { mockApi, renderWithProviders } from '../../test/render';
 import { EndpointsPage } from './EndpointsPage';
+
+// Each endpoint row renders one copy button with its UUID, so this counts renders per row.
+const copyButtonRenders = vi.hoisted(() => new Map<string, number>());
+vi.mock('../../shared/components/CopyButton', async (importOriginal) => {
+  const { CopyButton } =
+    await importOriginal<typeof import('../../shared/components/CopyButton')>();
+  return {
+    CopyButton: (props: ComponentProps<typeof CopyButton>) => {
+      copyButtonRenders.set(props.value, (copyButtonRenders.get(props.value) ?? 0) + 1);
+      return <CopyButton {...props} />;
+    },
+  };
+});
 
 const UUID = '0b3f2d4e-3c1a-4a8e-9f10-1d2b3c4d5e6f';
 const NEWCOMER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -359,6 +373,25 @@ describe('EndpointsPage', () => {
 
     // The newly sorted page arrives: the newcomer is now first.
     await waitFor(() => expect(screen.getAllByRole('row')[1]).toHaveTextContent(NEWCOMER));
+  });
+
+  it('renders only the rows a refresh changed', async () => {
+    let calls = 0;
+    mockApi({
+      'GET /api/endpoints': () => ({
+        items: [endpoint, ++calls === 1 ? newcomer : { ...newcomer, threatsCount: 2 }],
+        total: 2,
+      }),
+    });
+    const { user } = renderWithProviders(<EndpointsPage />);
+    await screen.findByText(UUID);
+    const rendersBefore = new Map(copyButtonRenders);
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    await screen.findByRole('button', { name: 'Show 2 threats' });
+    expect(copyButtonRenders.get(UUID)).toBe(rendersBefore.get(UUID));
+    expect(copyButtonRenders.get(NEWCOMER)).toBeGreaterThan(rendersBefore.get(NEWCOMER) ?? 0);
   });
 
   it('warns that the list is stale when a refresh fails, and keeps showing it', async () => {
