@@ -74,29 +74,44 @@ export class EndpointsService {
     const sortColumn = SORT_COLUMNS[query.sortBy];
     const sortDirection = query.sortDir === 'asc' ? 'ASC' : 'DESC';
     const offset = (query.page - 1) * query.pageSize;
+    const order = `ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, uuid ASC`;
+    const page = `${order} LIMIT $3 OFFSET $4`;
+    // Only threats_count needs the scans join to sort; every other sort pages the endpoints alone
+    // (served by their indexes where they exist) and joins the last scan for the page rows only.
+    // There `uuid` is the uuid column, so its primary key serves the uuid sort; outside it is the
+    // text form, which sorts the same as it is fixed-width lowercase hex.
+    const pageAfterJoin = query.sortBy === 'threatsCount';
 
     const [endpointsResult, countResult] = await this.readOneSnapshot(async (tx) => [
       await tx.query<EndpointRow>(
-        `SELECT * FROM (
-           SELECT e.uuid::text AS uuid,
-                  e.last_seen_at,
-                  e.next_expected_at,
-                  e.last_communication_type,
-                  e.scan_requested_at,
-                  COALESCE(e.connected_until > $1::timestamptz, false) AS connected,
-                  -- NULL while the last scan awaits its verdicts, so "not checked" never looks clean.
-                  CASE WHEN e.last_scan_id IS NULL THEN 0 ELSE s.malicious_count END AS threats_count,
-                  CASE
-                    WHEN e.connected_until > $1::timestamptz THEN 0
-                    WHEN $1::timestamptz <= e.next_expected_at THEN 0
-                    WHEN $1::timestamptz - e.last_seen_at < $2::bigint * interval '1 millisecond' THEN 1
-                    ELSE 2
-                  END AS state_rank
-             FROM state.endpoints e
-             LEFT JOIN state.scans s ON s.id = e.last_scan_id
-         ) endpoints
-         ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, uuid ASC
-         LIMIT $3 OFFSET $4`,
+        `SELECT e.uuid::text AS uuid,
+                e.last_seen_at,
+                e.next_expected_at,
+                e.last_communication_type,
+                e.scan_requested_at,
+                e.connected,
+                -- NULL while the last scan awaits its verdicts, so "not checked" never looks clean.
+                CASE WHEN e.last_scan_id IS NULL THEN 0 ELSE s.malicious_count END AS threats_count,
+                e.state_rank
+           FROM (
+             SELECT e.uuid,
+                    e.last_seen_at,
+                    e.next_expected_at,
+                    e.last_communication_type,
+                    e.scan_requested_at,
+                    e.last_scan_id,
+                    COALESCE(e.connected_until > $1::timestamptz, false) AS connected,
+                    CASE
+                      WHEN e.connected_until > $1::timestamptz THEN 0
+                      WHEN $1::timestamptz <= e.next_expected_at THEN 0
+                      WHEN $1::timestamptz - e.last_seen_at < $2::bigint * interval '1 millisecond' THEN 1
+                      ELSE 2
+                    END AS state_rank
+               FROM state.endpoints e
+               ${pageAfterJoin ? '' : page}
+           ) e
+           LEFT JOIN state.scans s ON s.id = e.last_scan_id
+          ${pageAfterJoin ? page : order}`,
         [now.toISOString(), this.config.inactiveAfterMs, query.pageSize, offset],
       ),
       await tx.query<CountRow>('SELECT count(*)::int AS total FROM state.endpoints'),

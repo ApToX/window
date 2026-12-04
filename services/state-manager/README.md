@@ -162,11 +162,12 @@ open question.
   unacknowledged messages (prefetch) and a pool of 10 Postgres connections.
 - **Each event is one short transaction** with 1–3 statements. Threats and connection batches are
   written in one statement each with `unnest`, not row by row.
-- **The endpoint list is one query plus a `count(*)`**, run in parallel. State and threats count
-  are computed per row, so sorting by `state` or `threatsCount` scans every endpoint. That is fine
-  for thousands of endpoints. Beyond that the options are: keyset instead of offset pagination,
-  read replicas, a materialised state column kept by a sweeper, and time partitions for `scans` and
-  `threats` (architecture § 10).
+- **The endpoint list is one query plus a `count(*)`**, in one snapshot. It picks the page from
+  `endpoints` alone and joins the last scan for the page rows only; sorting by `threatsCount`
+  joins every endpoint to its last scan first. State is computed per row, so sorting by `state`
+  reads every endpoint, and offset pagination reads every row before the page. Beyond that the
+  options are: keyset instead of offset pagination, read replicas, a materialised state column
+  kept by a sweeper, and time partitions for `scans` and `threats` (architecture § 10).
 - **Postgres is the ceiling.** One primary carries every write and the read API.
 - **Known inefficiency** ([architecture § 12.2](../../docs/architecture.md#122-known-limitations-and-risks), item 11): clean reports and clean verdicts write no outbox
   rows but still nudge the relay. This costs empty passes under heavy, mostly clean traffic.
