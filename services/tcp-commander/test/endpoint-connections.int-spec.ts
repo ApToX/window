@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import {
   CommunicationType,
@@ -693,6 +694,116 @@ describe('EndpointConnectionsService', () => {
     await vi.waitFor(() => expect(findDue).toHaveBeenCalledTimes(2));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(findDue).toHaveBeenCalledTimes(2);
+  });
+
+  describe('sweep', () => {
+    const DUE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const SENT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const NOTHING = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const OFFLINE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const devices: TestEndpoint[] = [];
+
+    const sweep = () => server['sweepDueCommands']();
+
+    async function helloAs(endpointUuid: string): Promise<TestEndpoint> {
+      const device = await TestEndpoint.connect(port);
+      devices.push(device);
+      device.send({ type: 'hello', endpointUuid });
+      expect(await device.next()).toEqual({ type: 'welcome' });
+      return device;
+    }
+
+    async function insertCommand(endpointUuid: string, sentAt: string | null): Promise<string> {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO commander.commands (id, endpoint_uuid, type, payload, sent_at)
+         VALUES ($1, $2, 'scan', '{}', ${sentAt ?? 'NULL'})`,
+        [id, endpointUuid],
+      );
+      return id;
+    }
+
+    afterEach(() => {
+      devices.splice(0).forEach((device) => device.socket.destroy());
+    });
+
+    it('queries only the held endpoints with a due command, and sends it', async () => {
+      const due = await helloAs(DUE);
+      await helloAs(SENT);
+      await helloAs(NOTHING);
+      const dueId = await insertCommand(DUE, null);
+      await insertCommand(SENT, 'now()');
+      await insertCommand(OFFLINE, null);
+      const findDue = vi.spyOn(store, 'findDueCommands');
+
+      await sweep();
+
+      expect(await due.next()).toEqual({ type: 'scan', commandId: dueId });
+      expect(findDue.mock.calls).toEqual([[DUE, config.resendAfterMs]]);
+    });
+
+    it('resends a command once it has waited resendAfterMs for an answer', async () => {
+      const device = await helloAs(DUE);
+      const id = await insertCommand(DUE, `now() - interval '61 seconds'`);
+
+      await sweep();
+
+      expect(await device.next()).toEqual({ type: 'scan', commandId: id });
+    });
+
+    it('finds exactly the endpoints findDueCommands has due commands for', async () => {
+      const resendAfterMs = 60_000;
+      const endpoints = [DUE, SENT, NOTHING, OFFLINE, ENDPOINT];
+      await insertCommand(DUE, null);
+      await insertCommand(SENT, 'now()');
+      await insertCommand(OFFLINE, `now() - interval '61 seconds'`);
+      const answered = await insertCommand(ENDPOINT, null);
+      await db.query('UPDATE commander.commands SET completed_at = now() WHERE id = $1', [
+        answered,
+      ]);
+
+      const withDue: string[] = [];
+      for (const endpointUuid of endpoints) {
+        if ((await store.findDueCommands(endpointUuid, resendAfterMs)).length > 0) {
+          withDue.push(endpointUuid);
+        }
+      }
+      expect(withDue).toEqual([DUE, OFFLINE]);
+      expect((await store.findEndpointsWithDueCommands(endpoints, resendAfterMs)).sort()).toEqual(
+        withDue,
+      );
+    });
+
+    it('logs a failed sweep and sends on the next one', async () => {
+      const device = await helloAs(DUE);
+      const id = await insertCommand(DUE, null);
+      const logged = vi.spyOn(server['logger'], 'error').mockImplementation(() => undefined);
+      vi.spyOn(store, 'findEndpointsWithDueCommands').mockRejectedValueOnce(new Error('db down'));
+
+      await sweep();
+      expect(logged).toHaveBeenCalledWith('Could not sweep for due commands', 'Error: db down');
+
+      await sweep();
+      expect(await device.next()).toEqual({ type: 'scan', commandId: id });
+    });
+
+    it('skips a sweep while the previous one is still running', async () => {
+      await helloAs(DUE);
+      let release!: (dueEndpoints: string[]) => void;
+      const findEndpoints = vi
+        .spyOn(store, 'findEndpointsWithDueCommands')
+        .mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+
+      const first = sweep();
+      await sweep();
+      await sweep();
+      expect(findEndpoints).toHaveBeenCalledTimes(1);
+
+      release([]);
+      await first;
+      await sweep();
+      expect(findEndpoints).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('limits the number of open connections', () => {

@@ -24,6 +24,10 @@ interface CommandRow {
 // Each retry means the open scan was answered meanwhile.
 const OPEN_SCAN_ATTEMPTS = 3;
 
+// Never sent, or sent at least $2 ms ago; one rule for the sweep and for the delivery it triggers.
+const IS_DUE = `completed_at IS NULL
+          AND (sent_at IS NULL OR sent_at <= now() - ($2::bigint * interval '1 millisecond'))`;
+
 /**
  * Commands waiting for, or sent to, endpoint devices.
  *
@@ -109,8 +113,7 @@ export class CommandsRepository {
       `SELECT id::text AS id, endpoint_uuid::text AS endpoint_uuid, type, payload
          FROM commander.commands
         WHERE endpoint_uuid = $1
-          AND completed_at IS NULL
-          AND (sent_at IS NULL OR sent_at <= now() - ($2::bigint * interval '1 millisecond'))
+          AND ${IS_DUE}
         ORDER BY created_at`,
       [endpointUuid, resendAfterMs],
     );
@@ -140,6 +143,21 @@ export class CommandsRepository {
         );
     }
     return dueCommands;
+  }
+
+  /** Those of `endpointUuids` with a command `findDueCommands` would return, in one query. */
+  async findEndpointsWithDueCommands(
+    endpointUuids: string[],
+    resendAfterMs: number,
+  ): Promise<string[]> {
+    const dueResult = await this.db.query<{ endpoint_uuid: string }>(
+      `SELECT DISTINCT endpoint_uuid::text AS endpoint_uuid
+         FROM commander.commands
+        WHERE endpoint_uuid = ANY($1::uuid[])
+          AND ${IS_DUE}`,
+      [endpointUuids, resendAfterMs],
+    );
+    return dueResult.rows.map((row) => row.endpoint_uuid);
   }
 
   async findCommand(commandId: string, endpointUuid: string): Promise<Command | undefined> {
