@@ -68,7 +68,10 @@ describe('api-gateway', () => {
       ],
     }).compile();
 
-    app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
+    app = moduleRef.createNestApplication<NestExpressApplication>({
+      logger: false,
+      bodyParser: false,
+    });
     configureApp(app, config);
     await app.init();
   });
