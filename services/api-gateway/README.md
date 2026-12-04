@@ -104,7 +104,10 @@ dropped, `nextExpectedAt` is rewritten as ISO-8601 UTC, and the gateway adds
 uses as "last seen".
 
 **Forwarding, not re-implementing.** UI routes pass the query and body through unchanged. The
-owning service validates them, and its status code and error body come back as they are.
+owning service validates them, and its status code and error body come back as they are. A
+successful answer labelled JSON reaches the client byte for byte, unparsed (Express still adds the
+weak `ETag` and answers `304` to `If-None-Match`): a parse and re-serialize per read cost the
+gateway a third of its throughput on 500-row pages.
 `UpstreamClient` has a 10 s timeout. It answers `502` when the upstream is unreachable or sends a
 body that is not JSON, such as an HTML page from a proxy in between, and `504` when it does not
 answer in time or a write's answer breaks off after the status: a write may then have committed, so the message says the outcome is unknown and to

@@ -18,7 +18,7 @@ import {
 } from '@window/contracts';
 import type { Response } from 'express';
 import { gatewayConfig, type GatewayConfig } from '../config/gateway.config.js';
-import { UpstreamClient, withQuery } from '../upstream/upstream.client.js';
+import { UpstreamClient, type UpstreamJson, withQuery } from '../upstream/upstream.client.js';
 import { ZodValidationPipe } from '../validation/zod-validation.pipe.js';
 
 const endpointUuidPipe = new ZodValidationPipe(uuidSchema);
@@ -38,7 +38,7 @@ export class EndpointsController {
   listEndpoints(
     @Query() query: Record<string, string | string[]>,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<Page<EndpointSummary>> {
+  ): Promise<UpstreamJson<Page<EndpointSummary>>> {
     return this.upstream.request(
       this.config.stateManagerUrl,
       withQuery('/endpoints', query),
@@ -52,7 +52,7 @@ export class EndpointsController {
     @Param('uuid', endpointUuidPipe) endpointUuid: string,
     @Query() query: Record<string, string | string[]>,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<Page<Threat>> {
+  ): Promise<UpstreamJson<Page<Threat>>> {
     return this.upstream.request(
       this.config.stateManagerUrl,
       withQuery(`/endpoints/${endpointUuid}/threats`, query),
@@ -70,7 +70,7 @@ export class EndpointsController {
   requestScan(
     @Param('uuid', endpointUuidPipe) endpointUuid: string,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<ScanCommandResult> {
+  ): Promise<UpstreamJson<ScanCommandResult>> {
     return this.upstream.request(
       this.config.tcpCommanderUrl,
       `/endpoints/${endpointUuid}/scan`,

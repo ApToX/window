@@ -173,6 +173,22 @@ describe('api-gateway', () => {
     await request(app.getHttpServer()).get('/api/endpoints?sortBy=bogus').expect(400);
   });
 
+  it('answers a proxied read as JSON with an ETag, and 304 when the client has it', async () => {
+    const first = await request(app.getHttpServer())
+      .get('/api/endpoints')
+      .expect(200)
+      .expect('content-type', 'application/json; charset=utf-8')
+      .expect({ items: [], total: 0 });
+    const etag = first.headers['etag'] as string;
+    expect(etag).toMatch(/^W\/"/);
+
+    await request(app.getHttpServer())
+      .get('/api/endpoints')
+      .set('if-none-match', etag)
+      .expect(304)
+      .expect('etag', etag);
+  });
+
   it('forwards the threats page query and relays upstream errors', async () => {
     await request(app.getHttpServer())
       .get(`/api/endpoints/${ENDPOINT}/threats?page=3&pageSize=50`)
