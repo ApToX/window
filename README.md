@@ -212,6 +212,37 @@ Lint, formatting and types:
 npm run lint && npm run format:check && npm run typecheck
 ```
 
+### Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request to `dev` and every
+push to `dev`, in three jobs:
+
+| Job      | Runs                                                                                                             |
+| -------- | ---------------------------------------------------------------------------------------------------------------- |
+| `static` | `npm ci`, lint, format check, typecheck, build, `npm audit --omit=dev --audit-level=high`                        |
+| `test`   | `npm test` with Postgres and RabbitMQ from `docker-compose.yml`, so the real-server and broker tests run as well |
+| `e2e`    | After the other two pass: the whole Docker stack, then `npm run test:e2e`; a failure uploads the report and logs |
+
+Load, performance, stress and chaos tests stay out of it: they need a throwaway stack.
+
+To run the same workflow before pushing, use [local-ci](https://local-ci.dev), which runs the jobs in
+the official runner image against the working tree:
+
+```bash
+npx run-local-ci run --workflow .github/workflows/ci.yml
+```
+
+It needs Linux or macOS with Node and a running Docker engine, and ports 5432, 5672, 15672, 3000,
+4000 and 8080 free on the Docker host. On Windows, run it inside a WSL2 distro that has its own
+Docker Engine, from a clone in the Linux filesystem (a checkout under `/mnt/c` is slow and may carry
+CRLF line endings). [`.github/local-ci.Dockerfile`](.github/local-ci.Dockerfile) is the runner image
+local-ci builds for this repo; it adds Docker Compose and forwards the stack's ports, which
+GitHub-hosted runners have without it. A full run takes about 30 minutes.
+
+`npm ci` installs exactly what `package-lock.json` lists. The lockfile carries the Linux builds of
+`@swc/core` and `lightningcss` next to the Windows ones; a lockfile rewritten on Windows can drop
+them, and then every service test fails in CI with `Cannot find module '@swc/core-linux-x64-gnu'`.
+
 ## Project structure
 
 ```text
@@ -247,5 +278,6 @@ folder per feature), and the UI is organised by feature; see
 - Branch from `dev` and open pull requests against `dev`.
 - Use conventional commits with a scope: `feat(web): ...`, `fix(scans): ...`, `docs(repo): ...`.
 - Run `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm test` before pushing.
+  [CI](#continuous-integration) runs them, the build and the end-to-end tests on every pull request.
 - When a change affects one of the questions in [docs/requirements.md](docs/requirements.md),
   update it; when it makes a decision that is hard to reverse, add an ADR.
